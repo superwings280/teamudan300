@@ -1,0 +1,2026 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  ArrowRightLeft,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Crown,
+  Gift,
+  Grid3X3,
+  Minus,
+  PauseCircle,
+  Plus,
+  Send,
+  Sparkles,
+  Trophy,
+  Upload,
+  UserPlus,
+  Volume2,
+  VolumeX,
+  Wallet,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  claimSlotDailyReward,
+  claimSlotLuckyDrop,
+  convertSlotCoinsToCredits,
+  fetchSlotOverview,
+  redeemSlotPoppoCoins,
+  saveSlotProfile,
+  spinSlotReels,
+} from "../lib/api";
+import {
+  playAnticipationSound,
+  playCoinRewardSound,
+  playLuckyDropSound,
+  playReelLockSound,
+  playSlotWinSound,
+  playSpinLaunchSound,
+  setSlotAudioMuted,
+  stopSlotCelebrationSound,
+  unlockSlotAudio,
+} from "../lib/slotAudio";
+import {
+  PROGRESSIVE_JACKPOT_SEED,
+  SLOT_BET_OPTIONS,
+  SLOT_PAYLINES,
+  SLOT_SYMBOLS,
+  formatIndianCredits,
+  getIstDateKey,
+  getNextIstMidnightIso,
+} from "../lib/slotEngine";
+import type {
+  SlotGameConfig,
+  SlotLeaderboardRow,
+  SlotMatchedPayline,
+  SlotPlayerProfile,
+  SlotRedemptionRecord,
+  SlotSymbolId,
+  SlotWinTier,
+} from "../types/slot";
+import { BigWinCelebration } from "./BigWinCelebration";
+import {
+  LeaderboardCrownGraphic,
+  PlayerDpAvatar,
+  SLOT_PRELOAD_IMAGE_URLS,
+  SLOT_PRESET_AVATARS,
+  SlotSymbolGraphic,
+} from "./SlotArtwork";
+import { SlotGameLoader } from "./SlotGameLoader";
+import { ReelColumnPhase, SlotReelColumn } from "./SlotReelColumn";
+import { UnderwaterAtmosphere } from "./UnderwaterAtmosphere";
+
+interface SlotArcadeViewProps {
+  agencyName: string;
+  onClose: () => void;
+  onToast: (message: string) => void;
+}
+
+type ActiveOverlay = "none" | "ranking" | "wallet" | "profile" | "paytable";
+type Grid5x3 = [
+  [SlotSymbolId, SlotSymbolId, SlotSymbolId],
+  [SlotSymbolId, SlotSymbolId, SlotSymbolId],
+  [SlotSymbolId, SlotSymbolId, SlotSymbolId],
+  [SlotSymbolId, SlotSymbolId, SlotSymbolId],
+  [SlotSymbolId, SlotSymbolId, SlotSymbolId],
+];
+type ReelPhases5 = [
+  ReelColumnPhase,
+  ReelColumnPhase,
+  ReelColumnPhase,
+  ReelColumnPhase,
+  ReelColumnPhase,
+];
+
+const STORAGE_POPPO_ID_KEY = "UDAN_SLOT_POPPO_ID";
+const STORAGE_MUTED_KEY = "UDAN_SLOT_AUDIO_MUTED";
+
+// 5 columns x 3 rows = 15 compact square 3D marine tiles
+const INITIAL_GRID: Grid5x3 = [
+  ["crown", "mic", "star"],
+  ["diamond", "crown", "ruby"],
+  ["trophy", "diamond", "ring"],
+  ["star", "clover", "crown"],
+  ["ruby", "trophy", "clover"],
+];
+
+const IDLE_PHASES: ReelPhases5 = ["idle", "idle", "idle", "idle", "idle"];
+const SPINNING_PHASES: ReelPhases5 = [
+  "spinning",
+  "spinning",
+  "spinning",
+  "spinning",
+  "spinning",
+];
+
+function toGrid5x3(grid: SlotSymbolId[][]): Grid5x3 {
+  return [0, 1, 2, 3, 4].map((c) => [
+    grid[c]?.[0] || INITIAL_GRID[c][0],
+    grid[c]?.[1] || INITIAL_GRID[c][1],
+    grid[c]?.[2] || INITIAL_GRID[c][2],
+  ]) as Grid5x3;
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatShortTimer(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+async function resizeImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read selected image"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file"));
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas unavailable"));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
+  const [storedPoppoId, setStoredPoppoId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_POPPO_ID_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
+
+  const [muted, setMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_MUTED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  // Dedicated Game Loader state (real image preloading + API hydration)
+  const [showSplashLoader, setShowSplashLoader] = useState(true);
+  const [loaderProgress, setLoaderProgress] = useState(10);
+  const [loaderStatus, setLoaderStatus] = useState("Loading 3D Reef Treasures assets...");
+  const [assetsLoadedCount, setAssetsLoadedCount] = useState(0);
+  const [overviewHydrated, setOverviewHydrated] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [config, setConfig] = useState<SlotGameConfig>({
+    dailyRewardCredits: 100000,
+    top1Coins: 10000,
+    top2Coins: 8000,
+    top3Coins: 6000,
+    top4To10Coins: 1000,
+    coinsPerConversionUnit: 5000,
+    creditsPerConversionUnit: 100000,
+    minRedeemCoins: 500,
+    rankingRetentionDays: 1,
+  });
+  const [profile, setProfile] = useState<SlotPlayerProfile | null>(null);
+  const [leaderboard, setLeaderboard] = useState<SlotLeaderboardRow[]>([]);
+  const [redemptions, setRedemptions] = useState<SlotRedemptionRecord[]>([]);
+  const [progressiveJackpot, setProgressiveJackpot] = useState<number>(
+    PROGRESSIVE_JACKPOT_SEED
+  );
+  const [luckyDropCooldownSec, setLuckyDropCooldownSec] = useState<number>(180);
+  const [istDayKey, setIstDayKey] = useState<string>(() => getIstDateKey());
+  const [nextResetIso, setNextResetIso] = useState<string>(() =>
+    getNextIstMidnightIso()
+  );
+
+  // 5-column x 3-row vertical scrolling reel choreography state
+  const [displayGrid, setDisplayGrid] = useState<Grid5x3>(INITIAL_GRID);
+  const [prevGrid, setPrevGrid] = useState<Grid5x3>(INITIAL_GRID);
+  const [reelPhases, setReelPhases] = useState<ReelPhases5>(IDLE_PHASES);
+  const [spinNonce, setSpinNonce] = useState(0);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [betIndex, setBetIndex] = useState<number>(1); // Default 1,000
+  const [matchedPaylines, setMatchedPaylines] = useState<SlotMatchedPayline[]>([]);
+  const [lastWinCredits, setLastWinCredits] = useState(0);
+  const [lastJackpotBonus, setLastJackpotBonus] = useState(0);
+  const [lastWinTier, setLastWinTier] = useState<SlotWinTier>("NONE");
+  const [showBigWin, setShowBigWin] = useState(false);
+  const [turboMode, setTurboMode] = useState(false);
+  const [autoSpinsLeft, setAutoSpinsLeft] = useState(0);
+  const [tickerIdx, setTickerIdx] = useState(0);
+  const [isAnticipationActive, setIsAnticipationActive] = useState(false);
+
+  // Single-screen modal overlay state (pauses game while open)
+  const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>("none");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Permanent Profile form state (Poppo ID + Name + Phone + DP)
+  const [profileName, setProfileName] = useState("");
+  const [profilePoppoId, setProfilePoppoId] = useState("");
+  const [profilePhone, setProfilePhone] = useState("");
+  const [profileDp, setProfileDp] = useState<string>(SLOT_PRESET_AVATARS[0].id);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [claimingDaily, setClaimingDaily] = useState(false);
+  const [claimingLuckyDrop, setClaimingLuckyDrop] = useState(false);
+
+  // Wallet form state
+  const [redeemTargetId, setRedeemTargetId] = useState("");
+  const [redeemCoinsInput, setRedeemCoinsInput] = useState("500");
+  const [redeeming, setRedeeming] = useState(false);
+  const [convertCoinsInput, setConvertCoinsInput] = useState("5000");
+  const [converting, setConverting] = useState(false);
+
+  const timersRef = useRef<number[]>([]);
+  const mountedRef = useRef(true);
+  const lastMidnightRefreshKeyRef = useRef<string>(getIstDateKey());
+  const displayGridRef = useRef<Grid5x3>(INITIAL_GRID);
+
+  const betCredits = SLOT_BET_OPTIONS[betIndex] ?? SLOT_BET_OPTIONS[0];
+  const isGamePaused = activeOverlay !== "none" || showSplashLoader;
+
+  useEffect(() => {
+    displayGridRef.current = displayGrid;
+  }, [displayGrid]);
+
+  const clearSpinTimers = useCallback(() => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearSpinTimers();
+      stopSlotCelebrationSound();
+    };
+  }, [clearSpinTimers]);
+
+  useEffect(() => {
+    setSlotAudioMuted(muted);
+  }, [muted]);
+
+  // Preload all 6 3D bioluminescent assets in parallel for instant reel clarity
+  useEffect(() => {
+    let settled = 0;
+    let cancelled = false;
+    const total = SLOT_PRELOAD_IMAGE_URLS.length;
+
+    SLOT_PRELOAD_IMAGE_URLS.forEach((url) => {
+      const img = new Image();
+      const markDone = () => {
+        if (cancelled) return;
+        settled += 1;
+        setAssetsLoadedCount(settled);
+      };
+      img.onload = markDone;
+      img.onerror = markDone;
+      img.src = url;
+    });
+
+    // Safety failsafe so the splash loader never hangs even on slow networks
+    const failsafe = window.setTimeout(() => {
+      if (!cancelled) {
+        setAssetsLoadedCount(total);
+        setOverviewHydrated(true);
+      }
+    }, 2600);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(failsafe);
+    };
+  }, []);
+
+  // Synchronize loader progress bar with actual asset preload + server overview hydration
+  useEffect(() => {
+    if (!showSplashLoader) return;
+    const totalAssets = Math.max(1, SLOT_PRELOAD_IMAGE_URLS.length);
+    const assetShare = Math.round((assetsLoadedCount / totalAssets) * 68);
+    const apiShare = overviewHydrated ? 32 : 8;
+    const nextProgress = Math.min(100, assetShare + apiShare);
+    setLoaderProgress(nextProgress);
+
+    if (assetsLoadedCount < totalAssets) {
+      setLoaderStatus("Polishing 3D bioluminescent reef symbols...");
+    } else if (!overviewHydrated) {
+      setLoaderStatus("Syncing live wallet leaderboard & jackpot...");
+    } else {
+      setLoaderStatus("Reef Treasures ready!");
+      const doneTimer = window.setTimeout(() => {
+        if (mountedRef.current) setShowSplashLoader(false);
+      }, 360);
+      return () => window.clearTimeout(doneTimer);
+    }
+  }, [assetsLoadedCount, overviewHydrated, showSplashLoader]);
+
+  // 1-second clock for 24h daily refill, 3-min Lucky Drop, & 12:00 AM IST reset
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Rotate top live wallet leader ticker gently every 4 seconds
+  useEffect(() => {
+    if (leaderboard.length <= 1) return;
+    const id = window.setInterval(() => {
+      setTickerIdx((prev) => (prev + 1) % Math.min(leaderboard.length, 6));
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [leaderboard.length]);
+
+  // Lock page scroll while full-screen slot machine is open
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  const loadOverview = useCallback(
+    async (poppoIdToLoad?: string) => {
+      try {
+        const res = await fetchSlotOverview(poppoIdToLoad || undefined);
+        if (!mountedRef.current) return;
+        setConfig(res.config);
+        setProfile(res.profile);
+        setLeaderboard(res.leaderboard);
+        setRedemptions(res.redemptions);
+        setProgressiveJackpot(
+          typeof res.progressiveJackpotCredits === "number"
+            ? res.progressiveJackpotCredits
+            : PROGRESSIVE_JACKPOT_SEED
+        );
+        setLuckyDropCooldownSec(
+          typeof res.luckyDropCooldownSec === "number"
+            ? res.luckyDropCooldownSec
+            : 180
+        );
+        setIstDayKey(res.istDayKey || getIstDateKey());
+        setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
+        if (res.profile) {
+          setProfileName(res.profile.name);
+          setProfilePoppoId(res.profile.poppoId);
+          setProfilePhone(res.profile.phone || "");
+          setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
+          setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
+        }
+      } catch (error) {
+        onToast(
+          error instanceof Error ? error.message : "Unable to load Reef Treasures"
+        );
+      } finally {
+        if (mountedRef.current) {
+          setLoading(false);
+          setOverviewHydrated(true);
+        }
+      }
+    },
+    [onToast]
+  );
+
+  useEffect(() => {
+    void loadOverview(storedPoppoId);
+  }, [loadOverview, storedPoppoId]);
+
+  // Auto-refresh Daily Leaderboard right at 12:00 AM IST midnight for every user
+  useEffect(() => {
+    const currentIstKey = getIstDateKey(nowMs);
+    if (currentIstKey !== lastMidnightRefreshKeyRef.current) {
+      lastMidnightRefreshKeyRef.current = currentIstKey;
+      void loadOverview(storedPoppoId);
+    }
+  }, [nowMs, loadOverview, storedPoppoId]);
+
+  const openOverlayAndPause = (overlay: ActiveOverlay) => {
+    setActiveOverlay(overlay);
+    if (overlay === "ranking") {
+      void loadOverview(storedPoppoId);
+    }
+  };
+
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(STORAGE_MUTED_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const dailyCooldownMs = useMemo(() => {
+    if (!profile?.lastDailyClaimIso) return 0;
+    const lastTs = Date.parse(profile.lastDailyClaimIso);
+    if (Number.isNaN(lastTs)) return 0;
+    return Math.max(0, lastTs + 24 * 60 * 60 * 1000 - nowMs);
+  }, [profile?.lastDailyClaimIso, nowMs]);
+
+  const luckyDropCooldownMs = useMemo(() => {
+    if (!profile?.lastLuckyDropIso) return 0;
+    const lastTs = Date.parse(profile.lastLuckyDropIso);
+    if (Number.isNaN(lastTs)) return 0;
+    return Math.max(0, lastTs + luckyDropCooldownSec * 1000 - nowMs);
+  }, [profile?.lastLuckyDropIso, luckyDropCooldownSec, nowMs]);
+
+  const istResetCountdownMs = useMemo(() => {
+    const target = Date.parse(nextResetIso);
+    if (Number.isNaN(target)) return 0;
+    return Math.max(0, target - nowMs);
+  }, [nextResetIso, nowMs]);
+
+  const canClaimDaily = Boolean(profile) && dailyCooldownMs === 0;
+  const canClaimLuckyDrop = Boolean(profile) && luckyDropCooldownMs === 0;
+
+  const pendingCoins = useMemo(
+    () =>
+      redemptions
+        .filter((r) => r.status === "PENDING")
+        .reduce((sum, r) => sum + Math.max(0, Number(r.coins || 0)), 0),
+    [redemptions]
+  );
+
+  const availableCoins = Math.max(0, (profile?.poppoCoins || 0) - pendingCoins);
+
+  const winningCellKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const line of matchedPaylines) {
+      for (const [c, r] of line.cells) {
+        keys.add(`${c}-${r}`);
+      }
+    }
+    return keys;
+  }, [matchedPaylines]);
+
+  const handleBetDown = () => {
+    if (isSpinning || isGamePaused) return;
+    setBetIndex((prev) => Math.max(0, prev - 1));
+  };
+
+  const handleBetUp = () => {
+    if (isSpinning || isGamePaused) return;
+    setBetIndex((prev) => Math.min(SLOT_BET_OPTIONS.length - 1, prev + 1));
+  };
+
+  const handleLightningToggle = () => {
+    if (isGamePaused) return;
+    if (autoSpinsLeft > 0) {
+      setAutoSpinsLeft(0);
+      setTurboMode(false);
+      onToast("Auto-spin stopped");
+    } else if (!turboMode) {
+      setTurboMode(true);
+      onToast("Turbo spin ON — tap again for Auto 5x");
+    } else {
+      setAutoSpinsLeft(5);
+      onToast("Turbo Auto 5x started");
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanId = profilePoppoId.trim();
+    const cleanName = profileName.trim();
+    const cleanPhone = profilePhone.trim();
+    const phoneDigits = cleanPhone.replace(/\D/g, "");
+    if (!cleanId || !cleanName || !cleanPhone) {
+      onToast("Please enter your Poppo ID, Display Name, and Phone Number");
+      return;
+    }
+    if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+      onToast("Please enter a valid 10–15 digit phone number");
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await saveSlotProfile({
+        poppoId: cleanId,
+        name: cleanName,
+        phone: cleanPhone,
+        dp: profileDp,
+      });
+      setProfile(res.profile);
+      setConfig(res.overview.config);
+      setLeaderboard(res.overview.leaderboard);
+      setRedemptions(res.overview.redemptions);
+      setProgressiveJackpot(
+        res.overview.progressiveJackpotCredits ?? PROGRESSIVE_JACKPOT_SEED
+      );
+      setIstDayKey(res.overview.istDayKey || getIstDateKey());
+      setNextResetIso(res.overview.nextResetIso || getNextIstMidnightIso());
+      setStoredPoppoId(res.profile.poppoId);
+      setRedeemTargetId(res.profile.poppoId);
+      try {
+        localStorage.setItem(STORAGE_POPPO_ID_KEY, res.profile.poppoId);
+      } catch {
+        // Ignore storage error
+      }
+      setActiveOverlay("none");
+      onToast(res.message);
+      playCoinRewardSound(muted);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Could not save profile");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleDpFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      onToast("Please choose a valid image file (PNG, JPG, WebP)");
+      return;
+    }
+    try {
+      const dataUrl = await resizeImageToDataUrl(file);
+      setProfileDp(dataUrl);
+      onToast("Profile picture ready — click Save Profile");
+    } catch (error) {
+      onToast(
+        error instanceof Error ? error.message : "Could not process image"
+      );
+    }
+  };
+
+  const handleClaimDaily = async () => {
+    if (!profile) {
+      openOverlayAndPause("profile");
+      return;
+    }
+    if (!canClaimDaily || claimingDaily) return;
+
+    setClaimingDaily(true);
+    try {
+      unlockSlotAudio();
+      const res = await claimSlotDailyReward(profile.poppoId);
+      setProfile(res.profile);
+      if (Array.isArray(res.leaderboard)) {
+        setLeaderboard(res.leaderboard);
+      }
+      playCoinRewardSound(muted);
+      onToast(res.message);
+    } catch (error) {
+      onToast(
+        error instanceof Error
+          ? error.message
+          : "Daily reward is on 24h cooldown"
+      );
+    } finally {
+      setClaimingDaily(false);
+    }
+  };
+
+  const handleClaimLuckyDrop = async () => {
+    if (!profile) {
+      openOverlayAndPause("profile");
+      onToast("Create your free profile to unlock Lucky Drop chests");
+      return;
+    }
+    if (!canClaimLuckyDrop || claimingLuckyDrop || isSpinning) return;
+
+    setClaimingLuckyDrop(true);
+    try {
+      unlockSlotAudio();
+      const res = await claimSlotLuckyDrop(profile.poppoId);
+      setProfile(res.profile);
+      setLeaderboard(res.leaderboard);
+      setProgressiveJackpot(res.progressiveJackpotCredits);
+      playLuckyDropSound(muted);
+      onToast(res.message);
+    } catch (error) {
+      onToast(
+        error instanceof Error ? error.message : "Lucky Drop is recharging"
+      );
+    } finally {
+      setClaimingLuckyDrop(false);
+    }
+  };
+
+  const triggerSpin = useCallback(async () => {
+    if (isSpinning || isGamePaused) return;
+    if (!profile) {
+      openOverlayAndPause("profile");
+      onToast(
+        "Enter your Poppo ID, Name & Phone to claim 1,00,000 free fun credits"
+      );
+      return;
+    }
+    if (profile.credits < betCredits) {
+      setAutoSpinsLeft(0);
+      onToast(
+        "Not enough credits for this bet — lower bet, open Lucky Drop, or claim 24h refill"
+      );
+      return;
+    }
+
+    clearSpinTimers();
+    stopSlotCelebrationSound();
+    unlockSlotAudio();
+
+    const snapshotPrev = displayGridRef.current;
+    setPrevGrid(snapshotPrev);
+    setSpinNonce((n) => n + 1);
+    setIsSpinning(true);
+    setIsAnticipationActive(false);
+    setMatchedPaylines([]);
+    setLastWinCredits(0);
+    setLastJackpotBonus(0);
+    setLastWinTier("NONE");
+    setShowBigWin(false);
+    setReelPhases(SPINNING_PHASES);
+    playSpinLaunchSound(muted);
+
+    try {
+      const response = await spinSlotReels(profile.poppoId, betCredits);
+      if (!mountedRef.current) return;
+
+      const finalGrid = toGrid5x3(response.grid);
+      const nearMissSet = new Set<number>(response.nearMissCols || []);
+
+      // Authentic left-to-right staggered top-to-bottom cascade stops
+      // When Reels 4 or 5 trigger Near-Miss Anticipation, add dramatic slow-down + cyan-gold rim glow!
+      const baseDelays = turboMode
+        ? [280, 410, 540, 670, 800]
+        : [480, 700, 920, 1140, 1360];
+      const settleDuration = turboMode ? 220 : 340;
+      const anticipationExtraMs = turboMode ? 360 : 620;
+
+      const stopSchedule: number[] = [];
+      let extraShift = 0;
+
+      for (let colIdx = 0; colIdx < 5; colIdx++) {
+        if (nearMissSet.has(colIdx)) {
+          const antStart =
+            colIdx > 0 ? stopSchedule[colIdx - 1] + 90 : baseDelays[colIdx];
+          extraShift += anticipationExtraMs;
+
+          // Trigger anticipation highlight & rising chime right after the preceding reel locks
+          const antTimer = window.setTimeout(() => {
+            if (!mountedRef.current) return;
+            setIsAnticipationActive(true);
+            setReelPhases((prev) => {
+              const next = [...prev] as ReelPhases5;
+              if (next[colIdx] === "spinning") {
+                next[colIdx] = "anticipating";
+              }
+              return next;
+            });
+            playAnticipationSound(muted);
+          }, antStart);
+          timersRef.current.push(antTimer);
+        }
+
+        const colStopAt = baseDelays[colIdx] + extraShift;
+        stopSchedule.push(colStopAt);
+
+        const settleTimer = window.setTimeout(() => {
+          if (!mountedRef.current) return;
+          setDisplayGrid((prev) => {
+            const next = [...prev] as Grid5x3;
+            next[colIdx] = finalGrid[colIdx];
+            return next;
+          });
+          setReelPhases((prev) => {
+            const next = [...prev] as ReelPhases5;
+            next[colIdx] = "settling";
+            return next;
+          });
+          playReelLockSound(colIdx, muted);
+
+          // Transition from elastic settle bounce into crisp idle state
+          const idleTimer = window.setTimeout(() => {
+            if (!mountedRef.current) return;
+            setReelPhases((prev) => {
+              const next = [...prev] as ReelPhases5;
+              next[colIdx] = "idle";
+              return next;
+            });
+
+            if (colIdx === 4) {
+              clearSpinTimers();
+              setIsSpinning(false);
+              setIsAnticipationActive(false);
+              setProfile(response.profile);
+              setLeaderboard(response.leaderboard);
+              setConfig(response.config);
+              setProgressiveJackpot(response.progressiveJackpotCredits);
+              setIstDayKey(response.istDayKey || getIstDateKey());
+              setNextResetIso(
+                response.nextResetIso || getNextIstMidnightIso()
+              );
+              setMatchedPaylines(response.matchedPaylines);
+              setLastWinCredits(response.totalWinCredits);
+              setLastJackpotBonus(response.jackpotWonCredits || 0);
+              setLastWinTier(response.winTier);
+
+              if (response.totalWinCredits > 0) {
+                playSlotWinSound(response.winTier, muted);
+                if (
+                  response.winTier === "BIG" ||
+                  response.winTier === "MEGA" ||
+                  response.winTier === "JACKPOT"
+                ) {
+                  setShowBigWin(true);
+                  setAutoSpinsLeft(0);
+                }
+              }
+            }
+          }, settleDuration);
+          timersRef.current.push(idleTimer);
+        }, colStopAt);
+        timersRef.current.push(settleTimer);
+      }
+    } catch (error) {
+      clearSpinTimers();
+      setReelPhases(IDLE_PHASES);
+      setIsSpinning(false);
+      setIsAnticipationActive(false);
+      setAutoSpinsLeft(0);
+      onToast(
+        error instanceof Error ? error.message : "Spin could not complete"
+      );
+    }
+  }, [
+    isSpinning,
+    isGamePaused,
+    profile,
+    betCredits,
+    clearSpinTimers,
+    muted,
+    turboMode,
+    onToast,
+  ]);
+
+  // Auto-spin engine automatically pauses when Ranking/Wallet/Profile/Paytable/BigWin/Loader is open
+  useEffect(() => {
+    if (autoSpinsLeft <= 0 || isSpinning || showBigWin || isGamePaused) return;
+    const id = window.setTimeout(
+      () => {
+        setAutoSpinsLeft((prev) => Math.max(0, prev - 1));
+        void triggerSpin();
+      },
+      turboMode ? 480 : 800
+    );
+    return () => window.clearTimeout(id);
+  }, [
+    autoSpinsLeft,
+    isSpinning,
+    showBigWin,
+    isGamePaused,
+    turboMode,
+    triggerSpin,
+  ]);
+
+  const handleRedeemCoins = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) {
+      openOverlayAndPause("profile");
+      return;
+    }
+    const coins = Math.round(Number(redeemCoinsInput || 0));
+    if (!Number.isFinite(coins) || coins < config.minRedeemCoins) {
+      onToast(
+        `Minimum redemption is ${formatIndianCredits(config.minRedeemCoins)} Poppo Coins`
+      );
+      return;
+    }
+    setRedeeming(true);
+    try {
+      const res = await redeemSlotPoppoCoins({
+        poppoId: profile.poppoId,
+        targetPoppoId: redeemTargetId.trim() || profile.poppoId,
+        coins,
+      });
+      setProfile(res.profile);
+      setRedemptions(res.redemptions);
+      onToast(res.message);
+      playCoinRewardSound(muted);
+    } catch (error) {
+      onToast(
+        error instanceof Error ? error.message : "Could not submit redemption"
+      );
+    } finally {
+      setRedeeming(false);
+    }
+  };
+
+  const handleConvertCoins = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) {
+      openOverlayAndPause("profile");
+      return;
+    }
+    const coins = Math.round(Number(convertCoinsInput || 0));
+    if (!Number.isFinite(coins) || coins <= 0) {
+      onToast("Enter a valid Poppo Coin amount to convert");
+      return;
+    }
+    setConverting(true);
+    try {
+      const res = await convertSlotCoinsToCredits({
+        poppoId: profile.poppoId,
+        coins,
+      });
+      setProfile(res.profile);
+      if (Array.isArray(res.leaderboard)) {
+        setLeaderboard(res.leaderboard);
+      }
+      onToast(res.message);
+      playCoinRewardSound(muted);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Conversion failed");
+    } finally {
+      setConverting(false);
+    }
+  };
+
+  const estimatedConvertedCredits = useMemo(() => {
+    const c = Math.max(0, Math.round(Number(convertCoinsInput || 0)));
+    const unit = Math.max(1, config.coinsPerConversionUnit || 5000);
+    const rate = Math.max(1, config.creditsPerConversionUnit || 100000);
+    return Math.floor((c / unit) * rate);
+  }, [
+    convertCoinsInput,
+    config.coinsPerConversionUnit,
+    config.creditsPerConversionUnit,
+  ]);
+
+  const currentTickerLeader = leaderboard[tickerIdx] || leaderboard[0] || null;
+  const selfRank = useMemo(() => {
+    if (!profile) return null;
+    const found = leaderboard.find((row) => row.poppoId === profile.poppoId);
+    return found ? found.rank : null;
+  }, [leaderboard, profile]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#040B1B] text-white select-none"
+    >
+      {/* DEDICATED GAME LOADING SPLASH SCREEN (Asset Preload + Overview Hydration) */}
+      <SlotGameLoader
+        visible={showSplashLoader}
+        progress={loaderProgress}
+        statusText={loaderStatus}
+      />
+
+      {/* LAYERED 3D BIOLUMINESCENT DEEP-SEA AQUARIUM ATMOSPHERE */}
+      <UnderwaterAtmosphere />
+
+      {/* DUAL PREMIUM BIG WIN CELEBRATION WITH COLLECT BUTTON */}
+      <BigWinCelebration
+        tier={lastWinTier}
+        amount={lastWinCredits}
+        jackpotBonus={lastJackpotBonus}
+        visible={showBigWin}
+        muted={muted}
+        onDismiss={() => setShowBigWin(false)}
+      />
+
+      {/* ==================================================================== */}
+      {/* TOP ANCHORED HUD BAR: ZERO OVERLAPS, CRISP ALIGNMENT ACROSS DEVICES  */}
+      {/* ==================================================================== */}
+      <header className="relative z-20 shrink-0 px-2.5 pt-2 pb-1 sm:px-5 sm:pt-3">
+        <div className="mx-auto flex w-full max-w-[740px] flex-col gap-1.5">
+          {/* Primary Anchored HUD Row: Left Wallet Anchors | Right Ranking & Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-300/25 bg-[#071530]/85 px-2 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md sm:flex-nowrap sm:px-2.5">
+            {/* Left Group: Profile + Fun Credits + Poppo Coins (Strictly Anchored, h-10) */}
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => openOverlayAndPause("profile")}
+                title={
+                  profile
+                    ? `${profile.name} (ID ${profile.poppoId})`
+                    : "Register Free Profile"
+                }
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#F5C451]/45 bg-[#0C2147] px-1.5 pr-2.5 text-left transition-colors hover:border-[#F5C451]/80 hover:bg-[#132E5E]"
+              >
+                {profile ? (
+                  <PlayerDpAvatar dp={profile.dp} name={profile.name} size="sm" />
+                ) : (
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#22D3EE] to-[#0284C7] text-[#041126]">
+                    <UserPlus className="h-3.5 w-3.5" />
+                  </span>
+                )}
+                <span className="hidden max-w-[74px] truncate text-xs font-bold text-white md:inline">
+                  {profile ? profile.name : "Join"}
+                </span>
+              </button>
+
+              {/* Anchored Fun Credit Wallet Display */}
+              <div className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-cyan-300/35 bg-[#051026]/95 pl-2.5 pr-1 shadow-inner">
+                <div className="leading-tight">
+                  <p className="text-[9px] font-bold tracking-wider text-cyan-200/75 uppercase">
+                    Credits
+                  </p>
+                  <p className="font-mono-tabular text-xs font-extrabold text-[#FFE57F] sm:text-sm">
+                    {loading ? "..." : formatIndianCredits(profile?.credits || 0)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    canClaimDaily
+                      ? void handleClaimDaily()
+                      : openOverlayAndPause("wallet")
+                  }
+                  aria-label="Open Wallet or Claim Free Credits"
+                  title="Claim 24h Credits or Open Wallet"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-[#22D3EE] to-[#0284C7] text-[#041126] shadow-xs transition-colors hover:brightness-110"
+                >
+                  <Plus className="h-3.5 w-3.5 stroke-[2.8]" />
+                </button>
+              </div>
+
+              {/* Anchored Poppo Coins Balance Display */}
+              <button
+                type="button"
+                onClick={() => openOverlayAndPause("wallet")}
+                title="Open Poppo Coin Reward Wallet"
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#F5C451]/45 bg-[#121D3D]/95 px-2.5 shadow-inner transition-colors hover:border-[#FDE047]/80 hover:bg-[#192852]"
+              >
+                <Coins className="h-4 w-4 shrink-0 text-[#FACC15]" />
+                <div className="text-left leading-tight">
+                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase">
+                    Coins
+                  </p>
+                  <p className="font-mono-tabular text-xs font-extrabold text-white sm:text-sm">
+                    {loading
+                      ? "..."
+                      : formatIndianCredits(profile?.poppoCoins || 0)}
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {/* Right Group: Prominently Anchored RANKING Button + Utility Controls (All h-10) */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openOverlayAndPause("ranking")}
+                aria-label="Daily Wallet Ranking"
+                title="Daily 12:00 AM IST Wallet Leaderboard (Pauses Game)"
+                className={`flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold shadow-sm transition-colors sm:px-3.5 ${
+                  activeOverlay === "ranking"
+                    ? "border-[#FDE047] bg-gradient-to-b from-[#06B6D4] to-[#0E7490] text-white"
+                    : "border-[#F5C451]/80 bg-gradient-to-b from-[#D97706] via-[#B45309] to-[#78350F] text-[#FFFBEB] hover:brightness-110"
+                }`}
+              >
+                <Trophy className="h-4 w-4 shrink-0 text-[#FDE047]" />
+                <span>Ranking</span>
+                {selfRank && (
+                  <span className="font-mono-tabular hidden rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-black text-[#FFE57F] sm:inline">
+                    #{selfRank}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(profile) && (!canClaimDaily || claimingDaily)}
+                onClick={() => void handleClaimDaily()}
+                title={
+                  canClaimDaily || !profile
+                    ? `Claim ${formatIndianCredits(config.dailyRewardCredits)} Daily Free Credits`
+                    : `Next 1L Free Reset: ${formatCountdown(dailyCooldownMs)}`
+                }
+                aria-label="Daily 1 Lakh Free Credits"
+                className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors sm:w-10 ${
+                  !profile || canClaimDaily
+                    ? "border-[#FDE047]/80 bg-gradient-to-b from-[#F59E0B] to-[#B45309] text-white shadow-sm hover:brightness-110"
+                    : "cursor-not-allowed border-white/15 bg-white/5 text-cyan-100/35"
+                }`}
+              >
+                <Gift className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openOverlayAndPause("paytable")}
+                aria-label="Paytable and 12 paylines"
+                title="Fish Paytable & 12 Paylines"
+                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-[#0D2147] text-cyan-100 transition-colors hover:bg-[#16336B] sm:w-10"
+              >
+                <Grid3X3 className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={muted ? "Unmute sound" : "Mute sound"}
+                title={muted ? "Unmute Audio" : "Mute Audio"}
+                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-[#0D2147] text-cyan-100 transition-colors hover:bg-[#16336B] sm:w-10"
+              >
+                {muted ? (
+                  <VolumeX className="h-4 w-4 text-rose-300" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-[#67E8F9]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Exit game"
+                title="Exit to Portal"
+                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-300/30 bg-[#2C1232]/90 text-white transition-colors hover:bg-rose-700/85 sm:w-10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Slim Sub-Bar: Left Live Wallet Leader Ticker | Right Live Progressive Reef Jackpot */}
+          <div className="flex h-7 items-center justify-between gap-2 rounded-xl border border-cyan-300/20 bg-[#041026]/80 px-2.5 text-[11px] backdrop-blur-sm">
+            <div className="flex min-w-0 items-center gap-1.5 truncate">
+              <span className="shrink-0 font-black tracking-wide text-[#22D3EE]">
+                TOP WALLET
+              </span>
+              <span aria-hidden="true" className="text-white/30">
+                ·
+              </span>
+              {currentTickerLeader ? (
+                <span className="truncate font-medium text-cyan-50/90">
+                  <strong className="text-white">
+                    #{currentTickerLeader.rank} {currentTickerLeader.name}
+                  </strong>{" "}
+                  holds{" "}
+                  <strong className="font-mono-tabular text-[#FFE57F]">
+                    {formatIndianCredits(
+                      currentTickerLeader.currentCredits ||
+                        currentTickerLeader.totalScore
+                    )}
+                  </strong>{" "}
+                  Credits
+                </span>
+              ) : (
+                <span className="truncate font-medium text-cyan-100/80">
+                  Ranked by live Fun Credit balance · Resets 12:00 AM IST
+                </span>
+              )}
+            </div>
+
+            <div
+              title="Progressive Reef Jackpot — Awarded on 5× Golden Imperial Koi Wilds"
+              className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#F5C451]/55 bg-gradient-to-r from-[#2D1A06] via-[#4A2B0A] to-[#2D1A06] px-2 py-0.5 shadow-xs"
+            >
+              <Crown className="h-3 w-3 shrink-0 text-[#FDE047]" />
+              <span className="hidden text-[9px] font-extrabold tracking-wider text-amber-200 uppercase sm:inline">
+                Reef Jackpot
+              </span>
+              <span className="font-mono-tabular text-[11px] font-black text-[#FFE57F]">
+                {formatIndianCredits(progressiveJackpot)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* ==================================================================== */}
+      {/* CENTER STAGE: 5×3 VERTICAL-SCROLLING BIOLUMINESCENT REEF CABINET     */}
+      {/* ==================================================================== */}
+      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center px-3 py-1 sm:px-6">
+        <div className="relative flex w-full max-w-[min(94vw,530px)] flex-col items-center sm:max-w-[min(86vw,640px)]">
+          {/* Sculpted Metallic Gold-Aqua Top Crest Plaque */}
+          <div className="relative z-20 -mb-2.5 flex items-center gap-2 rounded-t-2xl rounded-b-lg border-2 border-[#F5C451] bg-gradient-to-b from-[#FFF7D6] via-[#F3C766] to-[#B47316] px-5 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.55),0_0_20px_rgba(34,211,238,0.28)]">
+            <span className="font-display text-xs font-black tracking-[0.18em] text-[#091834] uppercase sm:text-sm">
+              Reef Treasures
+            </span>
+          </div>
+
+          {/* Outer Ornate Gold-Aquamarine Cabinet Frame */}
+          <div
+            className={`relative w-full rounded-[22px] border-[3px] bg-gradient-to-b from-[#FCE6A8] via-[#C6892C] to-[#7D4B12] p-1.5 transition-shadow duration-300 sm:p-2 ${
+              isAnticipationActive
+                ? "border-[#67E8F9] shadow-[0_24px_55px_-14px_rgba(0,0,0,0.8),0_0_46px_rgba(34,211,238,0.65)]"
+                : "border-[#F5C451] shadow-[0_24px_55px_-14px_rgba(0,0,0,0.78),0_0_38px_rgba(34,211,238,0.22)]"
+            }`}
+          >
+            {/* Left "12" Paylines Medallion */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -left-3 z-20 flex h-8 w-6 -translate-y-1/2 items-center justify-center rounded-lg border-2 border-[#FDE047] bg-gradient-to-b from-[#0E7490] to-[#083344] text-[11px] font-black text-[#FFE57F] shadow-md sm:-left-3.5 sm:h-9 sm:w-7"
+            >
+              12
+            </div>
+            {/* Right "12" Paylines Medallion */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -right-3 z-20 flex h-8 w-6 -translate-y-1/2 items-center justify-center rounded-lg border-2 border-[#FDE047] bg-gradient-to-b from-[#0E7490] to-[#083344] text-[11px] font-black text-[#FFE57F] shadow-md sm:-right-3.5 sm:h-9 sm:w-7"
+            >
+              12
+            </div>
+
+            {/* Inner Deep-Abyssal Sapphire Velvet Reel Chamber */}
+            <div className="relative overflow-hidden rounded-[16px] border border-[#67E8F9]/45 bg-gradient-to-b from-[#071633] via-[#040E24] to-[#030918] p-1 shadow-[inset_0_14px_30px_rgba(0,0,0,0.75),inset_0_-12px_24px_rgba(0,0,0,0.65)] sm:p-1.5">
+              {/* 5 Independent GPU-Composited Vertical-Scrolling Reel Columns */}
+              <div className="relative grid w-full grid-cols-5 divide-x divide-[#F5C451]/35">
+                {([0, 1, 2, 3, 4] as const).map((colIdx) => (
+                  <div key={colIdx} className="px-0.5">
+                    <SlotReelColumn
+                      colIdx={colIdx}
+                      symbols={displayGrid[colIdx]}
+                      prevSymbols={prevGrid[colIdx]}
+                      phase={reelPhases[colIdx]}
+                      spinNonce={spinNonce}
+                      turboMode={turboMode}
+                      winningRows={[
+                        !isSpinning && winningCellKeys.has(`${colIdx}-0`),
+                        !isSpinning && winningCellKeys.has(`${colIdx}-1`),
+                        !isSpinning && winningCellKeys.has(`${colIdx}-2`),
+                      ]}
+                    />
+                  </div>
+                ))}
+
+                {/* Glowing 5-Column x 3-Row Payline Vector Overlay */}
+                {!isSpinning && matchedPaylines.length > 0 && (
+                  <svg
+                    viewBox="0 0 500 300"
+                    preserveAspectRatio="none"
+                    className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+                    aria-hidden="true"
+                  >
+                    {matchedPaylines.map((line) => {
+                      const points = line.cells
+                        .map(([c, r]) => `${c * 100 + 50},${r * 100 + 50}`)
+                        .join(" ");
+                      return (
+                        <g key={line.paylineId}>
+                          <polyline
+                            points={points}
+                            fill="none"
+                            stroke="#FFFBEB"
+                            strokeWidth="8.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            opacity="0.72"
+                          />
+                          <polyline
+                            points={points}
+                            fill="none"
+                            stroke={line.color}
+                            strokeWidth="4.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          {line.cells.map(([c, r]) => (
+                            <circle
+                              key={`${line.paylineId}-${c}-${r}`}
+                              cx={c * 100 + 50}
+                              cy={r * 100 + 50}
+                              r="6"
+                              fill={line.color}
+                              stroke="#FFFDF9"
+                              strokeWidth="2.2"
+                            />
+                          ))}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Strictly Fixed-Height Sub-Reel Status Line (Never Shifts Layout) */}
+          <div className="mt-1.5 flex h-5 items-center justify-center">
+            <p className="truncate text-[11px] font-semibold text-cyan-100/85">
+              {isGamePaused
+                ? "Game Paused"
+                : isAnticipationActive
+                  ? "NEAR MISS ANTICIPATION · Watch the Final Reels!"
+                  : isSpinning
+                    ? "Cascading 12 Bioluminescent Reef Paylines..."
+                    : matchedPaylines.length > 0
+                      ? `${lastWinTier} WIN · ${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Payline" : "Paylines"} Matched`
+                      : "5× Golden Imperial Koi Wilds = Progressive Reef Jackpot"}
+            </p>
+          </div>
+        </div>
+      </main>
+
+      {/* ==================================================================== */}
+      {/* SCULPTED DEEP-SEA ARCADE CONSOLE DECK                                */}
+      {/* ==================================================================== */}
+      <footer className="relative z-20 shrink-0 border-t-2 border-cyan-300/35 bg-gradient-to-b from-[#0A1D42]/95 via-[#071430]/98 to-[#040B1D] px-3 pt-2 pb-3 shadow-[0_-16px_42px_rgba(0,0,0,0.65)] backdrop-blur-md sm:px-5 sm:pb-4">
+        <div className="mx-auto flex w-full max-w-[700px] flex-col items-center gap-2">
+          {/* Radiant Centered Sculpted WIN Readout */}
+          <div className="flex flex-col items-center leading-none">
+            <div className="flex items-baseline gap-2">
+              <p className="font-mono-tabular bg-gradient-to-b from-[#FFF9C4] via-[#FDE047] to-[#D97706] bg-clip-text text-2xl font-black tracking-tight text-transparent drop-shadow-[0_2px_10px_rgba(250,204,21,0.45)] sm:text-3xl">
+                {formatIndianCredits(lastWinCredits)}
+              </p>
+              {lastJackpotBonus > 0 && (
+                <span className="rounded-md border border-[#FDE047]/80 bg-[#78350F]/80 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-[#FFE57F] uppercase">
+                  +Jackpot
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[10px] font-extrabold tracking-[0.22em] text-cyan-200/80 uppercase">
+              WIN
+            </p>
+          </div>
+
+          {/* Balanced Console Controls: Lucky Drop | Turbo/Auto | - TOTAL BET + | SPIN */}
+          <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
+            {/* Left Cluster: Timed Lucky Drop Chest + Turbo/Auto Orb */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                disabled={
+                  isSpinning ||
+                  isGamePaused ||
+                  claimingLuckyDrop ||
+                  (Boolean(profile) && !canClaimLuckyDrop)
+                }
+                onClick={() => void handleClaimLuckyDrop()}
+                title={
+                  !profile || canClaimLuckyDrop
+                    ? "Open Lucky Drop Chest (+15,000 to 50,000 Fun Credits)"
+                    : `Next Lucky Drop unlocks in ${formatShortTimer(luckyDropCooldownMs)}`
+                }
+                aria-label="Lucky Drop Treasure Chest"
+                className={`relative flex h-12 min-w-[66px] flex-col items-center justify-center rounded-2xl border-2 px-2 transition-all active:scale-95 sm:h-14 sm:min-w-[82px] ${
+                  !profile || canClaimLuckyDrop
+                    ? "border-[#FDE047] bg-gradient-to-b from-[#06B6D4] via-[#0284C7] to-[#0C4A6E] text-white shadow-[0_0_20px_rgba(34,211,238,0.55)] hover:brightness-110"
+                    : "cursor-not-allowed border-cyan-300/20 bg-[#081736] text-cyan-100/60"
+                }`}
+              >
+                <Sparkles
+                  className={`h-4 w-4 ${
+                    !profile || canClaimLuckyDrop
+                      ? "text-[#FDE047]"
+                      : "text-cyan-300/50"
+                  }`}
+                />
+                <span className="font-mono-tabular mt-0.5 text-[10px] font-black tracking-wide uppercase">
+                  {claimingLuckyDrop
+                    ? "..."
+                    : !profile || canClaimLuckyDrop
+                      ? "DROP"
+                      : formatShortTimer(luckyDropCooldownMs)}
+                </span>
+              </button>
+
+              {/* Electric Cyan-Sapphire Lightning Turbo / Auto Orb */}
+              <button
+                type="button"
+                disabled={isGamePaused}
+                onClick={handleLightningToggle}
+                title="Tap for Turbo Speed · Tap again for Auto 5x"
+                aria-label="Toggle Turbo or Auto Spin"
+                className={`relative flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-all active:scale-95 disabled:opacity-45 sm:h-14 sm:w-14 ${
+                  autoSpinsLeft > 0
+                    ? "border-[#FDE047] bg-gradient-to-b from-[#E11D74] to-[#9D174D] text-white"
+                    : turboMode
+                      ? "border-[#67E8F9] bg-gradient-to-b from-[#0891B2] to-[#155E75] text-[#FDE047] shadow-[0_0_18px_rgba(34,211,238,0.55)]"
+                      : "border-cyan-300/45 bg-gradient-to-b from-[#1D4ED8] to-[#172554] text-white hover:brightness-110"
+                }`}
+              >
+                <Zap className="h-5 w-5 fill-current" />
+                {autoSpinsLeft > 0 && (
+                  <span className="font-mono-tabular absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border border-[#FDE047] bg-[#071530] px-1 text-[10px] font-black text-[#FDE047]">
+                    {autoSpinsLeft}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Center: Glossy - / TOTAL BET / + Capsule */}
+            <div className="flex items-center gap-1.5 rounded-full border border-cyan-300/35 bg-[#051026]/95 p-1 shadow-[inset_0_3px_10px_rgba(0,0,0,0.7)] sm:gap-3 sm:p-1.5 sm:px-2">
+              <button
+                type="button"
+                disabled={isSpinning || isGamePaused || betIndex <= 0}
+                onClick={handleBetDown}
+                aria-label="Decrease Bet"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-300/60 bg-gradient-to-b from-[#38BDF8] via-[#0284C7] to-[#075985] text-white shadow-md transition-transform active:scale-95 disabled:opacity-35 sm:h-11 sm:w-11"
+              >
+                <Minus className="h-4 w-4 stroke-[3]" />
+              </button>
+
+              <div className="min-w-[74px] text-center leading-tight sm:min-w-[104px]">
+                <p className="font-mono-tabular text-sm font-black text-white sm:text-base">
+                  {formatIndianCredits(betCredits)}
+                </p>
+                <p className="text-[9px] font-bold tracking-[0.14em] text-cyan-200/80 uppercase">
+                  Total Bet
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  isSpinning ||
+                  isGamePaused ||
+                  betIndex >= SLOT_BET_OPTIONS.length - 1
+                }
+                onClick={handleBetUp}
+                aria-label="Increase Bet"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-300/60 bg-gradient-to-b from-[#38BDF8] via-[#0284C7] to-[#075985] text-white shadow-md transition-transform active:scale-95 disabled:opacity-35 sm:h-11 sm:w-11"
+              >
+                <Plus className="h-4 w-4 stroke-[3]" />
+              </button>
+            </div>
+
+            {/* Right: Sculpted 3D Gold-Cyan SPIN Orb Button */}
+            <motion.button
+              whileHover={!isSpinning && !isGamePaused ? { scale: 1.04 } : undefined}
+              whileTap={!isSpinning && !isGamePaused ? { scale: 0.94 } : undefined}
+              type="button"
+              disabled={isSpinning || isGamePaused}
+              onClick={() => void triggerSpin()}
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-[3px] border-[#FDE047] bg-gradient-to-b from-[#22D3EE] via-[#0284C7] to-[#0B3B6E] text-xs font-black tracking-wider text-white uppercase shadow-[0_0_26px_rgba(34,211,238,0.6),inset_0_3px_6px_rgba(255,255,255,0.45)] transition-all hover:brightness-110 disabled:opacity-55 sm:h-16 sm:w-16 sm:text-sm"
+            >
+              {isSpinning ? "..." : "SPIN"}
+            </motion.button>
+          </div>
+        </div>
+      </footer>
+
+      {/* ==================================================================== */}
+      {/* IN-SCREEN OVERLAYS (GAME PAUSED AUTOMATICALLY WHILE ANY IS OPEN)     */}
+      {/* ==================================================================== */}
+
+      {/* 1. DAILY 12:00 AM IST WALLET-BALANCE RANKING MODAL */}
+      <AnimatePresence>
+        {activeOverlay === "ranking" && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveOverlay("none")}
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[86dvh] w-full max-w-lg flex-col rounded-3xl border-2 border-[#D4A85B]/75 bg-[#FFFDF9] p-5 text-stone-900 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[#9D2B48] uppercase">
+                    <PauseCircle className="h-3.5 w-3.5" />
+                    <span>Game Paused · Daily IST Ranking ({istDayKey})</span>
+                  </p>
+                  <h2 className="font-display mt-0.5 text-lg font-extrabold text-stone-950">
+                    Top Fun Credit Wallet Holders
+                  </h2>
+                  <p className="mt-0.5 text-[11px] font-medium text-stone-600">
+                    Ranked strictly by current Fun Credit wallet balance among active players today.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveOverlay("none")}
+                  aria-label="Resume game"
+                  className="rounded-xl border border-stone-200 bg-white p-2 text-stone-600 hover:bg-stone-100 hover:text-stone-950"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 rounded-2xl border border-[#D4A85B]/45 bg-gradient-to-r from-[#FFF9EB] via-[#FAF0DC] to-[#EEF8F7] p-3">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                  <span className="text-[#8A5D1B] uppercase">
+                    Daily Poppo Coin Rewards
+                  </span>
+                  <span className="font-mono-tabular inline-flex items-center gap-1 text-[#0F766E]">
+                    <Clock className="h-3.5 w-3.5" />
+                    Resets 12:00 AM IST ({formatCountdown(istResetCountdownMs)})
+                  </span>
+                </div>
+                <div className="mt-2.5 grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl border border-[#D4A85B]/45 bg-white/92 p-2">
+                    <p className="text-[10px] font-bold text-[#9A6716] uppercase">
+                      1st Rank
+                    </p>
+                    <p className="font-mono-tabular text-sm font-extrabold text-stone-950">
+                      {formatIndianCredits(config.top1Coins)}
+                    </p>
+                    <p className="text-[10px] font-semibold text-stone-500">
+                      Coins
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-stone-300/70 bg-white/92 p-2">
+                    <p className="text-[10px] font-bold text-stone-600 uppercase">
+                      2nd Rank
+                    </p>
+                    <p className="font-mono-tabular text-sm font-extrabold text-stone-950">
+                      {formatIndianCredits(config.top2Coins)}
+                    </p>
+                    <p className="text-[10px] font-semibold text-stone-500">
+                      Coins
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-300/70 bg-white/92 p-2">
+                    <p className="text-[10px] font-bold text-amber-800 uppercase">
+                      3rd Rank
+                    </p>
+                    <p className="font-mono-tabular text-sm font-extrabold text-stone-950">
+                      {formatIndianCredits(config.top3Coins)}
+                    </p>
+                    <p className="text-[10px] font-semibold text-stone-500">
+                      Coins
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                {leaderboard.length === 0 ? (
+                  <p className="rounded-2xl border border-stone-200 bg-[#FDFBF7] py-8 text-center text-xs font-medium text-stone-500">
+                    New IST day started at 12:00 AM! Spin now to claim #1 with your Fun Credit wallet.
+                  </p>
+                ) : (
+                  leaderboard.map((row) => {
+                    const isSelf = profile && row.poppoId === profile.poppoId;
+                    const walletBalance = row.currentCredits ?? row.totalScore;
+                    return (
+                      <div
+                        key={row.poppoId}
+                        className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
+                          isSelf
+                            ? "border-[#9D2B48] bg-[#FCF2F5]"
+                            : row.rank === 1
+                              ? "border-[#D4A85B] bg-gradient-to-r from-[#FFFDF7] to-[#FAF0DC]"
+                              : "border-stone-200/80 bg-white"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex w-8 shrink-0 items-center justify-center">
+                            {row.rank <= 3 ? (
+                              <LeaderboardCrownGraphic
+                                rank={row.rank as 1 | 2 | 3}
+                              />
+                            ) : (
+                              <span className="font-mono-tabular text-xs font-extrabold text-stone-500">
+                                #{row.rank}
+                              </span>
+                            )}
+                          </div>
+                          <PlayerDpAvatar dp={row.dp} name={row.name} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-stone-950">
+                              {row.name}{" "}
+                              {isSelf && (
+                                <span className="text-[10px] font-extrabold text-[#9D2B48]">
+                                  (You)
+                                </span>
+                              )}
+                            </p>
+                            <p className="font-mono-tabular text-[11px] font-semibold text-[#0F766E]">
+                              Wallet: {formatIndianCredits(walletBalance)} Credits
+                            </p>
+                            <p className="font-mono-tabular text-[10px] text-stone-500">
+                              ID {row.poppoId}
+                              {row.bestWinToday > 0
+                                ? ` · Best Win ${formatIndianCredits(row.bestWinToday)}`
+                                : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
+                            +{formatIndianCredits(row.rewardCoins)}
+                          </p>
+                          <p className="text-[10px] font-semibold text-stone-500">
+                            Coins
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveOverlay("none")}
+                className="btn-luxury-primary mt-4 inline-flex w-full items-center justify-center rounded-xl py-2.5 text-sm font-bold text-white"
+              >
+                Resume Game
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 2. REWARD WALLET MODAL (Redeem Poppo Coins + Scalable 5,000 -> 1,00,000 Conversion) */}
+      <AnimatePresence>
+        {activeOverlay === "wallet" && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveOverlay("none")}
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-3xl border-2 border-[#D4A85B]/75 bg-[#FFFDF9] p-5 text-stone-900 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[#0F766E] uppercase">
+                    <Wallet className="h-3.5 w-3.5" />
+                    <span>Game Paused · Poppo Reward Wallet</span>
+                  </p>
+                  <h2 className="font-display mt-0.5 text-lg font-extrabold text-stone-950">
+                    Redeem &amp; Convert Coins
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveOverlay("none")}
+                  aria-label="Close wallet"
+                  className="rounded-xl border border-stone-200 bg-white p-2 text-stone-600 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl border border-[#D4A85B]/45 bg-[#FDF9F1] p-3">
+                  <p className="text-[10px] font-bold text-stone-500 uppercase">
+                    Fun Credits
+                  </p>
+                  <p className="font-mono-tabular mt-0.5 text-lg font-extrabold text-stone-950">
+                    {formatIndianCredits(profile?.credits || 0)}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#9D2B48]/30 bg-[#FCF2F5] p-3">
+                  <p className="text-[10px] font-bold text-[#9D2B48] uppercase">
+                    Available Poppo Coins
+                  </p>
+                  <p className="font-mono-tabular mt-0.5 text-lg font-extrabold text-[#8A1F3B]">
+                    {formatIndianCredits(availableCoins)}
+                  </p>
+                  {pendingCoins > 0 && (
+                    <p className="font-mono-tabular text-[10px] font-semibold text-amber-800">
+                      {formatIndianCredits(pendingCoins)} pending payout
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Redeem to Poppo ID */}
+              <form
+                onSubmit={(e) => void handleRedeemCoins(e)}
+                className="mt-4 space-y-2.5 rounded-2xl border border-[#D4A85B]/45 bg-white p-4"
+              >
+                <p className="flex items-center gap-1.5 text-xs font-extrabold text-stone-900">
+                  <Send className="h-3.5 w-3.5 text-[#9D2B48]" />
+                  <span>Redeem Poppo Coins to Poppo ID</span>
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="text-[11px] font-bold text-stone-600">
+                      Target Poppo ID
+                    </span>
+                    <input
+                      type="text"
+                      value={redeemTargetId}
+                      onChange={(e) => setRedeemTargetId(e.target.value)}
+                      placeholder="e.g. 49201844"
+                      className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-xs font-bold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-bold text-stone-600">
+                      Coins (Min {formatIndianCredits(config.minRedeemCoins)})
+                    </span>
+                    <input
+                      type="number"
+                      min={config.minRedeemCoins}
+                      value={redeemCoinsInput}
+                      onChange={(e) => setRedeemCoinsInput(e.target.value)}
+                      className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-xs font-bold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="submit"
+                  disabled={redeeming || availableCoins < config.minRedeemCoins}
+                  className="btn-luxury-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>
+                    {redeeming ? "Submitting..." : "Request Coin Redemption"}
+                  </span>
+                </button>
+              </form>
+
+              {/* Convert Poppo Coins -> Fun Credits (5,000 Coins = 1,00,000 Credits, scalable) */}
+              <form
+                onSubmit={(e) => void handleConvertCoins(e)}
+                className="mt-3 space-y-2.5 rounded-2xl border border-[#0F766E]/30 bg-[#F2FAF9] p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F766E]">
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                    <span>Convert Coins to Fun Credits</span>
+                  </p>
+                  <span className="font-mono-tabular text-[11px] font-bold text-[#0F766E]">
+                    {formatIndianCredits(config.coinsPerConversionUnit)} ={" "}
+                    {formatIndianCredits(config.creditsPerConversionUnit)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={Math.max(1, availableCoins)}
+                    value={convertCoinsInput}
+                    onChange={(e) => setConvertCoinsInput(e.target.value)}
+                    className="font-mono-tabular w-full rounded-xl border border-[#0F766E]/35 bg-white px-3 py-2 text-xs font-bold text-stone-900 focus:border-[#0F766E] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConvertCoinsInput(String(availableCoins || 5000))
+                    }
+                    className="shrink-0 rounded-xl border border-[#0F766E]/35 bg-white px-3 py-2 text-xs font-bold text-[#0F766E] hover:bg-[#E0F2F1]"
+                  >
+                    Max
+                  </button>
+                </div>
+
+                <p className="font-mono-tabular text-xs font-bold text-stone-700">
+                  You receive:{" "}
+                  <span className="text-[#0F766E]">
+                    +{formatIndianCredits(estimatedConvertedCredits)} Fun Credits
+                  </span>
+                </p>
+
+                <button
+                  type="submit"
+                  disabled={
+                    converting ||
+                    availableCoins <= 0 ||
+                    estimatedConvertedCredits <= 0
+                  }
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#0D655E] disabled:opacity-50"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  <span>
+                    {converting ? "Converting..." : "Convert to Fun Credits"}
+                  </span>
+                </button>
+              </form>
+
+              {redemptions.length > 0 && (
+                <div className="mt-4">
+                  <p className="mb-2 text-[11px] font-bold tracking-wider text-stone-500 uppercase">
+                    Recent Redemptions
+                  </p>
+                  <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+                    {redemptions.map((rec) => (
+                      <div
+                        key={rec.redemptionId}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-[#FDFBF7] px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono-tabular font-bold text-stone-900">
+                            {formatIndianCredits(rec.coins)} Coins → ID{" "}
+                            {rec.targetPoppoId}
+                          </p>
+                          <p className="truncate text-[10px] text-stone-500">
+                            {rec.requestedAt}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                            rec.status === "PAID"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : rec.status === "REJECTED"
+                                ? "bg-rose-100 text-rose-800"
+                                : "bg-amber-100 text-amber-900"
+                          }`}
+                        >
+                          {rec.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 3. PERMANENT PROFILE & DP MODAL (Name + Poppo ID + Phone Number + DP) */}
+      <AnimatePresence>
+        {activeOverlay === "profile" && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveOverlay("none")}
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 border-[#D4A85B]/75 bg-[#FFFDF9] p-6 text-stone-900 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold tracking-wider text-[#9D2B48] uppercase">
+                    Permanent Creator Profile
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-stone-950">
+                    {profile ? "Update Profile & DP" : "Create Free Profile"}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveOverlay("none")}
+                  aria-label="Close profile modal"
+                  className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => void handleSaveProfile(e)}
+                className="mt-4 space-y-4"
+              >
+                <div className="flex items-center gap-4">
+                  <PlayerDpAvatar
+                    dp={profileDp}
+                    name={profileName || "Creator"}
+                    size="lg"
+                  />
+                  <div className="flex-1">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7]">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload Custom DP</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleDpFileUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    <p className="mt-1 text-[11px] text-stone-500">
+                      Or pick a reef emblem below
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-6 gap-2">
+                  {SLOT_PRESET_AVATARS.map((preset) => {
+                    const selected = profileDp === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setProfileDp(preset.id)}
+                        title={preset.label}
+                        className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all ${
+                          selected
+                            ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
+                            : "border-stone-200 bg-white hover:border-[#D4A85B]"
+                        }`}
+                      >
+                        <PlayerDpAvatar
+                          dp={preset.id}
+                          name={profileName || "TU"}
+                          size="sm"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-stone-700">
+                    Poppo User ID
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={profilePoppoId}
+                    onChange={(e) => setProfilePoppoId(e.target.value)}
+                    placeholder="Enter your Poppo ID (e.g. 49201844)"
+                    className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-stone-700">
+                    Display Name
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                    placeholder="Your display name"
+                    className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-bold text-stone-700">
+                    Phone Number
+                  </span>
+                  <input
+                    type="tel"
+                    required
+                    value={profilePhone}
+                    onChange={(e) => setProfilePhone(e.target.value)}
+                    placeholder="Enter phone number (e.g. +91 98765 43210)"
+                    className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>
+                    {savingProfile ? "Saving..." : "Save Permanent Profile"}
+                  </span>
+                </button>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 4. 5x3 FISH PAYTABLE, PROGRESSIVE JACKPOT & 12 PAYLINES MODAL */}
+      <AnimatePresence>
+        {activeOverlay === "paytable" && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveOverlay("none")}
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[86dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-[#D4A85B]/75 bg-[#FFFDF9] p-6 text-stone-900 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold tracking-wider text-[#0F766E] uppercase">
+                    Reef Treasures 5×3 · Game Paused
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-stone-950">
+                    3D Fish Paytable, Jackpot &amp; 12 Paylines
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveOverlay("none")}
+                  aria-label="Close paytable"
+                  className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Progressive Reef Jackpot & Lucky Drop Info */}
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                <div className="rounded-2xl border border-[#D4A85B]/55 bg-gradient-to-br from-[#FFF9EB] to-[#FAF0DC] p-3">
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#8A5D1B]">
+                    <Crown className="h-3.5 w-3.5" />
+                    <span>Progressive Reef Jackpot</span>
+                  </p>
+                  <p className="font-mono-tabular mt-1 text-base font-black text-stone-950">
+                    {formatIndianCredits(progressiveJackpot)} Fun Credits
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-stone-600">
+                    Grows by 4% on every spin. Land 5× Golden Imperial Koi Wilds on any payline to claim the full pool.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#0F766E]/35 bg-[#F2FAF9] p-3">
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F766E]">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>3-Minute Lucky Drop Chest</span>
+                  </p>
+                  <p className="font-mono-tabular mt-1 text-base font-black text-stone-950">
+                    +15,000 – 50,000 Credits
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-stone-600">
+                    Unlocks every 3 minutes on the bottom console to boost your Fun Credit wallet &amp; daily rank.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+                {SLOT_SYMBOLS.map((sym) => (
+                  <div
+                    key={sym.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-[#D4A85B]/40 bg-[#FDF9F1] px-3.5 py-2.5"
+                  >
+                    <div className="flex items-center gap-3">
+                      <SlotSymbolGraphic symbol={sym.id} size="sm" disableMotion />
+                      <div>
+                        <p className="text-xs font-bold text-stone-950">
+                          {sym.name} {sym.isWild ? "(WILD)" : ""}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          {sym.shortLabel}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="font-mono-tabular text-right text-[11px] font-bold text-[#8A1F3B]">
+                      <p>3x: {sym.payout3}×</p>
+                      <p>4x: {sym.payout4}×</p>
+                      <p>5x: {sym.payout5}×</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5">
+                <p className="mb-2.5 text-xs font-bold tracking-wider text-stone-600 uppercase">
+                  All 12 Active Reef Paylines (5×3 Grid)
+                </p>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {SLOT_PAYLINES.map((line) => (
+                    <div
+                      key={line.id}
+                      className="rounded-xl border border-[#D4A85B]/35 bg-white p-2 text-center"
+                    >
+                      <p className="mb-1.5 text-[10px] font-bold text-stone-700">
+                        #{line.id} {line.name}
+                      </p>
+                      <div className="mx-auto grid w-fit grid-cols-5 gap-1">
+                        {[0, 1, 2].map((r) =>
+                          [0, 1, 2, 3, 4].map((c) => {
+                            const hit = line.rows[c] === r;
+                            return (
+                              <span
+                                key={`${r}-${c}`}
+                                className="h-2.5 w-2.5 rounded-[3px]"
+                                style={{
+                                  backgroundColor: hit ? line.color : "#E4EFEF",
+                                }}
+                              />
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}

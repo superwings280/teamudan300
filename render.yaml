@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: team-udan-portal
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npx tsx server.ts
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_USER
+        sync: false
+      - key: ADMIN_PASS
+        sync: false
+      - key: GOOGLE_SHEET_WEBHOOK_URL
+        sync: false

@@ -1,0 +1,8 @@
+{
+  "name": "TEAM UDAN | Live Creator Studio",
+  "description": "Official Poppo Live Creator Agency Portal featuring live streaming earning guidance, guaranteed NOC exit policy, instant digital leave certificates, and a built-in admin control center.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

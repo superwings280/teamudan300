@@ -1,0 +1,3195 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import { createServer as createViteServer } from "vite";
+import { createDefaultPortalDatabase, createDefaultSlotData } from "./src/data/defaults.ts";
+import {
+  LUCKY_DROP_COOLDOWN_MS,
+  PROGRESSIVE_JACKPOT_SEED,
+  SLOT_BET_OPTIONS,
+  SLOT_TOTAL_WEIGHT,
+  buildDailyIstLeaderboard,
+  buildIstLeaderboardForDay,
+  detectNearMissColumns,
+  evaluateSlotGrid,
+  getIstDateKey,
+  getNextIstMidnightIso,
+  pickWeightedSymbol,
+} from "./src/lib/slotEngine.ts";
+import { normalizePortalUrl } from "./src/lib/url.ts";
+import type {
+  AdminDashboardData,
+  CreatorFeedbackCategory,
+  CreatorFeedbackRecord,
+  CreatorFeedbackStatus,
+  FaqItem,
+  HubButtonItem,
+  NewsItem,
+  NocPolicyTier,
+  NocRequestRecord,
+  NocStatus,
+  PortalConfig,
+  PublicPortalData,
+  StoredPortalDatabase,
+} from "./src/types/portal.ts";
+import type {
+  SheetProfileSyncBaseline,
+  SlotDailyTop3ArchiveRecord,
+  SlotDatabaseSlice,
+  SlotPlayerProfile,
+  SlotRankingEntry,
+  SlotRedemptionRecord,
+  SlotRedemptionStatus,
+  SlotSymbolId,
+} from "./src/types/slot.ts";
+
+const PORT = Number(process.env.PORT) || 3000;
+const DATA_DIR = path.resolve(process.cwd(), "data");
+const DB_FILE = path.join(DATA_DIR, "udan-portal.json");
+const SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+interface AdminSession {
+  username: string;
+  expiresAt: number;
+}
+
+const adminSessions = new Map<string, AdminSession>();
+const liveClients = new Set<Response>();
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPasswordHash(password: string, storedHash: string): boolean {
+  const parts = storedHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, hexHash] = parts;
+  if (!salt || !hexHash) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(hexHash, "hex");
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getEnvAdminPass(): string {
+  return String(process.env.ADMIN_PASS || "").trim();
+}
+
+function getEffectiveAdminUser(db: StoredPortalDatabase): string {
+  const envUser = String(process.env.ADMIN_USER || "").trim();
+  if (envUser) return envUser;
+  return String(db.config.ADMIN_USER || "admin").trim() || "admin";
+}
+
+function isFirstRunSetupRequired(db: StoredPortalDatabase): boolean {
+  if (getEnvAdminPass()) return false;
+  return !String(db.config.ADMIN_PASS_HASH || "").trim();
+}
+
+function verifyAdminPassword(db: StoredPortalDatabase, candidate: string): boolean {
+  const envPass = getEnvAdminPass();
+  if (envPass) {
+    return timingSafeStringEqual(candidate, envPass);
+  }
+  const storedHash = String(db.config.ADMIN_PASS_HASH || "").trim();
+  if (!storedHash) return false;
+  return verifyPasswordHash(candidate, storedHash);
+}
+
+/**
+ * Strict SSRF-safe validation for Google Apps Script Web App deployment URLs.
+ * Only allows https://script.google.com/macros/s/<id>/exec endpoints.
+ */
+function isValidAppsScriptWebhookUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.hostname !== "script.google.com") return false;
+    if (parsed.port && parsed.port !== "443") return false;
+    if (!parsed.pathname.startsWith("/macros/s/") || !parsed.pathname.endsWith("/exec")) {
+      return false;
+    }
+    return parsed.pathname.length > "/macros/s//exec".length;
+  } catch {
+    return false;
+  }
+}
+
+async function forwardToGoogleSheetWebhook(
+  webhookUrl: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidAppsScriptWebhookUrl(webhookUrl)) {
+    return { ok: false, error: "Invalid Apps Script Web App URL." };
+  }
+  try {
+    const response = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      redirect: "follow",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) {
+      return { ok: false, error: `Google Sheet responded with HTTP ${response.status}` };
+    }
+    const text = await response.text();
+    try {
+      const parsed = JSON.parse(text) as { success?: boolean; message?: string };
+      if (parsed.success === false) {
+        return { ok: false, error: parsed.message || "Google Sheet script returned an error." };
+      }
+    } catch {
+      // Apps Script sometimes wraps HTML redirect or plain confirmation text on 200 OK
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Could not reach Google Sheet webhook.",
+    };
+  }
+}
+
+const SHEET_SYNC_INTERVAL_MS = 20_000;
+const DEFAULT_LINKED_SHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
+
+const sheetSyncState = {
+  inFlight: false,
+  lastSyncAtIso: "",
+  nextSyncAtIso: new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString(),
+  lastError: "",
+  syncCount: 0,
+  lastPulledChanges: 0,
+};
+
+function getEffectiveSheetWebhookUrl(db: StoredPortalDatabase): string {
+  const configured = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+  if (configured && isValidAppsScriptWebhookUrl(configured)) return configured;
+  const envUrl = String(process.env.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+  if (envUrl && isValidAppsScriptWebhookUrl(envUrl)) return envUrl;
+  return "";
+}
+
+async function pullFromGoogleSheetWebhook(
+  webhookUrl: string
+): Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }> {
+  if (!isValidAppsScriptWebhookUrl(webhookUrl)) {
+    return { ok: false, error: "Invalid Apps Script Web App URL." };
+  }
+  try {
+    const sep = webhookUrl.includes("?") ? "&" : "?";
+    const response = await fetch(`${webhookUrl}${sep}action=getFullState`, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!response.ok) {
+      return { ok: false, error: `Google Sheet GET responded with HTTP ${response.status}` };
+    }
+    const text = await response.text();
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (parsed.success === false) {
+      return {
+        ok: false,
+        error: String(parsed.message || "Google Sheet script returned an error."),
+      };
+    }
+    return { ok: true, data: parsed };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Could not read Google Sheet.",
+    };
+  }
+}
+
+function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string, string | number> {
+  const slot = getSlotSlice(db);
+  return {
+    APP_NAME: db.config.APP_NAME || "",
+    AGENCY_NAME: db.config.AGENCY_NAME || "",
+    AGENCY_ID: db.config.AGENCY_ID || "",
+    CERT_SIGNATORY: db.config.CERT_SIGNATORY || "",
+    DOWNLOAD_URL: db.config.DOWNLOAD_URL || "",
+    SUPPORT_URL: db.config.SUPPORT_URL || "",
+    TICKER_TEXT: db.config.TICKER_TEXT || "",
+    SLOT_DAILY_REWARD_CREDITS: slot.config.dailyRewardCredits,
+    SLOT_TOP1_COINS: slot.config.top1Coins,
+    SLOT_TOP2_COINS: slot.config.top2Coins,
+    SLOT_TOP3_COINS: slot.config.top3Coins,
+    SLOT_TOP4_TO_10_COINS: slot.config.top4To10Coins,
+    SLOT_COINS_PER_UNIT: slot.config.coinsPerConversionUnit,
+    SLOT_CREDITS_PER_UNIT: slot.config.creditsPerConversionUnit,
+    SLOT_MIN_REDEEM_COINS: slot.config.minRedeemCoins,
+  };
+}
+
+function applyPulledSheetState(
+  db: StoredPortalDatabase,
+  pulled: Record<string, unknown>
+): number {
+  let changes = 0;
+  const slotData = getSlotSlice(db);
+
+  // 1. PortalSettings & Slot economy settings edited in Sheet
+  if (pulled.settings && typeof pulled.settings === "object") {
+    const settings = pulled.settings as Record<string, unknown>;
+    const allowedTextKeys = [
+      "APP_NAME",
+      "AGENCY_NAME",
+      "AGENCY_ID",
+      "CERT_SIGNATORY",
+      "DOWNLOAD_URL",
+      "SUPPORT_URL",
+      "TICKER_TEXT",
+    ] as const;
+
+    for (const key of allowedTextKeys) {
+      if (typeof settings[key] === "string" && settings[key].trim()) {
+        const nextVal = URL_CONFIG_KEYS.has(key)
+          ? normalizePortalUrl(settings[key].trim(), "#")
+          : settings[key].trim();
+        if (db.config[key] !== nextVal) {
+          db.config[key] = nextVal;
+          changes++;
+        }
+      }
+    }
+
+    const numMap: Array<[string, keyof typeof slotData.config, number, number]> = [
+      ["SLOT_DAILY_REWARD_CREDITS", "dailyRewardCredits", 1000, 10000000],
+      ["SLOT_TOP1_COINS", "top1Coins", 0, 1000000],
+      ["SLOT_TOP2_COINS", "top2Coins", 0, 1000000],
+      ["SLOT_TOP3_COINS", "top3Coins", 0, 1000000],
+      ["SLOT_TOP4_TO_10_COINS", "top4To10Coins", 0, 1000000],
+      ["SLOT_COINS_PER_UNIT", "coinsPerConversionUnit", 1, 100000],
+      ["SLOT_CREDITS_PER_UNIT", "creditsPerConversionUnit", 10, 10000000],
+      ["SLOT_MIN_REDEEM_COINS", "minRedeemCoins", 10, 1000000],
+    ];
+    for (const [sheetKey, cfgKey, min, max] of numMap) {
+      if (settings[sheetKey] !== undefined && String(settings[sheetKey]).trim() !== "") {
+        const n = Math.round(Number(settings[sheetKey]));
+        if (Number.isFinite(n)) {
+          const clamped = Math.min(max, Math.max(min, n));
+          if (slotData.config[cfgKey] !== clamped) {
+            slotData.config[cfgKey] = clamped;
+            changes++;
+          }
+        }
+      }
+    }
+  }
+
+  // 2. NocPolicy tiers edited in Sheet
+  if (Array.isArray(pulled.nocPolicy) && pulled.nocPolicy.length > 0) {
+    const incomingPolicy = (pulled.nocPolicy as Array<Record<string, unknown>>)
+      .filter((t) => String(t.tier_id || "").trim() && String(t.level_range || "").trim())
+      .map((t) => ({
+        tier_id: String(t.tier_id || "").trim(),
+        level_range: String(t.level_range || "").trim(),
+        fee_usd: String(t.fee_usd || "").trim(),
+        guarantee_en: String(t.guarantee_en || "").trim(),
+        guarantee_hi: String(t.guarantee_hi || "").trim(),
+        guarantee_hinglish: String(t.guarantee_hinglish || "").trim(),
+        active: (String(t.active || "YES").toUpperCase() === "NO" ? "NO" : "YES") as "YES" | "NO",
+      }));
+    if (incomingPolicy.length > 0 && JSON.stringify(incomingPolicy) !== JSON.stringify(db.nocPolicy)) {
+      db.nocPolicy = incomingPolicy;
+      changes++;
+    }
+  }
+
+  // 3. NocRequests (approvals, certificates, admin notes, or new rows added in Sheet)
+  if (Array.isArray(pulled.nocRequests)) {
+    for (const rawReq of pulled.nocRequests as Array<Record<string, unknown>>) {
+      const reqId = String(rawReq.request_id || "").trim();
+      if (!reqId) continue;
+      const statusRaw = String(rawReq.status || "PENDING").toUpperCase();
+      const nextStatus: NocStatus = (["PENDING", "APPROVED", "REJECTED"].includes(statusRaw)
+        ? statusRaw
+        : "PENDING") as NocStatus;
+      const existing = db.nocRequests.find((r) => r.request_id === reqId);
+
+      if (existing) {
+        let rowChanged = false;
+        if (existing.status !== nextStatus) {
+          existing.status = nextStatus;
+          rowChanged = true;
+        }
+        const sheetNote = String(rawReq.admin_note ?? "").trim();
+        if (sheetNote && sheetNote !== existing.admin_note) {
+          existing.admin_note = sheetNote;
+          rowChanged = true;
+        }
+        const sheetCert = String(rawReq.certificate_no ?? "").trim();
+        if (nextStatus === "APPROVED") {
+          if (sheetCert && sheetCert !== existing.certificate_no) {
+            existing.certificate_no = sheetCert;
+            rowChanged = true;
+          } else if (!existing.certificate_no) {
+            existing.certificate_no = generateCertificateNo();
+            rowChanged = true;
+          }
+          if (!existing.approved_at) {
+            existing.approved_at = String(rawReq.approved_at || "").trim() || formatShortDate(new Date());
+            rowChanged = true;
+          }
+          if (!existing.approved_by) {
+            existing.approved_by =
+              String(rawReq.approved_by || "").trim() ||
+              db.config.CERT_SIGNATORY ||
+              "Authorized Director • Team Udan";
+            rowChanged = true;
+          }
+        } else if (nextStatus === "REJECTED" && existing.certificate_no) {
+          existing.certificate_no = "";
+          existing.approved_at = "";
+          rowChanged = true;
+        }
+        if (rowChanged) changes++;
+      } else {
+        const hostId = String(rawReq.host_id || "").trim();
+        const hostName = String(rawReq.host_name || "").trim();
+        if (hostId && hostName) {
+          const isApproved = nextStatus === "APPROVED";
+          db.nocRequests.unshift({
+            request_id: reqId,
+            submitted_at: String(rawReq.submitted_at || "").trim() || formatDateTime(new Date()),
+            host_id: hostId,
+            host_name: hostName,
+            level_range: String(rawReq.level_range || "").trim() || "Level 5 – 10",
+            fee_usd: String(rawReq.fee_usd || "").trim() || "$300",
+            contact: String(rawReq.contact || "").trim(),
+            reason: String(rawReq.reason || "").trim(),
+            payment_ref: String(rawReq.payment_ref || "").trim(),
+            status: nextStatus,
+            certificate_no: isApproved
+              ? String(rawReq.certificate_no || "").trim() || generateCertificateNo()
+              : "",
+            approved_at: isApproved
+              ? String(rawReq.approved_at || "").trim() || formatShortDate(new Date())
+              : "",
+            approved_by: isApproved
+              ? String(rawReq.approved_by || "").trim() ||
+                db.config.CERT_SIGNATORY ||
+                "Authorized Director • Team Udan"
+              : "",
+            admin_note: String(rawReq.admin_note || "").trim(),
+          });
+          changes++;
+        }
+      }
+    }
+  }
+
+  // 4. SlotRedemptions — marking a PENDING redemption PAID in Sheet auto-deducts Poppo Coins!
+  if (Array.isArray(pulled.redemptions)) {
+    for (const rawRd of pulled.redemptions as Array<Record<string, unknown>>) {
+      const rdId = String(rawRd.redemptionId || "").trim();
+      if (!rdId) continue;
+      const existing = slotData.redemptions.find((r) => r.redemptionId === rdId);
+      if (!existing) continue;
+
+      const statusRaw = String(rawRd.status || existing.status).toUpperCase();
+      if (!["PENDING", "PAID", "REJECTED"].includes(statusRaw)) continue;
+      const nextStatus = statusRaw as SlotRedemptionStatus;
+
+      if (existing.status !== "PAID" && nextStatus === "PAID") {
+        const prof = slotData.profiles.find((p) => p.poppoId === existing.poppoId);
+        if (prof && prof.poppoCoins >= existing.coins) {
+          prof.poppoCoins = Math.max(0, prof.poppoCoins - existing.coins);
+          prof.updatedAtIso = new Date().toISOString();
+          existing.status = "PAID";
+          existing.processedAt =
+            String(rawRd.processedAt || "").trim() || formatDateTime(new Date());
+          existing.adminNote =
+            String(rawRd.adminNote || "").trim() ||
+            `Paid via Google Sheet. ${existing.coins.toLocaleString("en-IN")} Coins auto-deducted.`;
+          changes++;
+        }
+      } else if (existing.status === "PENDING" && nextStatus === "REJECTED") {
+        existing.status = "REJECTED";
+        existing.processedAt =
+          String(rawRd.processedAt || "").trim() || formatDateTime(new Date());
+        const note = String(rawRd.adminNote || "").trim();
+        if (note) existing.adminNote = note;
+        changes++;
+      } else {
+        const note = String(rawRd.adminNote || "").trim();
+        if (note && note !== existing.adminNote) {
+          existing.adminNote = note;
+          changes++;
+        }
+      }
+    }
+  }
+
+  // 5. CreatorFeedback statuses/notes edited in Sheet
+  if (Array.isArray(pulled.feedback)) {
+    for (const rawFb of pulled.feedback as Array<Record<string, unknown>>) {
+      const fbId = String(rawFb.feedback_id || "").trim();
+      if (!fbId) continue;
+      const existing = db.feedback.find((f) => f.feedback_id === fbId);
+      if (!existing) continue;
+      const statusRaw = String(rawFb.status || existing.status).toUpperCase();
+      if (["NEW", "REVIEWED", "RESOLVED"].includes(statusRaw) && existing.status !== statusRaw) {
+        existing.status = statusRaw as CreatorFeedbackStatus;
+        changes++;
+      }
+      const note = String(rawFb.admin_note ?? "").trim();
+      if (note && note !== existing.admin_note) {
+        existing.admin_note = note;
+        changes++;
+      }
+    }
+  }
+
+  // 6. SlotProfiles — Real-time wallet (Coins/Credits), Nickname & DP moderation from Sheet
+  // Uses baseline snapshot diffing so active gameplay spins are never overwritten by stale Sheet cells!
+  if (Array.isArray(pulled.profiles)) {
+    const baselines = slotData.sheetProfileBaselines || {};
+    const nowIso = new Date().toISOString();
+
+    for (const rawProf of pulled.profiles as Array<Record<string, unknown>>) {
+      const poppoId = String(rawProf.poppoId || "").trim();
+      if (!poppoId) continue;
+      const profile = slotData.profiles.find((p) => p.poppoId === poppoId);
+      if (!profile) continue;
+
+      const base = baselines[poppoId];
+      const sheetNameRaw = String(rawProf.name ?? "").trim();
+      const sheetDpRaw = String(rawProf.dp ?? "").trim();
+      const sheetCreditsRaw = Number(rawProf.credits);
+      const sheetCoinsRaw = Number(rawProf.poppoCoins);
+
+      let profileChanged = false;
+      let identityChanged = false;
+
+      // Wallet Credits & Poppo Coins: apply ONLY when edited away from last-synced baseline
+      if (base) {
+        if (Number.isFinite(sheetCreditsRaw)) {
+          const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
+          if (clampedCredits !== base.credits && clampedCredits !== profile.credits) {
+            profile.credits = clampedCredits;
+            profileChanged = true;
+          }
+        }
+        if (Number.isFinite(sheetCoinsRaw)) {
+          const clampedCoins = Math.max(0, Math.round(sheetCoinsRaw));
+          if (clampedCoins !== base.poppoCoins && clampedCoins !== profile.poppoCoins) {
+            profile.poppoCoins = clampedCoins;
+            profileChanged = true;
+          }
+        }
+      }
+
+      // Nickname moderation: custom replacement or explicit REMOVE / RESET / blank
+      const isNameClearCommand =
+        sheetNameRaw === "" ||
+        /^(REMOVE|RESET|CLEAR|DELETE)$/i.test(sheetNameRaw);
+      if (base ? sheetNameRaw !== base.name : isNameClearCommand) {
+        const nextName = isNameClearCommand
+          ? `Player ${profile.poppoId}`
+          : sheetNameRaw.slice(0, 48);
+        if (nextName !== profile.name) {
+          profile.name = nextName;
+          profileChanged = true;
+          identityChanged = true;
+        }
+      }
+
+      // DP moderation: clearing cell or typing REMOVE / RESET / DEFAULT strips custom DP to default emblem
+      const isDpClearCommand =
+        sheetDpRaw === "" ||
+        /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
+      if (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand) {
+        if (isDpClearCommand) {
+          if (profile.dp !== "avatar:champagne-crown") {
+            profile.dp = "avatar:champagne-crown";
+            profileChanged = true;
+            identityChanged = true;
+          }
+        } else if (sheetDpRaw.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(sheetDpRaw)) {
+          if (profile.dp !== sheetDpRaw) {
+            profile.dp = sheetDpRaw;
+            profileChanged = true;
+            identityChanged = true;
+          }
+        }
+      }
+
+      if (identityChanged) {
+        syncPlayerIdentityAcrossRecords(slotData, profile);
+      }
+      if (profileChanged) {
+        profile.updatedAtIso = nowIso;
+        changes++;
+      }
+    }
+  }
+
+  // 7. SlotDailyTop3Archive — marking a PENDING archived winner PAID in Sheet credits Poppo Coins once!
+  if (Array.isArray(pulled.dailyTop3Archive)) {
+    const archiveList = slotData.dailyTop3Archive || [];
+    const nowIso = new Date().toISOString();
+
+    for (const rawArch of pulled.dailyTop3Archive as Array<Record<string, unknown>>) {
+      const archiveId = String(rawArch.archiveId || "").trim();
+      if (!archiveId) continue;
+      const existing = archiveList.find((a) => a.archiveId === archiveId);
+      if (!existing) continue;
+
+      const sheetStatus = String(rawArch.payoutStatus || existing.payoutStatus).toUpperCase();
+      const sheetNote = String(rawArch.adminNote ?? "").trim();
+
+      if (existing.payoutStatus === "PENDING" && sheetStatus === "PAID") {
+        const prof = slotData.profiles.find((p) => p.poppoId === existing.poppoId);
+        if (prof) {
+          prof.poppoCoins = Math.max(0, prof.poppoCoins + Math.max(0, existing.rewardCoins));
+          prof.updatedAtIso = nowIso;
+        }
+        existing.payoutStatus = "PAID";
+        existing.paidAtIso = String(rawArch.paidAtIso || "").trim() || nowIso;
+        existing.adminNote =
+          sheetNote ||
+          `Paid via Google Sheet (+${existing.rewardCoins.toLocaleString("en-IN")} Poppo Coins).`;
+        changes++;
+      } else if (sheetNote && sheetNote !== existing.adminNote) {
+        existing.adminNote = sheetNote;
+        changes++;
+      }
+    }
+  }
+
+  return changes;
+}
+
+async function runBidirectionalSheetSync(): Promise<{
+  ok: boolean;
+  pulledChanges: number;
+  error?: string;
+}> {
+  if (sheetSyncState.inFlight) {
+    return { ok: true, pulledChanges: 0 };
+  }
+  const db = ensureDatabase();
+  const webhookUrl = getEffectiveSheetWebhookUrl(db);
+  if (!webhookUrl) {
+    sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
+    return { ok: false, pulledChanges: 0, error: "Apps Script Web App URL not configured yet." };
+  }
+
+  sheetSyncState.inFlight = true;
+  try {
+    const slotData = getSlotSlice(db);
+    pruneSlotRankingHistoryInPlace(slotData);
+
+    // Step 1: Pull latest authoritative edits from Google Sheet
+    let pulledChanges = 0;
+    const pullRes = await pullFromGoogleSheetWebhook(webhookUrl);
+    if (pullRes.ok && pullRes.data) {
+      pulledChanges = applyPulledSheetState(db, pullRes.data);
+    }
+
+    // Step 2: Push reconciled 8-tab state back to Google Sheet
+    const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+      action: "syncFullState",
+      istDayKey: getIstDateKey(),
+      settings: buildExportablePortalSettings(db),
+      nocPolicy: db.nocPolicy,
+      nocRequests: db.nocRequests,
+      profiles: slotData.profiles,
+      rankingHistory: slotData.rankingHistory,
+      dailyTop3Archive: slotData.dailyTop3Archive || [],
+      redemptions: slotData.redemptions,
+      feedback: db.feedback,
+    });
+
+    if (!pushRes.ok) {
+      sheetSyncState.lastError = pushRes.error || "Push sync failed";
+      return { ok: false, pulledChanges, error: sheetSyncState.lastError };
+    }
+
+    for (const p of slotData.profiles) p.sheetSynced = true;
+    for (const r of slotData.redemptions) r.sheetSynced = true;
+    for (const f of db.feedback) {
+      f.sheet_synced = true;
+      f.sheet_sync_error = undefined;
+    }
+    recordSheetProfileBaselines(slotData);
+
+    saveDatabase(db);
+    if (pulledChanges > 0) {
+      broadcastPortalUpdate(db);
+    }
+
+    const nowMs = Date.now();
+    sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
+    sheetSyncState.nextSyncAtIso = new Date(nowMs + SHEET_SYNC_INTERVAL_MS).toISOString();
+    sheetSyncState.lastError = "";
+    sheetSyncState.syncCount += 1;
+    sheetSyncState.lastPulledChanges = pulledChanges;
+    return { ok: true, pulledChanges };
+  } catch (err) {
+    sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet sync failed";
+    return { ok: false, pulledChanges: 0, error: sheetSyncState.lastError };
+  } finally {
+    sheetSyncState.inFlight = false;
+    sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
+  }
+}
+
+function saveDatabase(db: StoredPortalDatabase): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const cleanDb: StoredPortalDatabase = {
+    ...db,
+    config: { ...db.config },
+  };
+  delete cleanDb.config.ADMIN_PASS;
+
+  const tempFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(cleanDb, null, 2), "utf8");
+  fs.renameSync(tempFile, DB_FILE);
+}
+
+function ensureDatabase(): StoredPortalDatabase {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(DB_FILE)) {
+    const initial = createDefaultPortalDatabase();
+    saveDatabase(initial);
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, "utf8");
+    const parsed = JSON.parse(raw) as Partial<StoredPortalDatabase>;
+    const defaults = createDefaultPortalDatabase();
+    const mergedConfig: PortalConfig = { ...defaults.config, ...(parsed.config || {}) };
+    let migrated = false;
+
+    // Migrate any legacy plaintext ADMIN_PASS seamlessly into salted scrypt hash
+    const legacyPass = String(mergedConfig.ADMIN_PASS || "").trim();
+    if (legacyPass && !String(mergedConfig.ADMIN_PASS_HASH || "").trim()) {
+      mergedConfig.ADMIN_PASS_HASH = hashPassword(legacyPass);
+      mergedConfig.ADMIN_PASS_UPDATED_AT =
+        mergedConfig.ADMIN_PASS_UPDATED_AT || formatDateTime(new Date());
+      migrated = true;
+    }
+    if ("ADMIN_PASS" in mergedConfig) {
+      delete mergedConfig.ADMIN_PASS;
+      migrated = true;
+    }
+
+    const defaultSlot = createDefaultSlotData();
+    const rawSlot = parsed.slotData;
+    const mergedSlotConfig = { ...defaultSlot.config, ...(rawSlot?.config || {}) };
+    // Smoothly migrate legacy 7-day defaults to the new Daily IST (10k/8k/6k) & 5000->100000 defaults
+    if (
+      mergedSlotConfig.top1Coins === 5000 &&
+      mergedSlotConfig.top2Coins === 3000 &&
+      mergedSlotConfig.top3Coins === 1500
+    ) {
+      mergedSlotConfig.top1Coins = 10000;
+      mergedSlotConfig.top2Coins = 8000;
+      mergedSlotConfig.top3Coins = 6000;
+      mergedSlotConfig.top4To10Coins = 1000;
+      migrated = true;
+    }
+    if (
+      mergedSlotConfig.coinsPerConversionUnit === 100 &&
+      mergedSlotConfig.creditsPerConversionUnit === 10000
+    ) {
+      mergedSlotConfig.coinsPerConversionUnit = 5000;
+      mergedSlotConfig.creditsPerConversionUnit = 100000;
+      migrated = true;
+    }
+    if (mergedSlotConfig.rankingRetentionDays === 7) {
+      mergedSlotConfig.rankingRetentionDays = 1;
+      migrated = true;
+    }
+
+    if (!mergedConfig.GOOGLE_SHEET_ID) {
+      mergedConfig.GOOGLE_SHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
+      migrated = true;
+    }
+
+    const defaultPhoneMap = new Map(
+      defaultSlot.profiles.map((p) => [p.poppoId, p.phone || ""])
+    );
+    const normalizedProfiles = (
+      Array.isArray(rawSlot?.profiles) ? rawSlot.profiles : defaultSlot.profiles
+    ).map((p) => {
+      if (typeof p.phone === "string") return p;
+      migrated = true;
+      return {
+        ...p,
+        phone: defaultPhoneMap.get(p.poppoId) || "",
+      };
+    });
+
+    const mergedSlot: SlotDatabaseSlice = {
+      config: mergedSlotConfig,
+      profiles: normalizedProfiles,
+      rankingHistory: Array.isArray(rawSlot?.rankingHistory)
+        ? rawSlot.rankingHistory
+        : defaultSlot.rankingHistory,
+      redemptions: Array.isArray(rawSlot?.redemptions)
+        ? rawSlot.redemptions
+        : defaultSlot.redemptions,
+    };
+
+    // Enforce Daily 12:00 AM IST rollover on rankingHistory while keeping profiles permanent
+    const todayIstKey = getIstDateKey();
+    const prunedHistory = mergedSlot.rankingHistory.filter((entry) => {
+      const entryKey =
+        entry.istDayKey ||
+        (!Number.isNaN(Date.parse(entry.createdAtIso))
+          ? getIstDateKey(Date.parse(entry.createdAtIso))
+          : "");
+      return entryKey === todayIstKey;
+    });
+    if (prunedHistory.length !== mergedSlot.rankingHistory.length) {
+      mergedSlot.rankingHistory = prunedHistory;
+      migrated = true;
+    }
+
+    const db: StoredPortalDatabase = {
+      config: mergedConfig,
+      nocPolicy:
+        Array.isArray(parsed.nocPolicy) && parsed.nocPolicy.length > 0
+          ? parsed.nocPolicy
+          : defaults.nocPolicy,
+      nocRequests: Array.isArray(parsed.nocRequests) ? parsed.nocRequests : defaults.nocRequests,
+      feedback: Array.isArray(parsed.feedback) ? parsed.feedback : defaults.feedback,
+      news: Array.isArray(parsed.news) ? parsed.news : defaults.news,
+      buttons: Array.isArray(parsed.buttons) ? parsed.buttons : defaults.buttons,
+      faqs: Array.isArray(parsed.faqs) ? parsed.faqs : defaults.faqs,
+      translations: { ...defaults.translations, ...(parsed.translations || {}) },
+      slotData: mergedSlot,
+    };
+
+    if (!Array.isArray(parsed.feedback) || !rawSlot) {
+      migrated = true;
+    }
+
+    if (migrated) {
+      saveDatabase(db);
+    }
+    return db;
+  } catch {
+    const fallback = createDefaultPortalDatabase();
+    saveDatabase(fallback);
+    return fallback;
+  }
+}
+
+function formatDateTime(date: Date): string {
+  return date.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+function formatShortDate(date: Date): string {
+  return date.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function generateCertificateNo(): string {
+  const year = new Date().getFullYear();
+  const rnd = Math.floor(10000 + Math.random() * 90000);
+  return `UDAN-NOC-${year}-${rnd}`;
+}
+
+function sanitizeConfigForClient(config: PortalConfig, includeAdminWebhook = false): PortalConfig {
+  const safeConfig: PortalConfig = { ...config };
+  delete safeConfig.ADMIN_USER;
+  delete safeConfig.ADMIN_PASS;
+  delete safeConfig.ADMIN_PASS_HASH;
+  delete safeConfig.ADMIN_PASS_UPDATED_AT;
+  if (!includeAdminWebhook) {
+    delete safeConfig.GOOGLE_SHEET_WEBHOOK_URL;
+    delete safeConfig.GOOGLE_SHEET_ID;
+  }
+  return safeConfig;
+}
+
+function buildPublicPortalData(db: StoredPortalDatabase): PublicPortalData {
+  return {
+    config: sanitizeConfigForClient(db.config, false),
+    nocPolicy: db.nocPolicy.filter((tier) => tier.active !== "NO"),
+    news: db.news,
+    buttons: db.buttons.filter((btn) => btn.active !== "NO"),
+    faqs: db.faqs.filter((faq) => faq.active !== "NO"),
+    translations: db.translations,
+    generatedAt: Date.now(),
+  };
+}
+
+function getProfileDpSheetLabel(dp: string): string {
+  const clean = String(dp || "").trim();
+  if (!clean) return "avatar:champagne-crown";
+  return clean.startsWith("data:image/") ? "Custom Uploaded DP" : clean;
+}
+
+function recordSheetProfileBaselines(slotData: SlotDatabaseSlice): void {
+  const nowIso = new Date().toISOString();
+  const nextBaselines: Record<string, SheetProfileSyncBaseline> = {};
+  for (const p of slotData.profiles) {
+    nextBaselines[p.poppoId] = {
+      name: p.name,
+      credits: Math.max(0, Math.round(Number(p.credits || 0))),
+      poppoCoins: Math.max(0, Math.round(Number(p.poppoCoins || 0))),
+      dpLabel: getProfileDpSheetLabel(p.dp),
+      syncedAtIso: nowIso,
+    };
+  }
+  slotData.sheetProfileBaselines = nextBaselines;
+}
+
+function syncPlayerIdentityAcrossRecords(
+  slotData: SlotDatabaseSlice,
+  profile: SlotPlayerProfile
+): void {
+  for (const entry of slotData.rankingHistory) {
+    if (entry.poppoId === profile.poppoId) {
+      entry.name = profile.name;
+      entry.dp = profile.dp;
+    }
+  }
+  for (const rec of slotData.dailyTop3Archive || []) {
+    if (rec.poppoId === profile.poppoId && rec.payoutStatus === "PENDING") {
+      rec.name = profile.name;
+      rec.dp = profile.dp;
+    }
+  }
+}
+
+function snapshotTop3ArchiveForDay(
+  slotData: SlotDatabaseSlice,
+  targetIstDayKey: string,
+  allowOverwritePending = false
+): number {
+  if (!slotData.dailyTop3Archive) {
+    slotData.dailyTop3Archive = [];
+  }
+  const existingForDay = slotData.dailyTop3Archive.filter(
+    (rec) => rec.istDayKey === targetIstDayKey
+  );
+  if (existingForDay.length > 0 && !allowOverwritePending) {
+    return 0;
+  }
+
+  const top3 = buildIstLeaderboardForDay(
+    slotData.profiles,
+    slotData.rankingHistory,
+    slotData.config,
+    targetIstDayKey
+  ).slice(0, 3);
+
+  if (top3.length === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  let written = 0;
+
+  for (const row of top3) {
+    const rankNum = row.rank as 1 | 2 | 3;
+    const archiveId = `TOP3-${targetIstDayKey}-R${rankNum}`;
+    const existing = slotData.dailyTop3Archive.find((a) => a.archiveId === archiveId);
+    if (existing && existing.payoutStatus === "PAID") {
+      continue; // Never overwrite already-paid winner records
+    }
+    const prof = slotData.profiles.find((p) => p.poppoId === row.poppoId);
+    const nextRec: SlotDailyTop3ArchiveRecord = {
+      archiveId,
+      istDayKey: targetIstDayKey,
+      rank: rankNum,
+      poppoId: row.poppoId,
+      name: prof?.name || row.name,
+      phone: prof?.phone || "",
+      dp: prof?.dp || row.dp,
+      walletCredits: row.currentCredits,
+      bestWinToday: row.bestWinToday,
+      rewardCoins: row.rewardCoins,
+      payoutStatus: "PENDING",
+      archivedAtIso: nowIso,
+      paidAtIso: "",
+      adminNote: existing?.adminNote || "",
+    };
+
+    if (existing) {
+      Object.assign(existing, nextRec);
+    } else {
+      slotData.dailyTop3Archive.unshift(nextRec);
+    }
+    written++;
+  }
+
+  // Sort archive newest IST day first, then Rank 1 -> 2 -> 3
+  slotData.dailyTop3Archive.sort((a, b) => {
+    if (a.istDayKey !== b.istDayKey) return b.istDayKey.localeCompare(a.istDayKey);
+    return a.rank - b.rank;
+  });
+  return written;
+}
+
+function getSlotSlice(db: StoredPortalDatabase): SlotDatabaseSlice {
+  if (!db.slotData) {
+    db.slotData = createDefaultSlotData();
+  }
+  if (!Array.isArray(db.slotData.dailyTop3Archive)) {
+    db.slotData.dailyTop3Archive = [];
+  }
+  if (!db.slotData.sheetProfileBaselines || typeof db.slotData.sheetProfileBaselines !== "object") {
+    db.slotData.sheetProfileBaselines = {};
+  }
+  if (
+    typeof db.slotData.progressiveJackpotCredits !== "number" ||
+    !Number.isFinite(db.slotData.progressiveJackpotCredits) ||
+    db.slotData.progressiveJackpotCredits < PROGRESSIVE_JACKPOT_SEED
+  ) {
+    db.slotData.progressiveJackpotCredits = PROGRESSIVE_JACKPOT_SEED;
+  }
+  return db.slotData;
+}
+
+/**
+ * Automatically archives the completed IST day's Top 3 winners permanently (manual Coin payout)
+ * right before pruning previous-day spin logs at/after 12:00 AM IST.
+ */
+function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
+  const todayIstKey = getIstDateKey();
+
+  // Detect any previous IST day(s) present in rankingHistory & preserve their Top 3 permanently
+  const pastDayKeys = new Set<string>();
+  for (const entry of slotData.rankingHistory) {
+    const entryKey =
+      entry.istDayKey ||
+      (!Number.isNaN(Date.parse(entry.createdAtIso))
+        ? getIstDateKey(Date.parse(entry.createdAtIso))
+        : "");
+    if (entryKey && entryKey !== todayIstKey) {
+      pastDayKeys.add(entryKey);
+    }
+  }
+  const sortedPastDays = Array.from(pastDayKeys).sort();
+  for (const pastDay of sortedPastDays) {
+    snapshotTop3ArchiveForDay(slotData, pastDay, false);
+  }
+
+  const before = slotData.rankingHistory.length;
+  slotData.rankingHistory = slotData.rankingHistory.filter((entry) => {
+    const entryKey =
+      entry.istDayKey ||
+      (!Number.isNaN(Date.parse(entry.createdAtIso))
+        ? getIstDateKey(Date.parse(entry.createdAtIso))
+        : "");
+    return entryKey === todayIstKey;
+  });
+  return before - slotData.rankingHistory.length;
+}
+
+function sanitizeSlotDp(rawDp: unknown): string {
+  const dp = String(rawDp || "").trim();
+  if (!dp) return "avatar:champagne-crown";
+  if (dp.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(dp)) {
+    return dp;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(dp) && dp.length <= 220000) {
+    return dp;
+  }
+  return "avatar:champagne-crown";
+}
+
+function getPendingCoinsForPlayer(slotData: SlotDatabaseSlice, poppoId: string): number {
+  return slotData.redemptions
+    .filter((r) => r.poppoId === poppoId && r.status === "PENDING")
+    .reduce((sum, r) => sum + Math.max(0, Number(r.coins || 0)), 0);
+}
+
+function buildAdminDashboardData(db: StoredPortalDatabase): AdminDashboardData {
+  const enrichedRequests = db.nocRequests.map((req) => ({
+    ...req,
+    agency_name: db.config.AGENCY_NAME || "TEAM UDAN",
+    agency_id: db.config.AGENCY_ID || "2931185",
+    approved_by: req.approved_by || db.config.CERT_SIGNATORY || "Authorized Director • Team Udan",
+  }));
+
+  return {
+    config: sanitizeConfigForClient(db.config, true),
+    security: {
+      username: getEffectiveAdminUser(db),
+      envManaged: Boolean(getEnvAdminPass()),
+      passwordUpdatedAt: db.config.ADMIN_PASS_UPDATED_AT || "",
+    },
+    nocPolicy: db.nocPolicy,
+    nocRequests: enrichedRequests,
+    feedback: db.feedback,
+    news: db.news,
+    buttons: db.buttons,
+    faqs: db.faqs,
+    slotData: getSlotSlice(db),
+    sheetSyncStatus: {
+      active: Boolean(getEffectiveSheetWebhookUrl(db)),
+      intervalSeconds: Math.round(SHEET_SYNC_INTERVAL_MS / 1000),
+      spreadsheetId: db.config.GOOGLE_SHEET_ID || DEFAULT_LINKED_SHEET_ID,
+      webhookConfigured: Boolean(getEffectiveSheetWebhookUrl(db)),
+      inFlight: sheetSyncState.inFlight,
+      lastSyncAtIso: sheetSyncState.lastSyncAtIso,
+      nextSyncAtIso: sheetSyncState.nextSyncAtIso,
+      lastError: sheetSyncState.lastError,
+      syncCount: sheetSyncState.syncCount,
+      lastPulledChanges: sheetSyncState.lastPulledChanges,
+    },
+    publicData: buildPublicPortalData(db),
+  };
+}
+
+function broadcastPortalUpdate(db: StoredPortalDatabase): void {
+  if (liveClients.size === 0) return;
+  const payload = JSON.stringify(buildPublicPortalData(db));
+  for (const client of liveClients) {
+    try {
+      client.write(`event: portal-update\ndata: ${payload}\n\n`);
+    } catch {
+      liveClients.delete(client);
+    }
+  }
+}
+
+function issueSessionToken(username: string): string {
+  const token = `${crypto.randomBytes(24).toString("hex")}-${Date.now()}`;
+  adminSessions.set(token, {
+    username,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  return token;
+}
+
+function extractBearerToken(req: Request): string {
+  const authHeader = req.headers.authorization || "";
+  return authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ success: false, message: "Unauthorized: Please sign in again." });
+    return;
+  }
+  const session = adminSessions.get(token);
+  if (!session || session.expiresAt < Date.now()) {
+    adminSessions.delete(token);
+    res.status(401).json({ success: false, message: "Admin session expired. Please sign in again." });
+    return;
+  }
+  next();
+}
+
+const URL_CONFIG_KEYS = new Set(["DOWNLOAD_URL", "SUPPORT_URL", "GALLERY_URL", "LOGO_URL"]);
+const PROTECTED_CONFIG_KEYS = new Set([
+  "ADMIN_USER",
+  "ADMIN_PASS",
+  "ADMIN_PASS_HASH",
+  "ADMIN_PASS_UPDATED_AT",
+]);
+const ALLOWED_FEEDBACK_CATEGORIES = new Set<CreatorFeedbackCategory>([
+  "SUGGESTION",
+  "COMPLAINT",
+  "SUPPORT",
+  "APPRECIATION",
+]);
+const ALLOWED_FEEDBACK_STATUSES = new Set<CreatorFeedbackStatus>(["NEW", "REVIEWED", "RESOLVED"]);
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.use(express.json({ limit: "2mb" }));
+
+  // Ensure initial DB exists on startup
+  ensureDatabase();
+
+  // Disable caching on all API routes so admin changes always reflect immediately
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    next();
+  });
+
+  // PUBLIC ROUTES
+  app.get("/api/portal", (_req, res) => {
+    const db = ensureDatabase();
+    res.json({ success: true, data: buildPublicPortalData(db) });
+  });
+
+  // Real-time Server-Sent Events stream for instant live portal updates
+  app.get("/api/portal/stream", (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const db = ensureDatabase();
+    res.write(`event: portal-update\ndata: ${JSON.stringify(buildPublicPortalData(db))}\n\n`);
+    liveClients.add(res);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(": keep-alive\n\n");
+      } catch {
+        clearInterval(keepAlive);
+        liveClients.delete(res);
+      }
+    }, 25000);
+
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      liveClients.delete(res);
+    });
+  });
+
+  // CREATOR FEEDBACK SUBMISSION (+ DIRECT GOOGLE SHEET CODE.GS WEBHOOK FORWARDING)
+  app.post("/api/feedback/submit", async (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const rawCategory = String(body.category || "SUGGESTION").toUpperCase() as CreatorFeedbackCategory;
+    const category: CreatorFeedbackCategory = ALLOWED_FEEDBACK_CATEGORIES.has(rawCategory)
+      ? rawCategory
+      : "SUGGESTION";
+    const ratingNum = Math.round(Number(body.rating || 5));
+    const rating = Math.max(1, Math.min(5, Number.isFinite(ratingNum) ? ratingNum : 5));
+    const anonymous = Boolean(body.anonymous);
+    const hostId = anonymous ? "" : String(body.hostId || "").trim().slice(0, 64);
+    const hostName = anonymous
+      ? "Anonymous Creator"
+      : String(body.hostName || "").trim().slice(0, 100);
+    const message = String(body.message || "").trim().slice(0, 2000);
+
+    if (message.length < 4) {
+      res.status(400).json({
+        success: false,
+        message: "Please write a short feedback message (at least 4 characters).",
+      });
+      return;
+    }
+
+    if (!anonymous && !hostName && !hostId) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter your Name or Poppo Host ID, or enable Anonymous mode.",
+      });
+      return;
+    }
+
+    const now = new Date();
+    const record: CreatorFeedbackRecord = {
+      feedback_id: `FB-${Math.floor(100000 + Math.random() * 900000)}`,
+      submitted_at: formatDateTime(now),
+      created_at_iso: now.toISOString(),
+      category,
+      rating,
+      host_id: hostId,
+      host_name: hostName || `Host ${hostId}`,
+      anonymous,
+      message,
+      status: "NEW",
+      admin_note: "",
+      sheet_synced: false,
+    };
+
+    db.feedback.unshift(record);
+    saveDatabase(db);
+
+    // Forward immediately to configured Google Sheet Code.gs endpoint if set
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const result = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "submitFeedback",
+        record,
+      });
+      record.sheet_synced = result.ok;
+      record.sheet_sync_error = result.ok ? "" : result.error || "Sync pending";
+      saveDatabase(db);
+    }
+
+    res.json({
+      success: true,
+      record,
+      message: record.sheet_synced
+        ? "Feedback saved & synced directly to Google Sheet!"
+        : "Feedback received by Team Udan Admin Dashboard!",
+    });
+  });
+
+  app.post("/api/noc/submit", (req, res) => {
+    const db = ensureDatabase();
+    const body = req.body as Record<string, unknown>;
+    const hostId = String(body.hostId || "").trim();
+    const hostName = String(body.hostName || "").trim();
+    const levelRange = String(body.levelRange || "").trim();
+    const contact = String(body.contact || "").trim();
+    const reason = String(body.reason || "").trim();
+    const paymentRef = String(body.paymentRef || "").trim();
+
+    if (!hostId || !hostName || !levelRange) {
+      res.status(400).json({
+        success: false,
+        message: "Host ID, Host Name, and Live Level Tier are required.",
+      });
+      return;
+    }
+
+    const matchedTier = db.nocPolicy.find((t) => t.level_range === levelRange);
+    const feeUsd = matchedTier?.fee_usd || String(body.feeUsd || "As per Policy").trim();
+    const requestId = `REQ-${Math.floor(100000 + Math.random() * 900000)}`;
+    const submittedAt = formatDateTime(new Date());
+
+    const record: NocRequestRecord = {
+      request_id: requestId,
+      submitted_at: submittedAt,
+      host_id: hostId,
+      host_name: hostName,
+      level_range: levelRange,
+      fee_usd: feeUsd,
+      contact,
+      reason,
+      payment_ref: paymentRef,
+      status: "PENDING",
+      certificate_no: "",
+      approved_at: "",
+      approved_by: "",
+      admin_note: "Submitted online. Awaiting Admin verification.",
+    };
+
+    db.nocRequests.unshift(record);
+    saveDatabase(db);
+
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertNocRequest",
+        request: record,
+      });
+    }
+
+    res.json({
+      success: true,
+      request: {
+        ...record,
+        agency_name: db.config.AGENCY_NAME,
+        agency_id: db.config.AGENCY_ID,
+      },
+    });
+  });
+
+  app.get("/api/noc/lookup", (req, res) => {
+    const q = String(req.query.q || "").trim().toLowerCase();
+    if (!q) {
+      res.status(400).json({ success: false, message: "Please enter a Host ID or Request ID." });
+      return;
+    }
+
+    const db = ensureDatabase();
+    let mutated = false;
+    const matches: NocRequestRecord[] = [];
+
+    for (const item of db.nocRequests) {
+      if (item.request_id.toLowerCase() === q || item.host_id.toLowerCase() === q) {
+        if (item.status === "APPROVED") {
+          if (!item.certificate_no) {
+            item.certificate_no = generateCertificateNo();
+            mutated = true;
+          }
+          if (!item.approved_at) {
+            item.approved_at = formatShortDate(new Date());
+            mutated = true;
+          }
+          if (!item.approved_by) {
+            item.approved_by = db.config.CERT_SIGNATORY || "Authorized Director • Team Udan";
+            mutated = true;
+          }
+        }
+        matches.push({
+          ...item,
+          approved_by: item.approved_by || db.config.CERT_SIGNATORY || "Authorized Director • Team Udan",
+          agency_name: db.config.AGENCY_NAME || "TEAM UDAN",
+          agency_id: db.config.AGENCY_ID || "2931185",
+        });
+      }
+    }
+
+    if (mutated) {
+      saveDatabase(db);
+    }
+
+    res.json({ success: true, records: matches });
+  });
+
+  // ADMIN AUTH & FIRST-RUN SETUP ROUTES
+  app.get("/api/admin/status", (_req, res) => {
+    const db = ensureDatabase();
+    res.json({
+      success: true,
+      setupRequired: isFirstRunSetupRequired(db),
+      envManaged: Boolean(getEnvAdminPass()),
+      usernameHint: getEffectiveAdminUser(db),
+    });
+  });
+
+  app.post("/api/admin/setup", (req, res) => {
+    const db = ensureDatabase();
+    if (!isFirstRunSetupRequired(db)) {
+      res.status(403).json({
+        success: false,
+        message: "Admin account is already configured. Please sign in with your password.",
+      });
+      return;
+    }
+
+    const { username, password } = req.body as { username?: string; password?: string };
+    const cleanUser = String(username || "admin").trim();
+    const cleanPass = String(password || "").trim();
+
+    if (cleanUser.length < 3) {
+      res.status(400).json({ success: false, message: "Username must be at least 3 characters." });
+      return;
+    }
+    if (cleanPass.length < 6) {
+      res.status(400).json({ success: false, message: "Password must be at least 6 characters." });
+      return;
+    }
+
+    db.config.ADMIN_USER = cleanUser;
+    db.config.ADMIN_PASS_HASH = hashPassword(cleanPass);
+    db.config.ADMIN_PASS_UPDATED_AT = formatDateTime(new Date());
+    delete db.config.ADMIN_PASS;
+    saveDatabase(db);
+
+    const token = issueSessionToken(cleanUser);
+    res.json({
+      success: true,
+      token,
+      message: "Admin account created and secured.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/login", (req, res) => {
+    const db = ensureDatabase();
+    if (isFirstRunSetupRequired(db)) {
+      res.status(409).json({
+        success: false,
+        setupRequired: true,
+        message: "First-time setup required. Please set your Admin password.",
+      });
+      return;
+    }
+
+    const { username, password } = req.body as { username?: string; password?: string };
+    const expectedUser = getEffectiveAdminUser(db);
+    const inputUser = String(username || expectedUser).trim() || expectedUser;
+    const inputPass = String(password || "").trim();
+
+    if (
+      timingSafeStringEqual(inputUser.toLowerCase(), expectedUser.toLowerCase()) &&
+      verifyAdminPassword(db, inputPass)
+    ) {
+      const token = issueSessionToken(expectedUser);
+      res.json({
+        success: true,
+        token,
+        adminData: buildAdminDashboardData(db),
+      });
+      return;
+    }
+
+    res.status(401).json({ success: false, message: "Invalid Admin Password." });
+  });
+
+  app.post("/api/admin/logout", (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      adminSessions.delete(token);
+    }
+    res.json({ success: true, message: "Signed out of Admin Control Center." });
+  });
+
+  app.post("/api/admin/credentials", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    if (getEnvAdminPass()) {
+      res.status(400).json({
+        success: false,
+        message:
+          "Admin password is managed by server environment secret (ADMIN_PASS). Update it in project Secrets.",
+      });
+      return;
+    }
+
+    const body = req.body as {
+      currentPassword?: string;
+      newUsername?: string;
+      newPassword?: string;
+    };
+
+    const currentPassword = String(body.currentPassword || "").trim();
+    const newUsername = String(body.newUsername || "").trim();
+    const newPassword = String(body.newPassword || "").trim();
+
+    if (!currentPassword) {
+      res.status(400).json({ success: false, message: "Please enter your current password." });
+      return;
+    }
+    if (!verifyAdminPassword(db, currentPassword)) {
+      res.status(401).json({ success: false, message: "Current password is incorrect." });
+      return;
+    }
+
+    const targetUser = newUsername || getEffectiveAdminUser(db);
+    if (targetUser.length < 3) {
+      res.status(400).json({ success: false, message: "Admin username must be at least 3 characters." });
+      return;
+    }
+    if (newPassword && newPassword.length < 6) {
+      res.status(400).json({ success: false, message: "New password must be at least 6 characters." });
+      return;
+    }
+
+    db.config.ADMIN_USER = targetUser;
+    if (newPassword) {
+      db.config.ADMIN_PASS_HASH = hashPassword(newPassword);
+      db.config.ADMIN_PASS_UPDATED_AT = formatDateTime(new Date());
+    }
+    delete db.config.ADMIN_PASS;
+    saveDatabase(db);
+
+    adminSessions.clear();
+    const freshToken = issueSessionToken(targetUser);
+
+    res.json({
+      success: true,
+      token: freshToken,
+      message: newPassword
+        ? "Admin username & password updated permanently."
+        : "Admin username updated permanently.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.get("/api/admin/dashboard", requireAdminAuth, (_req, res) => {
+    const db = ensureDatabase();
+    res.json({ success: true, adminData: buildAdminDashboardData(db) });
+  });
+
+  // ADMIN CREATOR FEEDBACK MANAGEMENT & GOOGLE SHEET SYNC
+  app.post("/api/admin/feedback/update", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as {
+      feedback_id?: string;
+      status?: CreatorFeedbackStatus;
+      admin_note?: string;
+    };
+
+    const feedbackId = String(body.feedback_id || "").trim();
+    const rawStatus = String(body.status || "REVIEWED").toUpperCase() as CreatorFeedbackStatus;
+    const status: CreatorFeedbackStatus = ALLOWED_FEEDBACK_STATUSES.has(rawStatus)
+      ? rawStatus
+      : "REVIEWED";
+    const adminNote = String(body.admin_note || "").trim().slice(0, 1000);
+
+    const target = db.feedback.find((f) => f.feedback_id === feedbackId);
+    if (!target) {
+      res.status(404).json({ success: false, message: "Feedback entry not found." });
+      return;
+    }
+
+    target.status = status;
+    target.admin_note = adminNote;
+    saveDatabase(db);
+
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "updateFeedback",
+        feedback_id: target.feedback_id,
+        status: target.status,
+        admin_note: target.admin_note,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: `Feedback ${target.feedback_id} marked as ${status}.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.delete("/api/admin/feedback/:feedbackId", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const feedbackId = String(req.params.feedbackId || "").trim();
+    const prevLength = db.feedback.length;
+    db.feedback = db.feedback.filter((f) => f.feedback_id !== feedbackId);
+
+    if (db.feedback.length === prevLength) {
+      res.status(404).json({ success: false, message: "Feedback entry not found." });
+      return;
+    }
+
+    saveDatabase(db);
+    res.json({
+      success: true,
+      message: "Feedback entry deleted.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/feedback/sync-sheet", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as { webhookUrl?: string };
+    const candidateUrl =
+      body.webhookUrl !== undefined
+        ? String(body.webhookUrl).trim()
+        : String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+
+    if (!candidateUrl) {
+      db.config.GOOGLE_SHEET_WEBHOOK_URL = "";
+      saveDatabase(db);
+      res.json({
+        success: true,
+        message: "Google Sheet webhook disconnected.",
+        adminData: buildAdminDashboardData(db),
+      });
+      return;
+    }
+
+    if (!isValidAppsScriptWebhookUrl(candidateUrl)) {
+      res.status(400).json({
+        success: false,
+        message:
+          "Please enter a valid deployed Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec).",
+      });
+      return;
+    }
+
+    db.config.GOOGLE_SHEET_WEBHOOK_URL = candidateUrl;
+    saveDatabase(db);
+
+    const pingResult = await forwardToGoogleSheetWebhook(candidateUrl, { action: "ping" });
+    if (!pingResult.ok) {
+      res.status(502).json({
+        success: false,
+        message: `Webhook saved, but test failed: ${pingResult.error || "Check Apps Script deployment access (Anyone)."}`,
+      });
+      return;
+    }
+
+    let syncedCount = 0;
+    for (const entry of db.feedback) {
+      if (!entry.sheet_synced) {
+        const pushRes = await forwardToGoogleSheetWebhook(candidateUrl, {
+          action: "submitFeedback",
+          record: entry,
+        });
+        if (pushRes.ok) {
+          entry.sheet_synced = true;
+          entry.sheet_sync_error = "";
+          syncedCount += 1;
+        } else {
+          entry.sheet_sync_error = pushRes.error || "Sync failed";
+        }
+      }
+    }
+    saveDatabase(db);
+
+    res.json({
+      success: true,
+      message:
+        syncedCount > 0
+          ? `Google Sheet connected! Synced ${syncedCount} feedback entr${syncedCount === 1 ? "y" : "ies"}.`
+          : "Google Sheet connected and verified live!",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/noc/update", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const body = req.body as {
+      request_id?: string;
+      status?: NocStatus;
+      admin_note?: string;
+      approved_by?: string;
+    };
+
+    const reqId = String(body.request_id || "").trim();
+    const newStatus = String(body.status || "PENDING").toUpperCase() as NocStatus;
+    const adminNote = String(body.admin_note || "").trim();
+
+    const target = db.nocRequests.find((r) => r.request_id === reqId);
+    if (!target) {
+      res.status(404).json({ success: false, message: "NOC request not found." });
+      return;
+    }
+
+    target.status = newStatus;
+    target.admin_note = adminNote;
+
+    if (newStatus === "APPROVED") {
+      if (!target.certificate_no) {
+        target.certificate_no = generateCertificateNo();
+      }
+      if (!target.approved_at) {
+        target.approved_at = formatShortDate(new Date());
+      }
+      target.approved_by = String(
+        body.approved_by || target.approved_by || db.config.CERT_SIGNATORY || "Authorized Director • Team Udan"
+      ).trim();
+    } else if (newStatus === "REJECTED") {
+      target.certificate_no = "";
+      target.approved_at = "";
+    }
+
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertNocRequest",
+        request: target,
+      });
+    }
+
+    res.json({
+      success: true,
+      message:
+        newStatus === "APPROVED"
+          ? `Approved & Official Certificate Issued (${target.certificate_no})`
+          : `Request updated to ${newStatus}`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.delete("/api/admin/noc/:requestId", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const requestId = String(req.params.requestId || "").trim();
+    const prevLength = db.nocRequests.length;
+    db.nocRequests = db.nocRequests.filter((r) => r.request_id !== requestId);
+
+    if (db.nocRequests.length === prevLength) {
+      res.status(404).json({ success: false, message: "Request not found." });
+      return;
+    }
+
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    res.json({
+      success: true,
+      message: "Request deleted.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/settings", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const incoming = (req.body || {}) as Partial<PortalConfig>;
+
+    if (typeof incoming.GOOGLE_SHEET_WEBHOOK_URL === "string") {
+      const candidate = incoming.GOOGLE_SHEET_WEBHOOK_URL.trim();
+      if (candidate && !isValidAppsScriptWebhookUrl(candidate)) {
+        res.status(400).json({
+          success: false,
+          message:
+            "Google Sheet Webhook URL must be an Apps Script Web App URL (https://script.google.com/macros/s/.../exec).",
+        });
+        return;
+      }
+    }
+
+    for (const [key, val] of Object.entries(incoming)) {
+      if (PROTECTED_CONFIG_KEYS.has(key)) continue;
+      if (typeof val !== "string") continue;
+
+      if (URL_CONFIG_KEYS.has(key)) {
+        const trimmed = val.trim();
+        db.config[key] = trimmed ? normalizePortalUrl(trimmed, "#") : "";
+      } else {
+        db.config[key] = val.trim();
+      }
+    }
+
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    res.json({
+      success: true,
+      message: "Settings & links updated live across the portal.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/policy", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const tiers = Array.isArray(req.body?.tiers) ? (req.body.tiers as NocPolicyTier[]) : [];
+    db.nocPolicy = tiers
+      .filter((t) => String(t.level_range || "").trim().length > 0)
+      .map((t, idx) => ({
+        tier_id: String(t.tier_id || `TIER_${idx + 1}`),
+        level_range: String(t.level_range || "").trim(),
+        fee_usd: String(t.fee_usd || "").trim(),
+        guarantee_en: String(t.guarantee_en || "Guaranteed Leave · Zero Objection").trim(),
+        guarantee_hi: String(t.guarantee_hi || t.guarantee_en || "").trim(),
+        guarantee_hinglish: String(t.guarantee_hinglish || t.guarantee_en || "").trim(),
+        active: String(t.active || "YES").toUpperCase() === "NO" ? "NO" : "YES",
+      }));
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    res.json({
+      success: true,
+      message: "NOC Policy tiers updated live.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/news", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const items = Array.isArray(req.body?.news) ? (req.body.news as NewsItem[]) : [];
+    db.news = items
+      .filter((n) => String(n.title_en || "").trim().length > 0)
+      .map((n, idx) => {
+        const titleEn = String(n.title_en || "").trim();
+        return {
+          id: String(n.id || `news_${Date.now()}_${idx}`),
+          tag: String(n.tag || "UPDATE").trim(),
+          title_en: titleEn,
+          title_hi: String(n.title_hi || titleEn).trim(),
+          title_hinglish: String(n.title_hinglish || titleEn).trim(),
+          date: String(n.date || "Live").trim(),
+          link: normalizePortalUrl(n.link, "#"),
+          content: String(n.content || "").trim(),
+          pinned: Boolean(n.pinned ?? true),
+        };
+      });
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    res.json({
+      success: true,
+      message: "News & Circulars updated live.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/buttons", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const items = Array.isArray(req.body?.buttons) ? (req.body.buttons as HubButtonItem[]) : [];
+    const existingById = new Map(db.buttons.map((b) => [b.id, b]));
+
+    db.buttons = items
+      .filter((b) => String(b.title_en || "").trim().length > 0)
+      .map((b, idx) => {
+        const id = String(b.id || `btn_${Date.now()}_${idx}`);
+        const prev = existingById.get(id);
+        const titleEn = String(b.title_en || "").trim();
+        const subEn = String(b.sub_en || "").trim();
+
+        const rawTitleHi = String(b.title_hi || "").trim();
+        const rawTitleHinglish = String(b.title_hinglish || "").trim();
+        const rawSubHi = String(b.sub_hi || "").trim();
+        const rawSubHinglish = String(b.sub_hinglish || "").trim();
+
+        const titleChanged = prev && prev.title_en !== titleEn;
+        const subChanged = prev && prev.sub_en !== subEn;
+
+        const titleHi =
+          !rawTitleHi || (titleChanged && rawTitleHi === prev.title_hi) ? titleEn : rawTitleHi;
+        const titleHinglish =
+          !rawTitleHinglish || (titleChanged && rawTitleHinglish === prev.title_hinglish)
+            ? titleEn
+            : rawTitleHinglish;
+        const subHi = !rawSubHi || (subChanged && rawSubHi === prev.sub_hi) ? subEn : rawSubHi;
+        const subHinglish =
+          !rawSubHinglish || (subChanged && rawSubHinglish === prev.sub_hinglish)
+            ? subEn
+            : rawSubHinglish;
+
+        return {
+          id,
+          icon: String(b.icon || "zap").trim(),
+          title_en: titleEn,
+          title_hi: titleHi,
+          title_hinglish: titleHinglish,
+          sub_en: subEn,
+          sub_hi: subHi,
+          sub_hinglish: subHinglish,
+          url: normalizePortalUrl(b.url, "#"),
+          badge: String(b.badge || "").trim(),
+          active: String(b.active || "YES").toUpperCase() === "NO" ? "NO" : "YES",
+        };
+      });
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    res.json({
+      success: true,
+      message: "Command Hub links & cards updated live.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/faqs", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const items = Array.isArray(req.body?.faqs) ? (req.body.faqs as FaqItem[]) : [];
+    db.faqs = items
+      .filter((f) => String(f.q_en || "").trim().length > 0)
+      .map((f, idx) => ({
+        id: String(f.id || `faq_${Date.now()}_${idx}`),
+        q_en: String(f.q_en || "").trim(),
+        q_hi: String(f.q_hi || f.q_en || "").trim(),
+        q_hinglish: String(f.q_hinglish || f.q_en || "").trim(),
+        a_en: String(f.a_en || "").trim(),
+        a_hi: String(f.a_hi || f.a_en || "").trim(),
+        a_hinglish: String(f.a_hinglish || f.a_en || "").trim(),
+        active: String(f.active || "YES").toUpperCase() === "NO" ? "NO" : "YES",
+      }));
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    res.json({
+      success: true,
+      message: "FAQs updated live.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/reset", requireAdminAuth, (_req, res) => {
+    const currentDb = ensureDatabase();
+    const fresh = createDefaultPortalDatabase();
+    fresh.config.ADMIN_USER = currentDb.config.ADMIN_USER || fresh.config.ADMIN_USER;
+    if (currentDb.config.ADMIN_PASS_HASH) {
+      fresh.config.ADMIN_PASS_HASH = currentDb.config.ADMIN_PASS_HASH;
+      fresh.config.ADMIN_PASS_UPDATED_AT = currentDb.config.ADMIN_PASS_UPDATED_AT;
+    }
+    if (currentDb.config.GOOGLE_SHEET_WEBHOOK_URL) {
+      fresh.config.GOOGLE_SHEET_WEBHOOK_URL = currentDb.config.GOOGLE_SHEET_WEBHOOK_URL;
+    }
+    if (currentDb.config.GOOGLE_SHEET_ID) {
+      fresh.config.GOOGLE_SHEET_ID = currentDb.config.GOOGLE_SHEET_ID;
+    }
+    if (currentDb.slotData) {
+      fresh.slotData = currentDb.slotData;
+    }
+    saveDatabase(fresh);
+    broadcastPortalUpdate(fresh);
+    res.json({
+      success: true,
+      message: "Fresh Team Udan content restored live (Admin login & Slot profiles preserved).",
+      adminData: buildAdminDashboardData(fresh),
+    });
+  });
+
+  /* ======================== 3D FREE-PLAY SLOT ARCADE API ======================== */
+
+  app.get("/api/slot/overview", (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const prunedCount = pruneSlotRankingHistoryInPlace(slotData);
+    if (prunedCount > 0) {
+      saveDatabase(db);
+    }
+
+    const poppoId = String(req.query.poppoId || "").trim();
+    const profile = poppoId
+      ? slotData.profiles.find((p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()) || null
+      : null;
+
+    const nowMs = Date.now();
+    const leaderboard = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config,
+      nowMs
+    );
+    const playerRedemptions = profile
+      ? slotData.redemptions.filter((r) => r.poppoId === profile.poppoId)
+      : [];
+
+    res.json({
+      success: true,
+      config: slotData.config,
+      profile,
+      leaderboard,
+      redemptions: playerRedemptions,
+      activePlayersCount: slotData.profiles.length,
+      progressiveJackpotCredits: Math.round(
+        slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
+      ),
+      luckyDropCooldownSec: Math.round(LUCKY_DROP_COOLDOWN_MS / 1000),
+      istDayKey: getIstDateKey(nowMs),
+      nextResetIso: getNextIstMidnightIso(nowMs),
+      prunedCount,
+    });
+  });
+
+  app.post("/api/slot/profile", async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const poppoId = String(body.poppoId || "").trim().slice(0, 24);
+    const name = String(body.name || "").trim().slice(0, 48);
+    const rawPhone = String(body.phone || "").trim().slice(0, 24);
+    const phoneDigits = rawPhone.replace(/\D/g, "");
+    const dp = sanitizeSlotDp(body.dp);
+
+    if (!/^[A-Za-z0-9_-]{4,24}$/.test(poppoId)) {
+      res.status(400).json({
+        success: false,
+        message: "Enter a valid Poppo ID (4–24 letters or numbers).",
+      });
+      return;
+    }
+    if (name.length < 2) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter your display name (at least 2 characters).",
+      });
+      return;
+    }
+    if (phoneDigits.length < 10 || phoneDigits.length > 15 || !/^[+\d\s()-]+$/.test(rawPhone)) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a valid phone number (10–15 digits).",
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let existing = slotData.profiles.find(
+      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
+    );
+    let isNew = false;
+
+    if (!existing) {
+      isNew = true;
+      existing = {
+        poppoId,
+        name,
+        phone: rawPhone,
+        dp,
+        credits: Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000)),
+        poppoCoins: 0,
+        totalSpins: 0,
+        totalWonCredits: 0,
+        biggestWin: 0,
+        lastDailyClaimIso: nowIso,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+        sheetSynced: false,
+      };
+      slotData.profiles.unshift(existing);
+    } else {
+      existing.name = name;
+      existing.phone = rawPhone;
+      existing.dp = dp;
+      existing.updatedAtIso = nowIso;
+    }
+
+    // Sync permanent profile to Google Sheet if connected
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile: existing,
+      });
+      existing.sheetSynced = sheetRes.ok;
+    }
+
+    saveDatabase(db);
+
+    const nowMs = Date.now();
+    const leaderboard = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config,
+      nowMs
+    );
+    const playerRedemptions = slotData.redemptions.filter((r) => r.poppoId === existing.poppoId);
+
+    res.json({
+      success: true,
+      isNew,
+      message: isNew
+        ? `Welcome ${existing.name}! 1,00,000 Free Fun Credits added to your arcade profile.`
+        : `Profile updated permanently for ${existing.name}.`,
+      profile: existing,
+      overview: {
+        success: true,
+        config: slotData.config,
+        profile: existing,
+        leaderboard,
+        redemptions: playerRedemptions,
+        activePlayersCount: slotData.profiles.length,
+        progressiveJackpotCredits: Math.round(
+          slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
+        ),
+        luckyDropCooldownSec: Math.round(LUCKY_DROP_COOLDOWN_MS / 1000),
+        istDayKey: getIstDateKey(nowMs),
+        nextResetIso: getNextIstMidnightIso(nowMs),
+      },
+    });
+  });
+
+  app.post("/api/slot/daily-claim", async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const poppoId = String((req.body as { poppoId?: string })?.poppoId || "").trim();
+
+    const profile = slotData.profiles.find(
+      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
+    );
+    if (!profile) {
+      res.status(404).json({ success: false, message: "Player profile not found. Please sign in first." });
+      return;
+    }
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const lastMs = Date.parse(profile.lastDailyClaimIso || "");
+    const nowMs = Date.now();
+    if (!Number.isNaN(lastMs) && nowMs - lastMs < DAY_MS) {
+      const remainingMs = DAY_MS - (nowMs - lastMs);
+      const hrs = Math.floor(remainingMs / 3600000);
+      const mins = Math.ceil((remainingMs % 3600000) / 60000);
+      res.status(400).json({
+        success: false,
+        message: `Daily 1 Lakh reward already claimed. Next free reset in ${hrs}h ${mins}m.`,
+      });
+      return;
+    }
+
+    const grant = Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
+    profile.credits += grant;
+    profile.lastDailyClaimIso = new Date(nowMs).toISOString();
+    profile.updatedAtIso = profile.lastDailyClaimIso;
+
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile,
+      });
+      profile.sheetSynced = sheetRes.ok;
+    }
+
+    saveDatabase(db);
+    const leaderboard = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config,
+      nowMs
+    );
+    res.json({
+      success: true,
+      grantedCredits: grant,
+      message: `+${grant.toLocaleString("en-IN")} Free Fun Credits claimed! Next reset in 24 hours.`,
+      profile,
+      leaderboard,
+    });
+  });
+
+  app.post("/api/slot/lucky-drop", async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const poppoId = String((req.body as { poppoId?: string })?.poppoId || "").trim();
+
+    const profile = slotData.profiles.find(
+      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
+    );
+    if (!profile) {
+      res.status(404).json({ success: false, message: "Create your player profile to claim Lucky Drops." });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const lastMs = Date.parse(profile.lastLuckyDropIso || "");
+    if (!Number.isNaN(lastMs) && nowMs - lastMs < LUCKY_DROP_COOLDOWN_MS) {
+      const remainingSec = Math.ceil((LUCKY_DROP_COOLDOWN_MS - (nowMs - lastMs)) / 1000);
+      res.status(400).json({
+        success: false,
+        message: `Next Reef Lucky Drop unlocks in ${remainingSec}s.`,
+      });
+      return;
+    }
+
+    // Award a thrilling randomized bonus between 15,000 and 50,000 Fun Credits (2,500 increments)
+    const grantedCredits = 15000 + crypto.randomInt(0, 15) * 2500;
+    const nowIso = new Date(nowMs).toISOString();
+    const todayIstKey = getIstDateKey(nowMs);
+
+    profile.credits += grantedCredits;
+    profile.lastLuckyDropIso = nowIso;
+    profile.updatedAtIso = nowIso;
+
+    // Ensure player is registered as active today so their boosted Fun Credit balance shows live on the Daily Leaderboard
+    const hasEntryToday = slotData.rankingHistory.some((e) => {
+      const key = e.istDayKey || (!Number.isNaN(Date.parse(e.createdAtIso)) ? getIstDateKey(Date.parse(e.createdAtIso)) : "");
+      return key === todayIstKey && e.poppoId === profile.poppoId;
+    });
+    if (!hasEntryToday) {
+      slotData.rankingHistory.unshift({
+        entryId: `DRP-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`,
+        poppoId: profile.poppoId,
+        name: profile.name,
+        dp: profile.dp,
+        scoreDelta: profile.credits,
+        winCredits: grantedCredits,
+        betCredits: 0,
+        winTier: "NORMAL",
+        istDayKey: todayIstKey,
+        createdAtIso: nowIso,
+      });
+    }
+
+    saveDatabase(db);
+
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile,
+      });
+    }
+
+    const leaderboard = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config,
+      nowMs
+    );
+
+    res.json({
+      success: true,
+      grantedCredits,
+      message: `Lucky Reef Chest! +${grantedCredits.toLocaleString("en-IN")} Fun Credits added to your wallet!`,
+      profile,
+      leaderboard,
+      nextLuckyDropIso: new Date(nowMs + LUCKY_DROP_COOLDOWN_MS).toISOString(),
+      progressiveJackpotCredits: Math.round(
+        slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
+      ),
+    });
+  });
+
+  app.post("/api/slot/spin", async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as { poppoId?: string; betCredits?: number };
+    const poppoId = String(body.poppoId || "").trim();
+    const betCredits = Math.round(Number(body.betCredits || 0));
+
+    const profile = slotData.profiles.find(
+      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
+    );
+    if (!profile) {
+      res.status(404).json({ success: false, message: "Create your player profile to spin." });
+      return;
+    }
+
+    const allowedBets: readonly number[] = SLOT_BET_OPTIONS;
+    if (!allowedBets.includes(betCredits)) {
+      res.status(400).json({ success: false, message: "Please select a valid fun credit stake." });
+      return;
+    }
+    if (profile.credits < betCredits) {
+      res.status(400).json({
+        success: false,
+        message: "Not enough fun credits for this stake. Lower your stake, convert coins, or claim your Lucky Drop / 24h free refill.",
+      });
+      return;
+    }
+
+    // Feed live Progressive Reef Jackpot pool on every spin
+    const jackpotContribution = Math.max(50, Math.round(betCredits * 0.04));
+    slotData.progressiveJackpotCredits =
+      Math.round(slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED) +
+      jackpotContribution;
+
+    // Strictly fair cryptographic RNG across all 15 boxes (5 columns x 3 rows)
+    const grid: SlotSymbolId[][] = [];
+    for (let col = 0; col < 5; col++) {
+      const column: SlotSymbolId[] = [];
+      for (let row = 0; row < 3; row++) {
+        const roll = crypto.randomInt(0, SLOT_TOTAL_WEIGHT);
+        column.push(pickWeightedSymbol(roll));
+      }
+      grid.push(column);
+    }
+
+    const evaluation = evaluateSlotGrid(grid, betCredits);
+    const nearMissCols = detectNearMissColumns(grid);
+    const nowIso = new Date().toISOString();
+
+    let jackpotWonCredits = 0;
+    if (evaluation.hasFiveWilds) {
+      jackpotWonCredits = Math.round(
+        slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
+      );
+      slotData.progressiveJackpotCredits = PROGRESSIVE_JACKPOT_SEED;
+    }
+
+    const combinedWinCredits = evaluation.totalWinCredits + jackpotWonCredits;
+
+    profile.credits = Math.max(0, profile.credits - betCredits + combinedWinCredits);
+    profile.totalSpins += 1;
+    profile.totalWonCredits += combinedWinCredits;
+    if (combinedWinCredits > profile.biggestWin) {
+      profile.biggestWin = combinedWinCredits;
+    }
+    profile.updatedAtIso = nowIso;
+
+    // Active-today log entry (Daily IST Leaderboard ranks strictly by live Fun Credit balance)
+    const nowMs = Date.now();
+    const todayIstKey = getIstDateKey(nowMs);
+    const roundId = `RND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const rankingEntry: SlotRankingEntry = {
+      entryId: `RNK-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`,
+      poppoId: profile.poppoId,
+      name: profile.name,
+      dp: profile.dp,
+      scoreDelta: profile.credits,
+      winCredits: combinedWinCredits,
+      betCredits,
+      winTier: jackpotWonCredits > 0 ? "JACKPOT" : evaluation.winTier,
+      istDayKey: todayIstKey,
+      createdAtIso: nowIso,
+    };
+
+    slotData.rankingHistory.unshift(rankingEntry);
+    if (slotData.rankingHistory.length > 2500) {
+      slotData.rankingHistory = slotData.rankingHistory.slice(0, 2500);
+    }
+    pruneSlotRankingHistoryInPlace(slotData);
+    saveDatabase(db);
+
+    // Fire-and-forget Google Sheet sync so spin latency stays snappy
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "logSlotRanking",
+        entry: rankingEntry,
+        istDayKey: todayIstKey,
+      });
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile,
+      });
+    }
+
+    const leaderboard = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config,
+      nowMs
+    );
+
+    res.json({
+      success: true,
+      roundId,
+      grid,
+      betCredits,
+      totalWinCredits: combinedWinCredits,
+      jackpotWonCredits,
+      progressiveJackpotCredits: Math.round(
+        slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
+      ),
+      nearMissCols,
+      matchedPaylines: evaluation.matchedPaylines,
+      winTier: jackpotWonCredits > 0 ? "JACKPOT" : evaluation.winTier,
+      profile,
+      leaderboard,
+      config: slotData.config,
+      istDayKey: todayIstKey,
+      nextResetIso: getNextIstMidnightIso(nowMs),
+    });
+  });
+
+  app.post("/api/slot/redeem", async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as {
+      poppoId?: string;
+      targetPoppoId?: string;
+      coins?: number;
+    };
+
+    const poppoId = String(body.poppoId || "").trim();
+    const targetPoppoId = String(body.targetPoppoId || poppoId).trim().slice(0, 24);
+    const coins = Math.round(Number(body.coins || 0));
+
+    const profile = slotData.profiles.find(
+      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
+    );
+    if (!profile) {
+      res.status(404).json({ success: false, message: "Player profile not found." });
+      return;
+    }
+    if (!/^[A-Za-z0-9_-]{4,24}$/.test(targetPoppoId)) {
+      res.status(400).json({ success: false, message: "Enter a valid Poppo ID for coin delivery." });
+      return;
+    }
+
+    const minRedeem = Math.max(1, Math.round(slotData.config.minRedeemCoins || 500));
+    if (coins < minRedeem) {
+      res.status(400).json({
+        success: false,
+        message: `Minimum Poppo Coin redemption is ${minRedeem.toLocaleString("en-IN")} Coins.`,
+      });
+      return;
+    }
+
+    const pendingHeld = getPendingCoinsForPlayer(slotData, profile.poppoId);
+    const availableCoins = Math.max(0, profile.poppoCoins - pendingHeld);
+    if (coins > availableCoins) {
+      res.status(400).json({
+        success: false,
+        message: `Available Poppo Coins: ${availableCoins.toLocaleString("en-IN")} (${pendingHeld.toLocaleString("en-IN")} pending admin payout).`,
+      });
+      return;
+    }
+
+    const now = new Date();
+    const record: SlotRedemptionRecord = {
+      redemptionId: `RDM-${Date.now().toString().slice(-6)}`,
+      poppoId: profile.poppoId,
+      playerName: profile.name,
+      targetPoppoId,
+      coins,
+      status: "PENDING",
+      requestedAt: formatDateTime(now),
+      requestedAtIso: now.toISOString(),
+      processedAt: "",
+      adminNote: "Queued for Admin payout verification.",
+      sheetSynced: false,
+    };
+
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "submitSlotRedemption",
+        redemption: record,
+      });
+      record.sheetSynced = sheetRes.ok;
+    }
+
+    slotData.redemptions.unshift(record);
+    saveDatabase(db);
+
+    res.json({
+      success: true,
+      message: `Redemption ${record.redemptionId} submitted for ${coins.toLocaleString("en-IN")} Poppo Coins to ID ${targetPoppoId}. Balance deducts automatically when Admin marks Paid.`,
+      redemption: record,
+      profile,
+      redemptions: slotData.redemptions.filter((r) => r.poppoId === profile.poppoId),
+    });
+  });
+
+  app.post("/api/slot/convert", async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as { poppoId?: string; coins?: number };
+    const poppoId = String(body.poppoId || "").trim();
+    const coins = Math.round(Number(body.coins || 0));
+
+    const profile = slotData.profiles.find(
+      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
+    );
+    if (!profile) {
+      res.status(404).json({ success: false, message: "Player profile not found." });
+      return;
+    }
+
+    const pendingHeld = getPendingCoinsForPlayer(slotData, profile.poppoId);
+    const availableCoins = Math.max(0, profile.poppoCoins - pendingHeld);
+    if (coins <= 0 || coins > availableCoins) {
+      res.status(400).json({
+        success: false,
+        message: `Enter a coin amount between 1 and ${availableCoins.toLocaleString("en-IN")}.`,
+      });
+      return;
+    }
+
+    const unit = Math.max(1, Number(slotData.config.coinsPerConversionUnit || 5000));
+    const rate = Math.max(1, Number(slotData.config.creditsPerConversionUnit || 100000));
+    const addedCredits = Math.floor((coins / unit) * rate);
+    if (addedCredits <= 0) {
+      res.status(400).json({
+        success: false,
+        message: "Coin amount is too small for the current conversion rate.",
+      });
+      return;
+    }
+
+    profile.poppoCoins = Math.max(0, profile.poppoCoins - coins);
+    profile.credits += addedCredits;
+    profile.updatedAtIso = new Date().toISOString();
+
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile,
+      });
+      profile.sheetSynced = sheetRes.ok;
+    }
+
+    saveDatabase(db);
+    const leaderboard = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config,
+      Date.now()
+    );
+    res.json({
+      success: true,
+      addedCredits,
+      message: `Converted ${coins.toLocaleString("en-IN")} Poppo Coins into +${addedCredits.toLocaleString("en-IN")} Fun Credits!`,
+      profile,
+      leaderboard,
+    });
+  });
+
+  /* ======================== ADMIN SLOT ARCADE CONTROL API ======================== */
+
+  app.post("/api/admin/slot/config", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const clampNum = (val: unknown, fallback: number, min: number, max: number) => {
+      const n = Math.round(Number(val));
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, n));
+    };
+
+    slotData.config = {
+      dailyRewardCredits: clampNum(body.dailyRewardCredits, slotData.config.dailyRewardCredits, 1000, 10000000),
+      top1Coins: clampNum(body.top1Coins, slotData.config.top1Coins, 0, 1000000),
+      top2Coins: clampNum(body.top2Coins, slotData.config.top2Coins, 0, 1000000),
+      top3Coins: clampNum(body.top3Coins, slotData.config.top3Coins, 0, 1000000),
+      top4To10Coins: clampNum(body.top4To10Coins, slotData.config.top4To10Coins, 0, 1000000),
+      coinsPerConversionUnit: clampNum(body.coinsPerConversionUnit, slotData.config.coinsPerConversionUnit, 1, 100000),
+      creditsPerConversionUnit: clampNum(body.creditsPerConversionUnit, slotData.config.creditsPerConversionUnit, 10, 10000000),
+      minRedeemCoins: clampNum(body.minRedeemCoins, slotData.config.minRedeemCoins, 10, 1000000),
+      rankingRetentionDays: clampNum(body.rankingRetentionDays, slotData.config.rankingRetentionDays, 1, 30),
+    };
+
+    pruneSlotRankingHistoryInPlace(slotData);
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+
+    res.json({
+      success: true,
+      message: "Slot Arcade reward tiers, daily refill, and exchange rate updated live.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/redemption/update", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as {
+      redemptionId?: string;
+      status?: string;
+      adminNote?: string;
+    };
+
+    const redemptionId = String(body.redemptionId || "").trim();
+    const nextStatus = String(body.status || "").toUpperCase() as SlotRedemptionStatus;
+    const adminNote = String(body.adminNote || "").trim().slice(0, 400);
+
+    if (!["PENDING", "PAID", "REJECTED"].includes(nextStatus)) {
+      res.status(400).json({ success: false, message: "Invalid redemption status." });
+      return;
+    }
+
+    const record = slotData.redemptions.find((r) => r.redemptionId === redemptionId);
+    if (!record) {
+      res.status(404).json({ success: false, message: "Redemption request not found." });
+      return;
+    }
+
+    const profile = slotData.profiles.find((p) => p.poppoId === record.poppoId);
+    let balanceMessage = "";
+
+    // Automatically deduct Poppo Coins when Admin marks a PENDING request as PAID
+    if (record.status !== "PAID" && nextStatus === "PAID") {
+      if (!profile) {
+        res.status(404).json({ success: false, message: "Associated player profile not found." });
+        return;
+      }
+      if (profile.poppoCoins < record.coins) {
+        res.status(400).json({
+          success: false,
+          message: `Cannot mark Paid: player only has ${profile.poppoCoins.toLocaleString("en-IN")} Coins remaining.`,
+        });
+        return;
+      }
+      profile.poppoCoins = Math.max(0, profile.poppoCoins - record.coins);
+      profile.updatedAtIso = new Date().toISOString();
+      record.processedAt = formatDateTime(new Date());
+      balanceMessage = ` ${record.coins.toLocaleString("en-IN")} Coins auto-deducted from ${profile.name}'s wallet.`;
+    } else if (nextStatus === "REJECTED") {
+      record.processedAt = formatDateTime(new Date());
+    }
+
+    record.status = nextStatus;
+    record.adminNote =
+      adminNote ||
+      (nextStatus === "PAID"
+        ? `Paid to Poppo ID ${record.targetPoppoId}. Balance auto-deducted.`
+        : record.adminNote);
+
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "updateSlotRedemption",
+        redemptionId: record.redemptionId,
+        status: record.status,
+        processedAt: record.processedAt,
+        adminNote: record.adminNote,
+      });
+      record.sheetSynced = sheetRes.ok;
+      if (profile) {
+        const profRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile,
+        });
+        profile.sheetSynced = profRes.ok;
+      }
+    }
+
+    saveDatabase(db);
+    res.json({
+      success: true,
+      message: `Redemption ${record.redemptionId} marked ${nextStatus}.${balanceMessage}`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/award-leaderboard", requireAdminAuth, async (_req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    pruneSlotRankingHistoryInPlace(slotData);
+
+    const leaders = buildDailyIstLeaderboard(
+      slotData.profiles,
+      slotData.rankingHistory,
+      slotData.config
+    );
+    const eligible = leaders.filter((row) => row.rewardCoins > 0);
+    if (eligible.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: "No active daily IST leaderboard players eligible for coin rewards yet.",
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let totalAwarded = 0;
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+
+    for (const row of eligible) {
+      const profile = slotData.profiles.find((p) => p.poppoId === row.poppoId);
+      if (!profile) continue;
+      profile.poppoCoins += row.rewardCoins;
+      profile.updatedAtIso = nowIso;
+      totalAwarded += row.rewardCoins;
+
+      if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+        const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile,
+        });
+        profile.sheetSynced = syncRes.ok;
+      }
+    }
+
+    saveDatabase(db);
+    res.json({
+      success: true,
+      message: `Awarded ${totalAwarded.toLocaleString("en-IN")} Poppo Coins across ${eligible.length} daily leaderboard winner(s)!`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/prune-rankings", requireAdminAuth, async (_req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const pruned = pruneSlotRankingHistoryInPlace(slotData);
+    saveDatabase(db);
+
+    const todayIstKey = getIstDateKey();
+    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "pruneSlotRankingHistory",
+        istDayKey: todayIstKey,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: `Daily 12:00 AM IST check complete: pruned ${pruned} previous-day ranking record(s). All ${slotData.profiles.length} permanent profiles preserved.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/adjust-player", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as {
+      poppoId?: string;
+      addCoins?: number;
+      addCredits?: number;
+      setCoins?: number;
+      setCredits?: number;
+      setName?: string;
+      resetName?: boolean;
+      removeDp?: boolean;
+    };
+
+    const poppoId = String(body.poppoId || "").trim();
+    const profile = slotData.profiles.find((p) => p.poppoId === poppoId);
+    if (!profile) {
+      res.status(404).json({ success: false, message: "Player profile not found." });
+      return;
+    }
+
+    const actionsTaken: string[] = [];
+    let identityChanged = false;
+
+    // Exact wallet overrides OR relative increase/decrease deltas (strictly clamped >= 0)
+    if (body.setCoins !== undefined && Number.isFinite(Number(body.setCoins))) {
+      profile.poppoCoins = Math.max(0, Math.round(Number(body.setCoins)));
+      actionsTaken.push(`Coins set to ${profile.poppoCoins.toLocaleString("en-IN")}`);
+    } else if (body.addCoins !== undefined && Number.isFinite(Number(body.addCoins)) && Number(body.addCoins) !== 0) {
+      const delta = Math.round(Number(body.addCoins));
+      profile.poppoCoins = Math.max(0, profile.poppoCoins + delta);
+      actionsTaken.push(`${delta > 0 ? "+" : ""}${delta.toLocaleString("en-IN")} Coins`);
+    }
+
+    if (body.setCredits !== undefined && Number.isFinite(Number(body.setCredits))) {
+      profile.credits = Math.max(0, Math.round(Number(body.setCredits)));
+      actionsTaken.push(`Credits set to ${profile.credits.toLocaleString("en-IN")}`);
+    } else if (body.addCredits !== undefined && Number.isFinite(Number(body.addCredits)) && Number(body.addCredits) !== 0) {
+      const delta = Math.round(Number(body.addCredits));
+      profile.credits = Math.max(0, profile.credits + delta);
+      actionsTaken.push(`${delta > 0 ? "+" : ""}${delta.toLocaleString("en-IN")} Credits`);
+    }
+
+    // Custom replacement Nickname or reset to Player <PoppoID>
+    if (body.resetName === true) {
+      profile.name = `Player ${profile.poppoId}`;
+      identityChanged = true;
+      actionsTaken.push(`Nickname reset to ${profile.name}`);
+    } else if (typeof body.setName === "string") {
+      const cleanedName = body.setName.trim().slice(0, 48);
+      if (cleanedName && cleanedName !== profile.name) {
+        profile.name = cleanedName;
+        identityChanged = true;
+        actionsTaken.push(`Nickname updated to "${cleanedName}"`);
+      }
+    }
+
+    // Remove/Reset DP back to default emblem
+    if (body.removeDp === true) {
+      profile.dp = "avatar:champagne-crown";
+      identityChanged = true;
+      actionsTaken.push("DP reset to default emblem");
+    }
+
+    if (identityChanged) {
+      syncPlayerIdentityAcrossRecords(slotData, profile);
+    }
+
+    profile.updatedAtIso = new Date().toISOString();
+
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile,
+      });
+      profile.sheetSynced = syncRes.ok;
+      if (syncRes.ok) {
+        if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+        slotData.sheetProfileBaselines[profile.poppoId] = {
+          name: profile.name,
+          credits: profile.credits,
+          poppoCoins: profile.poppoCoins,
+          dpLabel: getProfileDpSheetLabel(profile.dp),
+          syncedAtIso: profile.updatedAtIso,
+        };
+      }
+    }
+
+    saveDatabase(db);
+    res.json({
+      success: true,
+      message:
+        actionsTaken.length > 0
+          ? `Updated ${profile.name} (${profile.poppoId}): ${actionsTaken.join(" · ")}.`
+          : `Saved ${profile.name} (${profile.poppoId}) profile live.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/archive-top3", requireAdminAuth, async (_req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    pruneSlotRankingHistoryInPlace(slotData);
+
+    const todayIst = getIstDateKey();
+    const archivedCount = snapshotTop3ArchiveForDay(slotData, todayIst, true);
+    if (archivedCount === 0) {
+      res.status(400).json({
+        success: false,
+        message: "No active players on today's leaderboard to snapshot into Top 3 archive yet.",
+      });
+      return;
+    }
+
+    saveDatabase(db);
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "syncDailyTop3Archive",
+        dailyTop3Archive: slotData.dailyTop3Archive || [],
+      });
+    }
+
+    res.json({
+      success: true,
+      archivedCount,
+      message: `Saved Top ${archivedCount} leaderboard snapshot for ${todayIst} (status: PENDING manual Coin payout).`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/archive-top3/pay", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as {
+      archiveId?: string;
+      istDayKey?: string;
+      adminNote?: string;
+    };
+
+    const targetArchiveId = String(body.archiveId || "").trim();
+    const targetDayKey = String(body.istDayKey || "").trim();
+    const customNote = String(body.adminNote || "").trim().slice(0, 200);
+
+    const archiveList = slotData.dailyTop3Archive || [];
+    const targets = archiveList.filter((rec) => {
+      if (rec.payoutStatus !== "PENDING") return false;
+      if (targetArchiveId) return rec.archiveId === targetArchiveId;
+      if (targetDayKey) return rec.istDayKey === targetDayKey;
+      return false;
+    });
+
+    if (targets.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: "No pending archived Top 3 winner found for payout (may already be PAID).",
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let totalCoinsPaid = 0;
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+
+    for (const rec of targets) {
+      const profile = slotData.profiles.find((p) => p.poppoId === rec.poppoId);
+      const reward = Math.max(0, Math.round(rec.rewardCoins || 0));
+      if (profile && reward > 0) {
+        profile.poppoCoins += reward;
+        profile.updatedAtIso = nowIso;
+        totalCoinsPaid += reward;
+
+        if (webhookUrl) {
+          const pSync = await forwardToGoogleSheetWebhook(webhookUrl, {
+            action: "upsertSlotProfile",
+            profile,
+          });
+          profile.sheetSynced = pSync.ok;
+          if (pSync.ok && slotData.sheetProfileBaselines) {
+            slotData.sheetProfileBaselines[profile.poppoId] = {
+              name: profile.name,
+              credits: profile.credits,
+              poppoCoins: profile.poppoCoins,
+              dpLabel: getProfileDpSheetLabel(profile.dp),
+              syncedAtIso: nowIso,
+            };
+          }
+        }
+      }
+      rec.payoutStatus = "PAID";
+      rec.paidAtIso = nowIso;
+      rec.adminNote =
+        customNote ||
+        `Paid +${reward.toLocaleString("en-IN")} Poppo Coins by Admin.`;
+    }
+
+    saveDatabase(db);
+    if (webhookUrl) {
+      await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "syncDailyTop3Archive",
+        dailyTop3Archive: slotData.dailyTop3Archive || [],
+      });
+    }
+
+    res.json({
+      success: true,
+      paidCount: targets.length,
+      message: `Paid ${totalCoinsPaid.toLocaleString("en-IN")} Poppo Coins across ${targets.length} archived Top 3 winner(s) and locked status as PAID.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/sync-sheet", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const requestedUrl = String((req.body as { webhookUrl?: string })?.webhookUrl || "").trim();
+    const webhookUrl = requestedUrl || String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+
+    if (!webhookUrl) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter and save your Google Apps Script Web App URL first.",
+      });
+      return;
+    }
+    if (!isValidAppsScriptWebhookUrl(webhookUrl)) {
+      res.status(400).json({
+        success: false,
+        message: "Webhook URL must be a valid https://script.google.com/macros/s/.../exec URL.",
+      });
+      return;
+    }
+
+    db.config.GOOGLE_SHEET_WEBHOOK_URL = webhookUrl;
+
+    const pingRes = await forwardToGoogleSheetWebhook(webhookUrl, { action: "ping" });
+    if (!pingRes.ok) {
+      res.status(502).json({
+        success: false,
+        message: pingRes.error || "Could not connect to Google Sheet Apps Script.",
+      });
+      return;
+    }
+
+    let syncedProfiles = 0;
+    for (const p of slotData.profiles) {
+      const r = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile: p,
+      });
+      if (r.ok) {
+        p.sheetSynced = true;
+        syncedProfiles++;
+      }
+    }
+
+    let syncedRedemptions = 0;
+    for (const rd of slotData.redemptions) {
+      const r = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "submitSlotRedemption",
+        redemption: rd,
+      });
+      if (r.ok) {
+        rd.sheetSynced = true;
+        syncedRedemptions++;
+      }
+    }
+
+    await forwardToGoogleSheetWebhook(webhookUrl, {
+      action: "pruneSlotRankingHistory",
+      istDayKey: getIstDateKey(),
+    });
+
+    saveDatabase(db);
+    res.json({
+      success: true,
+      message: `Sheet synced: ${syncedProfiles} permanent profile(s), ${syncedRedemptions} redemption(s), and Daily 12:00 AM IST ranking table verified.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/mark-sheet-synced", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const rawId = String((req.body as { spreadsheetId?: string })?.spreadsheetId || "").trim();
+    if (rawId && /^[a-zA-Z0-9-_]{20,80}$/.test(rawId)) {
+      db.config.GOOGLE_SHEET_ID = rawId;
+    }
+    for (const p of slotData.profiles) {
+      p.sheetSynced = true;
+    }
+    for (const rd of slotData.redemptions) {
+      rd.sheetSynced = true;
+    }
+    for (const fb of db.feedback) {
+      fb.sheet_synced = true;
+      fb.sheet_sync_error = undefined;
+    }
+    recordSheetProfileBaselines(slotData);
+    saveDatabase(db);
+    res.json({
+      success: true,
+      message: "Google Sheet sync recorded across all 8 primary tabs.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/sheet/connect", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const candidate = String((req.body as { webhookUrl?: string })?.webhookUrl || "").trim();
+    if (!candidate) {
+      db.config.GOOGLE_SHEET_WEBHOOK_URL = "";
+      saveDatabase(db);
+      res.json({
+        success: true,
+        message: "20-second Apps Script webhook disconnected.",
+        adminData: buildAdminDashboardData(db),
+      });
+      return;
+    }
+    if (!isValidAppsScriptWebhookUrl(candidate)) {
+      res.status(400).json({
+        success: false,
+        message:
+          "Please paste a valid deployed Apps Script Web App URL starting with https://script.google.com/macros/s/ and ending with /exec",
+      });
+      return;
+    }
+
+    const pingRes = await forwardToGoogleSheetWebhook(candidate, { action: "ping" });
+    if (!pingRes.ok) {
+      res.status(502).json({
+        success: false,
+        message: pingRes.error || "Could not verify your Google Sheet Apps Script Web App URL.",
+      });
+      return;
+    }
+
+    db.config.GOOGLE_SHEET_WEBHOOK_URL = candidate;
+    saveDatabase(db);
+
+    const syncRes = await runBidirectionalSheetSync();
+    const freshDb = ensureDatabase();
+    res.json({
+      success: true,
+      message: syncRes.ok
+        ? `24/7 Server Auto-Sync activated (every 20 seconds)! All 8 tabs synced (${syncRes.pulledChanges} Sheet update(s) applied).`
+        : `Connected webhook (initial sync warning: ${syncRes.error || "retrying in 20s"}).`,
+      adminData: buildAdminDashboardData(freshDb),
+    });
+  });
+
+  app.post("/api/admin/sheet/sync-now", requireAdminAuth, async (_req, res) => {
+    const db = ensureDatabase();
+    if (!getEffectiveSheetWebhookUrl(db)) {
+      res.status(400).json({
+        success: false,
+        message: "Paste and connect your deployed Apps Script /exec URL first to enable 24/7 server 20s sync.",
+      });
+      return;
+    }
+    const syncRes = await runBidirectionalSheetSync();
+    const freshDb = ensureDatabase();
+    if (!syncRes.ok) {
+      res.status(502).json({
+        success: false,
+        message: syncRes.error || "Sheet sync failed.",
+      });
+      return;
+    }
+    res.json({
+      success: true,
+      message: `All 8 Google Sheet tabs synced live (${syncRes.pulledChanges} change(s) pulled from Sheet).`,
+      adminData: buildAdminDashboardData(freshDb),
+    });
+  });
+
+  app.post("/api/admin/sheet/apply-pull", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    pruneSlotRankingHistoryInPlace(slotData);
+
+    const body = (req.body || {}) as {
+      spreadsheetId?: string;
+      pulled?: Record<string, unknown>;
+    };
+    const rawId = String(body.spreadsheetId || "").trim();
+    if (rawId && /^[a-zA-Z0-9-_]{20,80}$/.test(rawId)) {
+      db.config.GOOGLE_SHEET_ID = rawId;
+    }
+    const pulledChanges =
+      body.pulled && typeof body.pulled === "object"
+        ? applyPulledSheetState(db, body.pulled)
+        : 0;
+    for (const p of slotData.profiles) p.sheetSynced = true;
+    for (const rd of slotData.redemptions) rd.sheetSynced = true;
+    for (const fb of db.feedback) {
+      fb.sheet_synced = true;
+      fb.sheet_sync_error = undefined;
+    }
+    saveDatabase(db);
+    if (pulledChanges > 0) {
+      broadcastPortalUpdate(db);
+    }
+    const nowMs = Date.now();
+    sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
+    sheetSyncState.lastPulledChanges = pulledChanges;
+    res.json({
+      success: true,
+      pulledChanges,
+      message:
+        pulledChanges > 0
+          ? `Synced 8 tabs & applied ${pulledChanges} update(s) from Google Sheet.`
+          : "All 8 Google Sheet tabs synced cleanly.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  if (process.env.NODE_ENV !== "production") {
+    // Vite 8 still serves /@vite/client with a hardcoded port-24678 WebSocket
+    // even when hmr/ws are disabled in middlewareMode. Provide a clean,
+    // WebSocket-free ESM client exporting all required runtime helpers so CSS
+    // injection and module hot-context calls work with zero WebSocket errors.
+    const NO_WS_VITE_CLIENT = `
+const sheetsMap = new Map();
+
+export function updateStyle(id, content) {
+  if (typeof document === "undefined") return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+
+export function injectQuery(url, queryToInject) {
+  if (!queryToInject) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return url + sep + queryToInject;
+}
+
+export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElement : Object) {}
+`;
+
+    app.get("/@vite/client", (_req, res) => {
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.send(NO_WS_VITE_CLIENT);
+    });
+
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), "dist");
+    app.use(express.static(distDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distDir, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`TEAM UDAN Live Creator Studio running on http://0.0.0.0:${PORT}`);
+
+    // Start 24/7 Server-Side 20-Second Bidirectional Google Sheet Sync Loop
+    setTimeout(() => {
+      const bootDb = ensureDatabase();
+      if (getEffectiveSheetWebhookUrl(bootDb)) {
+        void runBidirectionalSheetSync();
+      }
+    }, 2500);
+
+    setInterval(() => {
+      const tickDb = ensureDatabase();
+      const tickSlot = getSlotSlice(tickDb);
+      const rolledOver = pruneSlotRankingHistoryInPlace(tickSlot);
+      if (rolledOver > 0) {
+        saveDatabase(tickDb);
+      }
+      if (getEffectiveSheetWebhookUrl(tickDb)) {
+        void runBidirectionalSheetSync();
+      } else {
+        sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
+      }
+    }, SHEET_SYNC_INTERVAL_MS);
+  });
+}
+
+startServer();

@@ -1,0 +1,481 @@
+import type {
+  AdminDashboardData,
+  CreatorFeedbackCategory,
+  CreatorFeedbackRecord,
+  CreatorFeedbackStatus,
+  FaqItem,
+  HubButtonItem,
+  NewsItem,
+  NocPolicyTier,
+  NocRequestRecord,
+  NocStatus,
+  PortalConfig,
+  PublicPortalData,
+} from "../types/portal";
+import type {
+  SlotGameConfig,
+  SlotLeaderboardRow,
+  SlotLuckyDropResponse,
+  SlotOverviewResponse,
+  SlotPlayerProfile,
+  SlotRedemptionRecord,
+  SlotRedemptionStatus,
+  SlotSpinResponse,
+} from "../types/slot";
+
+async function apiRequest<T>(url: string, options: RequestInit = {}, token?: string): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(url, {
+    ...options,
+    cache: "no-store",
+    headers,
+  });
+  const data = (await res.json()) as T & { success?: boolean; message?: string };
+  if (!res.ok) {
+    throw new Error(data.message || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function fetchPublicPortalData(): Promise<PublicPortalData> {
+  const res = await apiRequest<{ success: boolean; data: PublicPortalData }>("/api/portal");
+  return res.data;
+}
+
+export async function submitCreatorFeedback(payload: {
+  category: CreatorFeedbackCategory;
+  rating: number;
+  hostId: string;
+  hostName: string;
+  anonymous: boolean;
+  message: string;
+}): Promise<{ success: boolean; record: CreatorFeedbackRecord; message: string }> {
+  return apiRequest("/api/feedback/submit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitNocLeaveRequest(payload: {
+  hostId: string;
+  hostName: string;
+  levelRange: string;
+  feeUsd: string;
+  contact: string;
+  paymentRef: string;
+  reason: string;
+}): Promise<{ success: boolean; request: NocRequestRecord }> {
+  return apiRequest("/api/noc/submit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function lookupNocByQuery(
+  query: string
+): Promise<{ success: boolean; records: NocRequestRecord[] }> {
+  return apiRequest(`/api/noc/lookup?q=${encodeURIComponent(query)}`);
+}
+
+export async function fetchAdminAuthStatus(): Promise<{
+  success: boolean;
+  setupRequired: boolean;
+  envManaged: boolean;
+  usernameHint: string;
+}> {
+  return apiRequest("/api/admin/status", { method: "GET" });
+}
+
+export async function setupAdminCredentials(
+  username: string,
+  password: string
+): Promise<{ success: boolean; token: string; message: string; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/setup", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function adminLoginRequest(
+  username: string,
+  password: string
+): Promise<{ success: boolean; token: string; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function adminLogoutRequest(token: string): Promise<{ success: boolean; message: string }> {
+  return apiRequest("/api/admin/logout", { method: "POST" }, token);
+}
+
+export async function updateAdminCredentials(
+  token: string,
+  payload: { currentPassword: string; newUsername: string; newPassword?: string }
+): Promise<{ success: boolean; token: string; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/credentials",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function fetchAdminDashboard(
+  token: string
+): Promise<{ success: boolean; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/dashboard", { method: "GET" }, token);
+}
+
+export async function updateFeedbackAdmin(
+  token: string,
+  payload: { feedback_id: string; status: CreatorFeedbackStatus; admin_note: string }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/feedback/update",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function deleteFeedbackAdmin(
+  token: string,
+  feedbackId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    `/api/admin/feedback/${encodeURIComponent(feedbackId)}`,
+    { method: "DELETE" },
+    token
+  );
+}
+
+export async function syncFeedbackSheetAdmin(
+  token: string,
+  webhookUrl?: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/feedback/sync-sheet",
+    {
+      method: "POST",
+      body: JSON.stringify({ webhookUrl }),
+    },
+    token
+  );
+}
+
+export async function updateNocRequestAdmin(
+  token: string,
+  payload: { request_id: string; status: NocStatus; admin_note: string }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/noc/update",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function deleteNocRequestAdmin(
+  token: string,
+  requestId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(`/api/admin/noc/${encodeURIComponent(requestId)}`, { method: "DELETE" }, token);
+}
+
+export async function saveAdminSettings(
+  token: string,
+  settings: Partial<PortalConfig>
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/settings",
+    {
+      method: "POST",
+      body: JSON.stringify(settings),
+    },
+    token
+  );
+}
+
+export async function saveAdminNocPolicy(
+  token: string,
+  tiers: NocPolicyTier[]
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/policy",
+    {
+      method: "POST",
+      body: JSON.stringify({ tiers }),
+    },
+    token
+  );
+}
+
+export async function saveAdminNews(
+  token: string,
+  news: NewsItem[]
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/news",
+    {
+      method: "POST",
+      body: JSON.stringify({ news }),
+    },
+    token
+  );
+}
+
+export async function saveAdminButtons(
+  token: string,
+  buttons: HubButtonItem[]
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/buttons",
+    {
+      method: "POST",
+      body: JSON.stringify({ buttons }),
+    },
+    token
+  );
+}
+
+export async function saveAdminFaqs(
+  token: string,
+  faqs: FaqItem[]
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/faqs",
+    {
+      method: "POST",
+      body: JSON.stringify({ faqs }),
+    },
+    token
+  );
+}
+
+export async function resetPortalDefaultsAdmin(
+  token: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/reset", { method: "POST" }, token);
+}
+
+/* ======================== 3D SLOT ARCADE PLAYER API ======================== */
+
+export async function fetchSlotOverview(poppoId?: string): Promise<SlotOverviewResponse> {
+  const qs = poppoId ? `?poppoId=${encodeURIComponent(poppoId)}` : "";
+  return apiRequest<SlotOverviewResponse>(`/api/slot/overview${qs}`);
+}
+
+export async function saveSlotProfile(payload: {
+  poppoId: string;
+  name: string;
+  phone: string;
+  dp: string;
+}): Promise<{
+  success: boolean;
+  isNew: boolean;
+  message: string;
+  profile: SlotPlayerProfile;
+  overview: SlotOverviewResponse;
+}> {
+  return apiRequest("/api/slot/profile", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function claimSlotDailyReward(poppoId: string): Promise<{
+  success: boolean;
+  message: string;
+  grantedCredits: number;
+  profile: SlotPlayerProfile;
+  leaderboard?: SlotLeaderboardRow[];
+}> {
+  return apiRequest("/api/slot/daily-claim", {
+    method: "POST",
+    body: JSON.stringify({ poppoId }),
+  });
+}
+
+export async function claimSlotLuckyDrop(poppoId: string): Promise<SlotLuckyDropResponse> {
+  return apiRequest<SlotLuckyDropResponse>("/api/slot/lucky-drop", {
+    method: "POST",
+    body: JSON.stringify({ poppoId }),
+  });
+}
+
+export async function spinSlotReels(
+  poppoId: string,
+  betCredits: number
+): Promise<SlotSpinResponse> {
+  return apiRequest<SlotSpinResponse>("/api/slot/spin", {
+    method: "POST",
+    body: JSON.stringify({ poppoId, betCredits }),
+  });
+}
+
+export async function redeemSlotPoppoCoins(payload: {
+  poppoId: string;
+  targetPoppoId: string;
+  coins: number;
+}): Promise<{
+  success: boolean;
+  message: string;
+  redemption: SlotRedemptionRecord;
+  profile: SlotPlayerProfile;
+  redemptions: SlotRedemptionRecord[];
+}> {
+  return apiRequest("/api/slot/redeem", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function convertSlotCoinsToCredits(payload: {
+  poppoId: string;
+  coins: number;
+}): Promise<{
+  success: boolean;
+  message: string;
+  addedCredits: number;
+  profile: SlotPlayerProfile;
+  leaderboard?: SlotLeaderboardRow[];
+}> {
+  return apiRequest("/api/slot/convert", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ======================== 3D SLOT ARCADE ADMIN API ======================== */
+
+export async function saveAdminSlotConfig(
+  token: string,
+  config: Partial<SlotGameConfig>
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/slot/config",
+    {
+      method: "POST",
+      body: JSON.stringify(config),
+    },
+    token
+  );
+}
+
+export async function updateAdminSlotRedemption(
+  token: string,
+  payload: { redemptionId: string; status: SlotRedemptionStatus; adminNote: string }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/slot/redemption/update",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function awardAdminSlotLeaderboard(
+  token: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/slot/award-leaderboard", { method: "POST" }, token);
+}
+
+export async function pruneAdminSlotRankings(
+  token: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/slot/prune-rankings", { method: "POST" }, token);
+}
+
+export async function adjustAdminSlotPlayer(
+  token: string,
+  payload: {
+    poppoId: string;
+    addCoins?: number;
+    addCredits?: number;
+    setCoins?: number;
+    setCredits?: number;
+    setName?: string;
+    resetName?: boolean;
+    removeDp?: boolean;
+  }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/slot/adjust-player",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function snapshotAdminSlotTop3Archive(
+  token: string
+): Promise<{ success: boolean; message: string; archivedCount: number; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/slot/archive-top3", { method: "POST" }, token);
+}
+
+export async function payAdminSlotArchiveWinner(
+  token: string,
+  payload: { archiveId?: string; istDayKey?: string; adminNote?: string }
+): Promise<{ success: boolean; message: string; paidCount: number; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/slot/archive-top3/pay",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function syncAdminSlotSheet(
+  token: string,
+  webhookUrl?: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/slot/sync-sheet",
+    {
+      method: "POST",
+      body: JSON.stringify({ webhookUrl }),
+    },
+    token
+  );
+}
+
+export async function connectAdminSheetWebhook(
+  token: string,
+  webhookUrl: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/sheet/connect",
+    {
+      method: "POST",
+      body: JSON.stringify({ webhookUrl }),
+    },
+    token
+  );
+}
+
+export async function triggerAdminSheetSyncNow(
+  token: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest("/api/admin/sheet/sync-now", { method: "POST" }, token);
+}
