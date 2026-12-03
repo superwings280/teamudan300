@@ -49,6 +49,11 @@ const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "udan-portal.json");
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const PLAYER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const PLAYER_COOKIE_NAME = "udan_player_session";
+const PLAYER_SESSION_SECRET =
+  String(process.env.PLAYER_SESSION_SECRET || "").trim() ||
+  crypto.randomBytes(32).toString("hex");
 
 interface AdminSession {
   username: string;
@@ -56,7 +61,214 @@ interface AdminSession {
 }
 
 const adminSessions = new Map<string, AdminSession>();
+const revokedPlayerSessionIds = new Set<string>();
+const playerAuthRateLimiter = new Map<string, { count: number; resetAt: number }>();
 const liveClients = new Set<Response>();
+let cachedDb: StoredPortalDatabase | null = null;
+
+function normalizePoppoIdKey(value: string): string {
+  return String(value || "").trim().toLowerCase();
+}
+
+function normalizeNameKey(value: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+function normalizePhoneDigits(value: string): string {
+  return String(value || "").replace(/\D/g, "");
+}
+
+function phonesMatch(a: string, b: string): boolean {
+  const da = normalizePhoneDigits(a);
+  const db = normalizePhoneDigits(b);
+  if (!da || !db) return false;
+  if (da === db) return true;
+  if (da.length >= 10 && db.length >= 10) {
+    return da.slice(-10) === db.slice(-10);
+  }
+  return false;
+}
+
+function sanitizeSlotProfileForClient(profile: SlotPlayerProfile): SlotPlayerProfile {
+  const clean: SlotPlayerProfile = { ...profile };
+  delete clean.passwordHash;
+  return clean;
+}
+
+function parseCookieHeader(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+  return req.secure || forwardedProto.split(",")[0].trim() === "https";
+}
+
+function setPlayerSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAgeSec = Math.floor(PLAYER_SESSION_TTL_MS / 1000);
+  const secureAttrs = isHttpsRequest(req)
+    ? "; Secure; SameSite=None; Partitioned"
+    : "; SameSite=Lax";
+  res.setHeader(
+    "Set-Cookie",
+    `${PLAYER_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAgeSec}${secureAttrs}`
+  );
+}
+
+function clearPlayerSessionCookie(req: Request, res: Response): void {
+  const secureAttrs = isHttpsRequest(req)
+    ? "; Secure; SameSite=None; Partitioned"
+    : "; SameSite=Lax";
+  res.setHeader(
+    "Set-Cookie",
+    `${PLAYER_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0${secureAttrs}`
+  );
+}
+
+function signPlayerSessionToken(poppoId: string): { token: string; sid: string } {
+  const sid = crypto.randomBytes(12).toString("hex");
+  const now = Date.now();
+  const payload = {
+    sid,
+    poppoId,
+    iat: now,
+    exp: now + PLAYER_SESSION_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", PLAYER_SESSION_SECRET)
+    .update(encoded)
+    .digest("hex");
+  return { token: `${encoded}.${sig}`, sid };
+}
+
+function verifyPlayerSessionToken(token: string): { sid: string; poppoId: string } | null {
+  const trimmed = String(token || "").trim();
+  const dotIdx = trimmed.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const encoded = trimmed.slice(0, dotIdx);
+  const sig = trimmed.slice(dotIdx + 1);
+  if (!encoded || !sig || sig.length !== 64) return null;
+  const expectedSig = crypto
+    .createHmac("sha256", PLAYER_SESSION_SECRET)
+    .update(encoded)
+    .digest("hex");
+  if (!timingSafeStringEqual(sig, expectedSig)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+      sid?: string;
+      poppoId?: string;
+      exp?: number;
+    };
+    if (
+      !parsed.sid ||
+      !parsed.poppoId ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    if (revokedPlayerSessionIds.has(parsed.sid)) {
+      return null;
+    }
+    return { sid: parsed.sid, poppoId: parsed.poppoId };
+  } catch {
+    return null;
+  }
+}
+
+function isTrustedSameOriginMutation(req: Request): boolean {
+  if (String(req.headers["x-requested-with"] || "").toLowerCase() === "xmlhttprequest") {
+    return true;
+  }
+  const origin = String(req.headers.origin || "").trim();
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
+
+function resolveAuthenticatedPlayer(
+  req: Request,
+  db: StoredPortalDatabase,
+  requireCsrfForCookie = false
+): { profile: SlotPlayerProfile; sid: string; token: string } | null {
+  const bearerToken = extractBearerToken(req);
+  let tokenToVerify = bearerToken;
+  let usedCookie = false;
+
+  if (!tokenToVerify) {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    if (cookies[PLAYER_COOKIE_NAME]) {
+      tokenToVerify = cookies[PLAYER_COOKIE_NAME];
+      usedCookie = true;
+    }
+  }
+
+  if (!tokenToVerify) return null;
+  if (usedCookie && requireCsrfForCookie && !isTrustedSameOriginMutation(req)) {
+    return null;
+  }
+
+  const verified = verifyPlayerSessionToken(tokenToVerify);
+  if (!verified) return null;
+
+  const slotData = getSlotSlice(db);
+  const profile = slotData.profiles.find(
+    (p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(verified.poppoId)
+  );
+  if (!profile) return null;
+
+  return { profile, sid: verified.sid, token: tokenToVerify };
+}
+
+function checkPlayerAuthRateLimit(req: Request, res: Response): boolean {
+  const rawIp = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "local");
+  const ip = rawIp.split(",")[0].trim() || "local";
+  const now = Date.now();
+  const windowMs = 5 * 60 * 1000;
+  const maxAttempts = 25;
+
+  const entry = playerAuthRateLimiter.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    playerAuthRateLimiter.set(ip, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxAttempts) {
+    res.status(429).json({
+      success: false,
+      message: "Too many attempts. Please wait a couple of minutes and try again.",
+    });
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
 
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -469,12 +681,49 @@ function applyPulledSheetState(
     const nowIso = new Date().toISOString();
 
     for (const rawProf of pulled.profiles as Array<Record<string, unknown>>) {
-      const poppoId = String(rawProf.poppoId || "").trim();
-      if (!poppoId) continue;
-      const profile = slotData.profiles.find((p) => p.poppoId === poppoId);
-      if (!profile) continue;
+      const poppoId = String(rawProf.poppoId || "").trim().slice(0, 24);
+      if (!/^[A-Za-z0-9_-]{4,24}$/.test(poppoId)) continue;
+      let profile = slotData.profiles.find(
+        (p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(poppoId)
+      );
 
-      const base = baselines[poppoId];
+      // Restore permanent profiles from Google Sheet (critical after Render free-tier cold starts!)
+      if (!profile) {
+        const restoredName = String(rawProf.name || "").trim().slice(0, 48) || `Player ${poppoId}`;
+        const restoredPhone = String(rawProf.phone || "").trim().slice(0, 24);
+        const restoredDpRaw = String(rawProf.dp || "").trim();
+        const restoredDp =
+          restoredDpRaw.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(restoredDpRaw)
+            ? restoredDpRaw
+            : "avatar:champagne-crown";
+        const restoredCredits = Number.isFinite(Number(rawProf.credits))
+          ? Math.max(0, Math.round(Number(rawProf.credits)))
+          : Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
+        const restoredCoins = Number.isFinite(Number(rawProf.poppoCoins))
+          ? Math.max(0, Math.round(Number(rawProf.poppoCoins)))
+          : 0;
+
+        profile = {
+          poppoId,
+          name: restoredName,
+          phone: restoredPhone,
+          dp: restoredDp,
+          credits: restoredCredits,
+          poppoCoins: restoredCoins,
+          totalSpins: Math.max(0, Math.round(Number(rawProf.totalSpins || 0) || 0)),
+          totalWonCredits: Math.max(0, Math.round(Number(rawProf.totalWonCredits || 0) || 0)),
+          biggestWin: Math.max(0, Math.round(Number(rawProf.biggestWin || 0) || 0)),
+          lastDailyClaimIso: String(rawProf.lastDailyClaimIso || "").trim() || nowIso,
+          createdAtIso: String(rawProf.createdAtIso || "").trim() || nowIso,
+          updatedAtIso: String(rawProf.updatedAtIso || "").trim() || nowIso,
+          sheetSynced: true,
+        };
+        slotData.profiles.push(profile);
+        changes++;
+        continue;
+      }
+
+      const base = baselines[profile.poppoId] || baselines[poppoId];
       const sheetNameRaw = String(rawProf.name ?? "").trim();
       const sheetDpRaw = String(rawProf.dp ?? "").trim();
       const sheetCreditsRaw = Number(rawProf.credits);
@@ -616,7 +865,7 @@ async function runBidirectionalSheetSync(): Promise<{
       settings: buildExportablePortalSettings(db),
       nocPolicy: db.nocPolicy,
       nocRequests: db.nocRequests,
-      profiles: slotData.profiles,
+      profiles: slotData.profiles.map(sanitizeSlotProfileForClient),
       rankingHistory: slotData.rankingHistory,
       dailyTop3Archive: slotData.dailyTop3Archive || [],
       redemptions: slotData.redemptions,
@@ -661,18 +910,24 @@ function saveDatabase(db: StoredPortalDatabase): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+  delete db.config.ADMIN_PASS;
+  cachedDb = db;
+
   const cleanDb: StoredPortalDatabase = {
     ...db,
     config: { ...db.config },
   };
   delete cleanDb.config.ADMIN_PASS;
 
-  const tempFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  const tempFile = `${DB_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString("hex")}.tmp`;
   fs.writeFileSync(tempFile, JSON.stringify(cleanDb, null, 2), "utf8");
   fs.renameSync(tempFile, DB_FILE);
 }
 
 function ensureDatabase(): StoredPortalDatabase {
+  if (cachedDb) {
+    return cachedDb;
+  }
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
@@ -795,6 +1050,8 @@ function ensureDatabase(): StoredPortalDatabase {
 
     if (migrated) {
       saveDatabase(db);
+    } else {
+      cachedDb = db;
     }
     return db;
   } catch {
@@ -1056,7 +1313,10 @@ function buildAdminDashboardData(db: StoredPortalDatabase): AdminDashboardData {
     news: db.news,
     buttons: db.buttons,
     faqs: db.faqs,
-    slotData: getSlotSlice(db),
+    slotData: {
+      ...getSlotSlice(db),
+      profiles: getSlotSlice(db).profiles.map(sanitizeSlotProfileForClient),
+    },
     sheetSyncStatus: {
       active: Boolean(getEffectiveSheetWebhookUrl(db)),
       intervalSeconds: Math.round(SHEET_SYNC_INTERVAL_MS / 1000),
@@ -1913,19 +2173,12 @@ async function startServer(): Promise<void> {
 
   /* ======================== 3D FREE-PLAY SLOT ARCADE API ======================== */
 
-  app.get("/api/slot/overview", (req, res) => {
-    const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    const prunedCount = pruneSlotRankingHistoryInPlace(slotData);
-    if (prunedCount > 0) {
-      saveDatabase(db);
-    }
-
-    const poppoId = String(req.query.poppoId || "").trim();
-    const profile = poppoId
-      ? slotData.profiles.find((p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()) || null
-      : null;
-
+  function buildSlotOverviewPayload(
+    slotData: SlotDatabaseSlice,
+    authProfile: SlotPlayerProfile | null,
+    sessionToken?: string,
+    prunedCount?: number
+  ) {
     const nowMs = Date.now();
     const leaderboard = buildDailyIstLeaderboard(
       slotData.profiles,
@@ -1933,14 +2186,16 @@ async function startServer(): Promise<void> {
       slotData.config,
       nowMs
     );
-    const playerRedemptions = profile
-      ? slotData.redemptions.filter((r) => r.poppoId === profile.poppoId)
+    const safeProfile = authProfile ? sanitizeSlotProfileForClient(authProfile) : null;
+    const playerRedemptions = safeProfile
+      ? slotData.redemptions.filter((r) => r.poppoId === safeProfile.poppoId)
       : [];
 
-    res.json({
+    return {
       success: true,
       config: slotData.config,
-      profile,
+      profile: safeProfile,
+      ...(sessionToken ? { sessionToken } : {}),
       leaderboard,
       redemptions: playerRedemptions,
       activePlayersCount: slotData.profiles.length,
@@ -1950,19 +2205,48 @@ async function startServer(): Promise<void> {
       luckyDropCooldownSec: Math.round(LUCKY_DROP_COOLDOWN_MS / 1000),
       istDayKey: getIstDateKey(nowMs),
       nextResetIso: getNextIstMidnightIso(nowMs),
-      prunedCount,
-    });
+      ...(prunedCount !== undefined ? { prunedCount } : {}),
+    };
+  }
+
+  app.get("/api/slot/overview", (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const prunedCount = pruneSlotRankingHistoryInPlace(slotData);
+    if (prunedCount > 0) {
+      saveDatabase(db);
+    }
+
+    const auth = resolveAuthenticatedPlayer(req, db, false);
+    res.json(
+      buildSlotOverviewPayload(
+        slotData,
+        auth ? auth.profile : null,
+        auth ? auth.token : undefined,
+        prunedCount
+      )
+    );
   });
 
-  app.post("/api/slot/profile", async (req, res) => {
+  app.post("/api/slot/register", async (req, res) => {
+    if (!checkPlayerAuthRateLimit(req, res)) return;
+
     const db = ensureDatabase();
+    if (getEffectiveSheetWebhookUrl(db) && sheetSyncState.syncCount === 0) {
+      await runBidirectionalSheetSync();
+    }
+
     const slotData = getSlotSlice(db);
     const body = (req.body || {}) as Record<string, unknown>;
 
     const poppoId = String(body.poppoId || "").trim().slice(0, 24);
-    const name = String(body.name || "").trim().slice(0, 48);
+    const name = String(body.name || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 48);
     const rawPhone = String(body.phone || "").trim().slice(0, 24);
-    const phoneDigits = rawPhone.replace(/\D/g, "");
+    const phoneDigits = normalizePhoneDigits(rawPhone);
+    const password = String(body.password || "");
     const dp = sanitizeSlotDp(body.dp);
 
     if (!/^[A-Za-z0-9_-]{4,24}$/.test(poppoId)) {
@@ -1986,95 +2270,312 @@ async function startServer(): Promise<void> {
       });
       return;
     }
+    if (password.length < 4 || password.length > 64) {
+      res.status(400).json({
+        success: false,
+        message: "Please create a password / PIN (at least 4 characters).",
+      });
+      return;
+    }
+
+    // Strict anti-duplicate uniqueness checks across Poppo ID, Phone Number, and Display Name
+    const duplicateById = slotData.profiles.find(
+      (p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(poppoId)
+    );
+    if (duplicateById) {
+      res.status(409).json({
+        success: false,
+        field: "poppoId",
+        message: "This Poppo ID is already registered. Please switch to Login to access your profile.",
+      });
+      return;
+    }
+
+    const duplicateByPhone = slotData.profiles.find((p) => phonesMatch(p.phone, rawPhone));
+    if (duplicateByPhone) {
+      res.status(409).json({
+        success: false,
+        field: "phone",
+        message: "This phone number is already linked to an existing profile. Please Login instead.",
+      });
+      return;
+    }
+
+    const duplicateByName = slotData.profiles.find(
+      (p) => normalizeNameKey(p.name) === normalizeNameKey(name)
+    );
+    if (duplicateByName) {
+      res.status(409).json({
+        success: false,
+        field: "name",
+        message: "This display name is already taken. Please choose a unique name or Login.",
+      });
+      return;
+    }
 
     const nowIso = new Date().toISOString();
-    let existing = slotData.profiles.find(
-      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
-    );
-    let isNew = false;
+    const created: SlotPlayerProfile = {
+      poppoId,
+      name,
+      phone: rawPhone,
+      dp,
+      passwordHash: hashPassword(password),
+      credits: Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000)),
+      poppoCoins: 0,
+      totalSpins: 0,
+      totalWonCredits: 0,
+      biggestWin: 0,
+      lastDailyClaimIso: nowIso,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      sheetSynced: false,
+    };
 
-    if (!existing) {
-      isNew = true;
-      existing = {
-        poppoId,
-        name,
-        phone: rawPhone,
-        dp,
-        credits: Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000)),
-        poppoCoins: 0,
-        totalSpins: 0,
-        totalWonCredits: 0,
-        biggestWin: 0,
-        lastDailyClaimIso: nowIso,
-        createdAtIso: nowIso,
-        updatedAtIso: nowIso,
-        sheetSynced: false,
-      };
-      slotData.profiles.unshift(existing);
-    } else {
-      existing.name = name;
-      existing.phone = rawPhone;
-      existing.dp = dp;
-      existing.updatedAtIso = nowIso;
-    }
-
-    // Sync permanent profile to Google Sheet if connected
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: existing,
-      });
-      existing.sheetSynced = sheetRes.ok;
-    }
-
+    slotData.profiles.unshift(created);
     saveDatabase(db);
 
-    const nowMs = Date.now();
-    const leaderboard = buildDailyIstLeaderboard(
-      slotData.profiles,
-      slotData.rankingHistory,
-      slotData.config,
-      nowMs
-    );
-    const playerRedemptions = slotData.redemptions.filter((r) => r.poppoId === existing.poppoId);
+    const { token } = signPlayerSessionToken(created.poppoId);
+    setPlayerSessionCookie(req, res, token);
 
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile: sanitizeSlotProfileForClient(created),
+      }).then((sheetRes) => {
+        if (sheetRes.ok) {
+          created.sheetSynced = true;
+          saveDatabase(db);
+        }
+      });
+    }
+
+    const safeProfile = sanitizeSlotProfileForClient(created);
     res.json({
       success: true,
-      isNew,
-      message: isNew
-        ? `Welcome ${existing.name}! 1,00,000 Free Fun Credits added to your arcade profile.`
-        : `Profile updated permanently for ${existing.name}.`,
-      profile: existing,
-      overview: {
-        success: true,
-        config: slotData.config,
-        profile: existing,
-        leaderboard,
-        redemptions: playerRedemptions,
-        activePlayersCount: slotData.profiles.length,
-        progressiveJackpotCredits: Math.round(
-          slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
-        ),
-        luckyDropCooldownSec: Math.round(LUCKY_DROP_COOLDOWN_MS / 1000),
-        istDayKey: getIstDateKey(nowMs),
-        nextResetIso: getNextIstMidnightIso(nowMs),
-      },
+      isNew: true,
+      sessionToken: token,
+      message: `Welcome ${safeProfile.name}! 1,00,000 Free Fun Credits added to your permanent profile.`,
+      profile: safeProfile,
+      overview: buildSlotOverviewPayload(slotData, created, token),
+    });
+  });
+
+  app.post("/api/slot/login", async (req, res) => {
+    if (!checkPlayerAuthRateLimit(req, res)) return;
+
+    const db = ensureDatabase();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const identifier = String(body.identifier || body.poppoId || "").trim().slice(0, 48);
+    const password = String(body.password || "");
+    const verifyPhone = String(body.verifyPhone || "").trim().slice(0, 24);
+
+    if (!identifier) {
+      res.status(400).json({
+        success: false,
+        message: "Enter your registered Poppo ID or Phone Number.",
+      });
+      return;
+    }
+    if (!password || password.length < 4) {
+      res.status(400).json({
+        success: false,
+        message: "Enter your password / PIN (at least 4 characters).",
+      });
+      return;
+    }
+
+    const findMatchingProfile = (profiles: SlotPlayerProfile[]): SlotPlayerProfile | undefined => {
+      const idKey = normalizePoppoIdKey(identifier);
+      const byId = profiles.find((p) => normalizePoppoIdKey(p.poppoId) === idKey);
+      if (byId) return byId;
+      if (normalizePhoneDigits(identifier).length >= 10) {
+        return profiles.find((p) => phonesMatch(p.phone, identifier));
+      }
+      return undefined;
+    };
+
+    let slotData = getSlotSlice(db);
+    let profile = findMatchingProfile(slotData.profiles);
+
+    // If Render cold-started before the first 20s Sheet pull, sync once before returning not-found
+    if (!profile && getEffectiveSheetWebhookUrl(db) && sheetSyncState.syncCount === 0) {
+      await runBidirectionalSheetSync();
+      slotData = getSlotSlice(db);
+      profile = findMatchingProfile(slotData.profiles);
+    }
+
+    if (!profile) {
+      res.status(401).json({
+        success: false,
+        message: "No profile found with that Poppo ID or Phone Number. Please create a new profile.",
+      });
+      return;
+    }
+
+    if (profile.passwordHash) {
+      if (!verifyPasswordHash(password, profile.passwordHash)) {
+        res.status(401).json({
+          success: false,
+          message: "Incorrect password / PIN. Please try again.",
+        });
+        return;
+      }
+    } else {
+      // Legacy or Sheet-restored profile: verify ownership via registered phone number once, then lock with salted password
+      if (!profile.phone) {
+        res.status(403).json({
+          success: false,
+          message: "This legacy profile has no registered phone number. Please contact Admin.",
+        });
+        return;
+      }
+      if (!verifyPhone) {
+        res.status(409).json({
+          success: false,
+          needsPasswordSetup: true,
+          message:
+            "Existing profile found! Confirm your registered Phone Number to set this password and unlock your wallet.",
+        });
+        return;
+      }
+      if (!phonesMatch(profile.phone, verifyPhone)) {
+        res.status(401).json({
+          success: false,
+          needsPasswordSetup: true,
+          message: "Phone number does not match this registered profile.",
+        });
+        return;
+      }
+      if (password.length > 64) {
+        res.status(400).json({
+          success: false,
+          message: "Password must be 4–64 characters.",
+        });
+        return;
+      }
+      profile.passwordHash = hashPassword(password);
+      profile.updatedAtIso = new Date().toISOString();
+      saveDatabase(db);
+    }
+
+    const { token } = signPlayerSessionToken(profile.poppoId);
+    setPlayerSessionCookie(req, res, token);
+
+    const safeProfile = sanitizeSlotProfileForClient(profile);
+    res.json({
+      success: true,
+      sessionToken: token,
+      message: `Welcome back, ${safeProfile.name}!`,
+      profile: safeProfile,
+      overview: buildSlotOverviewPayload(slotData, profile, token),
+    });
+  });
+
+  app.post("/api/slot/logout", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (auth?.sid) {
+      revokedPlayerSessionIds.add(auth.sid);
+    }
+    if (extractBearerToken(req) || isTrustedSameOriginMutation(req)) {
+      clearPlayerSessionCookie(req, res);
+    }
+    res.json({
+      success: true,
+      message: "Logged out safely. Sign back in anytime with your Poppo ID or Phone.",
+    });
+  });
+
+  // Authenticated profile Display Name & DP update ONLY (Poppo ID & Phone remain permanently locked)
+  app.post("/api/slot/profile", async (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (!auth) {
+      res.status(401).json({
+        success: false,
+        authRequired: true,
+        message: "Please login to update your profile.",
+      });
+      return;
+    }
+
+    const slotData = getSlotSlice(db);
+    const profile = auth.profile;
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const name = String(body.name || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 48);
+    const dp = sanitizeSlotDp(body.dp);
+
+    if (name.length < 2) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter your display name (at least 2 characters).",
+      });
+      return;
+    }
+
+    const duplicateByName = slotData.profiles.find(
+      (p) =>
+        normalizePoppoIdKey(p.poppoId) !== normalizePoppoIdKey(profile.poppoId) &&
+        normalizeNameKey(p.name) === normalizeNameKey(name)
+    );
+    if (duplicateByName) {
+      res.status(409).json({
+        success: false,
+        field: "name",
+        message: "This display name is already used by another player. Please pick a unique name.",
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    profile.name = name;
+    profile.dp = dp;
+    profile.updatedAtIso = nowIso;
+    syncPlayerIdentityAcrossRecords(slotData, profile);
+    saveDatabase(db);
+
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile: sanitizeSlotProfileForClient(profile),
+      }).then((sheetRes) => {
+        if (sheetRes.ok) {
+          profile.sheetSynced = true;
+          saveDatabase(db);
+        }
+      });
+    }
+
+    const safeProfile = sanitizeSlotProfileForClient(profile);
+    res.json({
+      success: true,
+      isNew: false,
+      message: `Profile updated permanently for ${safeProfile.name}.`,
+      profile: safeProfile,
+      overview: buildSlotOverviewPayload(slotData, profile, auth.token),
     });
   });
 
   app.post("/api/slot/daily-claim", async (req, res) => {
     const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    const poppoId = String((req.body as { poppoId?: string })?.poppoId || "").trim();
-
-    const profile = slotData.profiles.find(
-      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
-    );
-    if (!profile) {
-      res.status(404).json({ success: false, message: "Player profile not found. Please sign in first." });
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (!auth) {
+      res.status(401).json({
+        success: false,
+        authRequired: true,
+        message: "Please login or create your player profile first.",
+      });
       return;
     }
+
+    const slotData = getSlotSlice(db);
+    const profile = auth.profile;
 
     const DAY_MS = 24 * 60 * 60 * 1000;
     const lastMs = Date.parse(profile.lastDailyClaimIso || "");
@@ -2094,17 +2595,21 @@ async function startServer(): Promise<void> {
     profile.credits += grant;
     profile.lastDailyClaimIso = new Date(nowMs).toISOString();
     profile.updatedAtIso = profile.lastDailyClaimIso;
+    saveDatabase(db);
 
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile,
+        profile: sanitizeSlotProfileForClient(profile),
+      }).then((sheetRes) => {
+        if (sheetRes.ok) {
+          profile.sheetSynced = true;
+          saveDatabase(db);
+        }
       });
-      profile.sheetSynced = sheetRes.ok;
     }
 
-    saveDatabase(db);
     const leaderboard = buildDailyIstLeaderboard(
       slotData.profiles,
       slotData.rankingHistory,
@@ -2115,23 +2620,25 @@ async function startServer(): Promise<void> {
       success: true,
       grantedCredits: grant,
       message: `+${grant.toLocaleString("en-IN")} Free Fun Credits claimed! Next reset in 24 hours.`,
-      profile,
+      profile: sanitizeSlotProfileForClient(profile),
       leaderboard,
     });
   });
 
   app.post("/api/slot/lucky-drop", async (req, res) => {
     const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    const poppoId = String((req.body as { poppoId?: string })?.poppoId || "").trim();
-
-    const profile = slotData.profiles.find(
-      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
-    );
-    if (!profile) {
-      res.status(404).json({ success: false, message: "Create your player profile to claim Lucky Drops." });
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (!auth) {
+      res.status(401).json({
+        success: false,
+        authRequired: true,
+        message: "Please login or create your player profile to claim Lucky Drops.",
+      });
       return;
     }
+
+    const slotData = getSlotSlice(db);
+    const profile = auth.profile;
 
     const nowMs = Date.now();
     const lastMs = Date.parse(profile.lastLuckyDropIso || "");
@@ -2155,7 +2662,9 @@ async function startServer(): Promise<void> {
 
     // Ensure player is registered as active today so their boosted Fun Credit balance shows live on the Daily Leaderboard
     const hasEntryToday = slotData.rankingHistory.some((e) => {
-      const key = e.istDayKey || (!Number.isNaN(Date.parse(e.createdAtIso)) ? getIstDateKey(Date.parse(e.createdAtIso)) : "");
+      const key =
+        e.istDayKey ||
+        (!Number.isNaN(Date.parse(e.createdAtIso)) ? getIstDateKey(Date.parse(e.createdAtIso)) : "");
       return key === todayIstKey && e.poppoId === profile.poppoId;
     });
     if (!hasEntryToday) {
@@ -2175,11 +2684,11 @@ async function startServer(): Promise<void> {
 
     saveDatabase(db);
 
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile,
+        profile: sanitizeSlotProfileForClient(profile),
       });
     }
 
@@ -2194,7 +2703,7 @@ async function startServer(): Promise<void> {
       success: true,
       grantedCredits,
       message: `Lucky Reef Chest! +${grantedCredits.toLocaleString("en-IN")} Fun Credits added to your wallet!`,
-      profile,
+      profile: sanitizeSlotProfileForClient(profile),
       leaderboard,
       nextLuckyDropIso: new Date(nowMs + LUCKY_DROP_COOLDOWN_MS).toISOString(),
       progressiveJackpotCredits: Math.round(
@@ -2205,18 +2714,20 @@ async function startServer(): Promise<void> {
 
   app.post("/api/slot/spin", async (req, res) => {
     const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    const body = (req.body || {}) as { poppoId?: string; betCredits?: number };
-    const poppoId = String(body.poppoId || "").trim();
-    const betCredits = Math.round(Number(body.betCredits || 0));
-
-    const profile = slotData.profiles.find(
-      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
-    );
-    if (!profile) {
-      res.status(404).json({ success: false, message: "Create your player profile to spin." });
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (!auth) {
+      res.status(401).json({
+        success: false,
+        authRequired: true,
+        message: "Please login or create your player profile to spin.",
+      });
       return;
     }
+
+    const slotData = getSlotSlice(db);
+    const profile = auth.profile;
+    const body = (req.body || {}) as { betCredits?: number };
+    const betCredits = Math.round(Number(body.betCredits || 0));
 
     const allowedBets: readonly number[] = SLOT_BET_OPTIONS;
     if (!allowedBets.includes(betCredits)) {
@@ -2295,8 +2806,8 @@ async function startServer(): Promise<void> {
     saveDatabase(db);
 
     // Fire-and-forget Google Sheet sync so spin latency stays snappy
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "logSlotRanking",
         entry: rankingEntry,
@@ -2304,7 +2815,7 @@ async function startServer(): Promise<void> {
       });
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile,
+        profile: sanitizeSlotProfileForClient(profile),
       });
     }
 
@@ -2328,7 +2839,7 @@ async function startServer(): Promise<void> {
       nearMissCols,
       matchedPaylines: evaluation.matchedPaylines,
       winTier: jackpotWonCredits > 0 ? "JACKPOT" : evaluation.winTier,
-      profile,
+      profile: sanitizeSlotProfileForClient(profile),
       leaderboard,
       config: slotData.config,
       istDayKey: todayIstKey,
@@ -2338,24 +2849,26 @@ async function startServer(): Promise<void> {
 
   app.post("/api/slot/redeem", async (req, res) => {
     const db = ensureDatabase();
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (!auth) {
+      res.status(401).json({
+        success: false,
+        authRequired: true,
+        message: "Please login to submit a Poppo Coin redemption.",
+      });
+      return;
+    }
+
     const slotData = getSlotSlice(db);
+    const profile = auth.profile;
     const body = (req.body || {}) as {
-      poppoId?: string;
       targetPoppoId?: string;
       coins?: number;
     };
 
-    const poppoId = String(body.poppoId || "").trim();
-    const targetPoppoId = String(body.targetPoppoId || poppoId).trim().slice(0, 24);
+    const targetPoppoId = String(body.targetPoppoId || profile.poppoId).trim().slice(0, 24);
     const coins = Math.round(Number(body.coins || 0));
 
-    const profile = slotData.profiles.find(
-      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
-    );
-    if (!profile) {
-      res.status(404).json({ success: false, message: "Player profile not found." });
-      return;
-    }
     if (!/^[A-Za-z0-9_-]{4,24}$/.test(targetPoppoId)) {
       res.status(400).json({ success: false, message: "Enter a valid Poppo ID for coin delivery." });
       return;
@@ -2395,41 +2908,47 @@ async function startServer(): Promise<void> {
       sheetSynced: false,
     };
 
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "submitSlotRedemption",
-        redemption: record,
-      });
-      record.sheetSynced = sheetRes.ok;
-    }
-
     slotData.redemptions.unshift(record);
     saveDatabase(db);
+
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "submitSlotRedemption",
+        redemption: record,
+      }).then((sheetRes) => {
+        if (sheetRes.ok) {
+          record.sheetSynced = true;
+          saveDatabase(db);
+        }
+      });
+    }
 
     res.json({
       success: true,
       message: `Redemption ${record.redemptionId} submitted for ${coins.toLocaleString("en-IN")} Poppo Coins to ID ${targetPoppoId}. Balance deducts automatically when Admin marks Paid.`,
       redemption: record,
-      profile,
+      profile: sanitizeSlotProfileForClient(profile),
       redemptions: slotData.redemptions.filter((r) => r.poppoId === profile.poppoId),
     });
   });
 
   app.post("/api/slot/convert", async (req, res) => {
     const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    const body = (req.body || {}) as { poppoId?: string; coins?: number };
-    const poppoId = String(body.poppoId || "").trim();
-    const coins = Math.round(Number(body.coins || 0));
-
-    const profile = slotData.profiles.find(
-      (p) => p.poppoId.toLowerCase() === poppoId.toLowerCase()
-    );
-    if (!profile) {
-      res.status(404).json({ success: false, message: "Player profile not found." });
+    const auth = resolveAuthenticatedPlayer(req, db, true);
+    if (!auth) {
+      res.status(401).json({
+        success: false,
+        authRequired: true,
+        message: "Please login to convert Poppo Coins.",
+      });
       return;
     }
+
+    const slotData = getSlotSlice(db);
+    const profile = auth.profile;
+    const body = (req.body || {}) as { coins?: number };
+    const coins = Math.round(Number(body.coins || 0));
 
     const pendingHeld = getPendingCoinsForPlayer(slotData, profile.poppoId);
     const availableCoins = Math.max(0, profile.poppoCoins - pendingHeld);
@@ -2455,17 +2974,21 @@ async function startServer(): Promise<void> {
     profile.poppoCoins = Math.max(0, profile.poppoCoins - coins);
     profile.credits += addedCredits;
     profile.updatedAtIso = new Date().toISOString();
+    saveDatabase(db);
 
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
+      void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile,
+        profile: sanitizeSlotProfileForClient(profile),
+      }).then((sheetRes) => {
+        if (sheetRes.ok) {
+          profile.sheetSynced = true;
+          saveDatabase(db);
+        }
       });
-      profile.sheetSynced = sheetRes.ok;
     }
 
-    saveDatabase(db);
     const leaderboard = buildDailyIstLeaderboard(
       slotData.profiles,
       slotData.rankingHistory,
@@ -2476,7 +2999,7 @@ async function startServer(): Promise<void> {
       success: true,
       addedCredits,
       message: `Converted ${coins.toLocaleString("en-IN")} Poppo Coins into +${addedCredits.toLocaleString("en-IN")} Fun Credits!`,
-      profile,
+      profile: sanitizeSlotProfileForClient(profile),
       leaderboard,
     });
   });
@@ -2585,7 +3108,7 @@ async function startServer(): Promise<void> {
       if (profile) {
         const profRes = await forwardToGoogleSheetWebhook(webhookUrl, {
           action: "upsertSlotProfile",
-          profile,
+          profile: sanitizeSlotProfileForClient(profile),
         });
         profile.sheetSynced = profRes.ok;
       }
@@ -2632,7 +3155,7 @@ async function startServer(): Promise<void> {
       if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
         const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
           action: "upsertSlotProfile",
-          profile,
+          profile: sanitizeSlotProfileForClient(profile),
         });
         profile.sheetSynced = syncRes.ok;
       }
@@ -2742,7 +3265,7 @@ async function startServer(): Promise<void> {
     if (webhookUrl) {
       const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile,
+        profile: sanitizeSlotProfileForClient(profile),
       });
       profile.sheetSynced = syncRes.ok;
       if (syncRes.ok) {
@@ -2844,7 +3367,7 @@ async function startServer(): Promise<void> {
         if (webhookUrl) {
           const pSync = await forwardToGoogleSheetWebhook(webhookUrl, {
             action: "upsertSlotProfile",
-            profile,
+            profile: sanitizeSlotProfileForClient(profile),
           });
           profile.sheetSynced = pSync.ok;
           if (pSync.ok && slotData.sheetProfileBaselines) {
@@ -2917,7 +3440,7 @@ async function startServer(): Promise<void> {
     for (const p of slotData.profiles) {
       const r = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: p,
+        profile: sanitizeSlotProfileForClient(p),
       });
       if (r.ok) {
         p.sheetSynced = true;

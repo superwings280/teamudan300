@@ -23,9 +23,30 @@ import type {
   SlotSpinResponse,
 } from "../types/slot";
 
+export class ApiError extends Error {
+  status: number;
+  authRequired?: boolean;
+  needsPasswordSetup?: boolean;
+  field?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    meta?: { authRequired?: boolean; needsPasswordSetup?: boolean; field?: string }
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.authRequired = meta?.authRequired;
+    this.needsPasswordSetup = meta?.needsPasswordSetup;
+    this.field = meta?.field;
+  }
+}
+
 async function apiRequest<T>(url: string, options: RequestInit = {}, token?: string): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "X-Requested-With": "XMLHttpRequest",
     ...(options.headers as Record<string, string> | undefined),
   };
   if (token) {
@@ -34,12 +55,23 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, token?: str
 
   const res = await fetch(url, {
     ...options,
+    credentials: "same-origin",
     cache: "no-store",
     headers,
   });
-  const data = (await res.json()) as T & { success?: boolean; message?: string };
+  const data = (await res.json()) as T & {
+    success?: boolean;
+    message?: string;
+    authRequired?: boolean;
+    needsPasswordSetup?: boolean;
+    field?: string;
+  };
   if (!res.ok) {
-    throw new Error(data.message || `Request failed (${res.status})`);
+    throw new ApiError(data.message || `Request failed (${res.status})`, res.status, {
+      authRequired: data.authRequired,
+      needsPasswordSetup: data.needsPasswordSetup,
+      field: data.field,
+    });
   }
   return data;
 }
@@ -275,90 +307,151 @@ export async function resetPortalDefaultsAdmin(
 
 /* ======================== 3D SLOT ARCADE PLAYER API ======================== */
 
-export async function fetchSlotOverview(poppoId?: string): Promise<SlotOverviewResponse> {
-  const qs = poppoId ? `?poppoId=${encodeURIComponent(poppoId)}` : "";
-  return apiRequest<SlotOverviewResponse>(`/api/slot/overview${qs}`);
+export async function fetchSlotOverview(playerToken?: string): Promise<SlotOverviewResponse> {
+  return apiRequest<SlotOverviewResponse>("/api/slot/overview", { method: "GET" }, playerToken);
 }
 
-export async function saveSlotProfile(payload: {
+export async function registerSlotProfile(payload: {
   poppoId: string;
   name: string;
   phone: string;
+  password: string;
   dp: string;
 }): Promise<{
+  success: boolean;
+  isNew: boolean;
+  sessionToken: string;
+  message: string;
+  profile: SlotPlayerProfile;
+  overview: SlotOverviewResponse;
+}> {
+  return apiRequest("/api/slot/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function loginSlotProfile(payload: {
+  identifier: string;
+  password: string;
+  verifyPhone?: string;
+}): Promise<{
+  success: boolean;
+  sessionToken: string;
+  message: string;
+  profile: SlotPlayerProfile;
+  overview: SlotOverviewResponse;
+}> {
+  return apiRequest("/api/slot/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function logoutSlotProfile(
+  playerToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return apiRequest("/api/slot/logout", { method: "POST" }, playerToken);
+}
+
+export async function saveSlotProfile(
+  payload: {
+    name: string;
+    dp: string;
+  },
+  playerToken?: string
+): Promise<{
   success: boolean;
   isNew: boolean;
   message: string;
   profile: SlotPlayerProfile;
   overview: SlotOverviewResponse;
 }> {
-  return apiRequest("/api/slot/profile", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return apiRequest(
+    "/api/slot/profile",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    playerToken
+  );
 }
 
-export async function claimSlotDailyReward(poppoId: string): Promise<{
+export async function claimSlotDailyReward(playerToken?: string): Promise<{
   success: boolean;
   message: string;
   grantedCredits: number;
   profile: SlotPlayerProfile;
   leaderboard?: SlotLeaderboardRow[];
 }> {
-  return apiRequest("/api/slot/daily-claim", {
-    method: "POST",
-    body: JSON.stringify({ poppoId }),
-  });
+  return apiRequest("/api/slot/daily-claim", { method: "POST" }, playerToken);
 }
 
-export async function claimSlotLuckyDrop(poppoId: string): Promise<SlotLuckyDropResponse> {
-  return apiRequest<SlotLuckyDropResponse>("/api/slot/lucky-drop", {
-    method: "POST",
-    body: JSON.stringify({ poppoId }),
-  });
+export async function claimSlotLuckyDrop(playerToken?: string): Promise<SlotLuckyDropResponse> {
+  return apiRequest<SlotLuckyDropResponse>(
+    "/api/slot/lucky-drop",
+    { method: "POST" },
+    playerToken
+  );
 }
 
 export async function spinSlotReels(
-  poppoId: string,
-  betCredits: number
+  betCredits: number,
+  playerToken?: string
 ): Promise<SlotSpinResponse> {
-  return apiRequest<SlotSpinResponse>("/api/slot/spin", {
-    method: "POST",
-    body: JSON.stringify({ poppoId, betCredits }),
-  });
+  return apiRequest<SlotSpinResponse>(
+    "/api/slot/spin",
+    {
+      method: "POST",
+      body: JSON.stringify({ betCredits }),
+    },
+    playerToken
+  );
 }
 
-export async function redeemSlotPoppoCoins(payload: {
-  poppoId: string;
-  targetPoppoId: string;
-  coins: number;
-}): Promise<{
+export async function redeemSlotPoppoCoins(
+  payload: {
+    targetPoppoId: string;
+    coins: number;
+  },
+  playerToken?: string
+): Promise<{
   success: boolean;
   message: string;
   redemption: SlotRedemptionRecord;
   profile: SlotPlayerProfile;
   redemptions: SlotRedemptionRecord[];
 }> {
-  return apiRequest("/api/slot/redeem", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return apiRequest(
+    "/api/slot/redeem",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    playerToken
+  );
 }
 
-export async function convertSlotCoinsToCredits(payload: {
-  poppoId: string;
-  coins: number;
-}): Promise<{
+export async function convertSlotCoinsToCredits(
+  payload: {
+    coins: number;
+  },
+  playerToken?: string
+): Promise<{
   success: boolean;
   message: string;
   addedCredits: number;
   profile: SlotPlayerProfile;
   leaderboard?: SlotLeaderboardRow[];
 }> {
-  return apiRequest("/api/slot/convert", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return apiRequest(
+    "/api/slot/convert",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    playerToken
+  );
 }
 
 /* ======================== 3D SLOT ARCADE ADMIN API ======================== */

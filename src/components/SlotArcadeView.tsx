@@ -8,6 +8,9 @@ import {
   Crown,
   Gift,
   Grid3X3,
+  Lock,
+  LogIn,
+  LogOut,
   Minus,
   PauseCircle,
   Plus,
@@ -23,11 +26,15 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  ApiError,
   claimSlotDailyReward,
   claimSlotLuckyDrop,
   convertSlotCoinsToCredits,
   fetchSlotOverview,
+  loginSlotProfile,
+  logoutSlotProfile,
   redeemSlotPoppoCoins,
+  registerSlotProfile,
   saveSlotProfile,
   spinSlotReels,
 } from "../lib/api";
@@ -94,7 +101,6 @@ type ReelPhases5 = [
   ReelColumnPhase,
 ];
 
-const STORAGE_POPPO_ID_KEY = "UDAN_SLOT_POPPO_ID";
 const STORAGE_MUTED_KEY = "UDAN_SLOT_AUDIO_MUTED";
 
 // 5 columns x 3 rows = 15 compact square 3D marine tiles
@@ -168,13 +174,12 @@ async function resizeImageToDataUrl(file: File): Promise<string> {
 }
 
 export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
-  const [storedPoppoId, setStoredPoppoId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_POPPO_ID_KEY) || "";
-    } catch {
-      return "";
-    }
-  });
+  // Player auth token kept strictly in JS/React memory (HttpOnly cookie restores returning sessions across reloads)
+  const playerTokenRef = useRef<string>("");
+
+  const updatePlayerToken = useCallback((nextToken: string) => {
+    playerTokenRef.current = nextToken;
+  }, []);
 
   const [muted, setMuted] = useState<boolean>(() => {
     try {
@@ -236,12 +241,19 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>("none");
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Permanent Profile form state (Poppo ID + Name + Phone + DP)
+  // Permanent Profile & Auth modal state (Register / Login / Logout)
+  const [authTab, setAuthTab] = useState<"register" | "login">("register");
   const [profileName, setProfileName] = useState("");
   const [profilePoppoId, setProfilePoppoId] = useState("");
   const [profilePhone, setProfilePhone] = useState("");
+  const [profilePassword, setProfilePassword] = useState("");
   const [profileDp, setProfileDp] = useState<string>(SLOT_PRESET_AVATARS[0].id);
+  const [loginIdentifier, setLoginIdentifier] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginVerifyPhone, setLoginVerifyPhone] = useState("");
+  const [needsPasswordSetup, setNeedsPasswordSetup] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [claimingDaily, setClaimingDaily] = useState(false);
   const [claimingLuckyDrop, setClaimingLuckyDrop] = useState(false);
 
@@ -360,67 +372,87 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     };
   }, []);
 
-  const loadOverview = useCallback(
-    async (poppoIdToLoad?: string) => {
-      try {
-        const res = await fetchSlotOverview(poppoIdToLoad || undefined);
-        if (!mountedRef.current) return;
-        setConfig(res.config);
-        setProfile(res.profile);
-        setLeaderboard(res.leaderboard);
-        setRedemptions(res.redemptions);
-        setProgressiveJackpot(
-          typeof res.progressiveJackpotCredits === "number"
-            ? res.progressiveJackpotCredits
-            : PROGRESSIVE_JACKPOT_SEED
-        );
-        setLuckyDropCooldownSec(
-          typeof res.luckyDropCooldownSec === "number"
-            ? res.luckyDropCooldownSec
-            : 180
-        );
-        setIstDayKey(res.istDayKey || getIstDateKey());
-        setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
-        if (res.profile) {
-          setProfileName(res.profile.name);
-          setProfilePoppoId(res.profile.poppoId);
-          setProfilePhone(res.profile.phone || "");
-          setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
-          setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
-        }
-      } catch (error) {
-        onToast(
-          error instanceof Error ? error.message : "Unable to load Reef Treasures"
-        );
-      } finally {
-        if (mountedRef.current) {
-          setLoading(false);
-          setOverviewHydrated(true);
-        }
+  const loadOverview = useCallback(async () => {
+    try {
+      const res = await fetchSlotOverview(playerTokenRef.current || undefined);
+      if (!mountedRef.current) return;
+      setConfig(res.config);
+      setProfile(res.profile);
+      if (res.sessionToken) {
+        updatePlayerToken(res.sessionToken);
       }
-    },
-    [onToast]
-  );
+      setLeaderboard(res.leaderboard);
+      setRedemptions(res.redemptions);
+      setProgressiveJackpot(
+        typeof res.progressiveJackpotCredits === "number"
+          ? res.progressiveJackpotCredits
+          : PROGRESSIVE_JACKPOT_SEED
+      );
+      setLuckyDropCooldownSec(
+        typeof res.luckyDropCooldownSec === "number"
+          ? res.luckyDropCooldownSec
+          : 180
+      );
+      setIstDayKey(res.istDayKey || getIstDateKey());
+      setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
+      if (res.profile) {
+        setProfileName(res.profile.name);
+        setProfilePoppoId(res.profile.poppoId);
+        setProfilePhone(res.profile.phone || "");
+        setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
+        setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
+      }
+    } catch (error) {
+      onToast(
+        error instanceof Error ? error.message : "Unable to load Reef Treasures"
+      );
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+        setOverviewHydrated(true);
+      }
+    }
+  }, [onToast, updatePlayerToken]);
 
   useEffect(() => {
-    void loadOverview(storedPoppoId);
-  }, [loadOverview, storedPoppoId]);
+    void loadOverview();
+  }, [loadOverview]);
 
   // Auto-refresh Daily Leaderboard right at 12:00 AM IST midnight for every user
   useEffect(() => {
     const currentIstKey = getIstDateKey(nowMs);
     if (currentIstKey !== lastMidnightRefreshKeyRef.current) {
       lastMidnightRefreshKeyRef.current = currentIstKey;
-      void loadOverview(storedPoppoId);
+      void loadOverview();
     }
-  }, [nowMs, loadOverview, storedPoppoId]);
+  }, [nowMs, loadOverview]);
 
-  const openOverlayAndPause = (overlay: ActiveOverlay) => {
-    setActiveOverlay(overlay);
-    if (overlay === "ranking") {
-      void loadOverview(storedPoppoId);
-    }
-  };
+  const openOverlayAndPause = useCallback(
+    (overlay: ActiveOverlay) => {
+      setActiveOverlay(overlay);
+      if (overlay === "ranking") {
+        void loadOverview();
+      }
+    },
+    [loadOverview]
+  );
+
+  const handleSessionExpiredError = useCallback(
+    (error: unknown, fallbackMessage: string) => {
+      if (error instanceof ApiError && (error.status === 401 || error.authRequired)) {
+        updatePlayerToken("");
+        setProfile(null);
+        setRedemptions([]);
+        setAutoSpinsLeft(0);
+        setAuthTab("login");
+        setActiveOverlay("profile");
+        onToast(error.message || "Please login to continue playing.");
+        return;
+      }
+      onToast(error instanceof Error ? error.message : fallbackMessage);
+    },
+    [onToast, updatePlayerToken]
+  );
 
   const toggleMute = () => {
     setMuted((prev) => {
@@ -502,12 +534,52 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     }
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
+  const applyAuthenticatedProfileResponse = (res: {
+    sessionToken?: string;
+    profile: SlotPlayerProfile;
+    overview: {
+      config: SlotGameConfig;
+      leaderboard: SlotLeaderboardRow[];
+      redemptions: SlotRedemptionRecord[];
+      progressiveJackpotCredits?: number;
+      istDayKey?: string;
+      nextResetIso?: string;
+    };
+    message: string;
+  }) => {
+    if (res.sessionToken) {
+      updatePlayerToken(res.sessionToken);
+    }
+    setProfile(res.profile);
+    setConfig(res.overview.config);
+    setLeaderboard(res.overview.leaderboard);
+    setRedemptions(res.overview.redemptions);
+    setProgressiveJackpot(
+      res.overview.progressiveJackpotCredits ?? PROGRESSIVE_JACKPOT_SEED
+    );
+    setIstDayKey(res.overview.istDayKey || getIstDateKey());
+    setNextResetIso(res.overview.nextResetIso || getNextIstMidnightIso());
+    setProfileName(res.profile.name);
+    setProfilePoppoId(res.profile.poppoId);
+    setProfilePhone(res.profile.phone || "");
+    setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
+    setRedeemTargetId(res.profile.poppoId);
+    setProfilePassword("");
+    setLoginPassword("");
+    setLoginVerifyPhone("");
+    setNeedsPasswordSetup(false);
+    setActiveOverlay("none");
+    onToast(res.message);
+    playCoinRewardSound(muted);
+  };
+
+  const handleRegisterProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = profilePoppoId.trim();
     const cleanName = profileName.trim();
     const cleanPhone = profilePhone.trim();
     const phoneDigits = cleanPhone.replace(/\D/g, "");
+
     if (!cleanId || !cleanName || !cleanPhone) {
       onToast("Please enter your Poppo ID, Display Name, and Phone Number");
       return;
@@ -516,38 +588,119 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       onToast("Please enter a valid 10–15 digit phone number");
       return;
     }
+    if (profilePassword.length < 4) {
+      onToast("Please create a password / PIN (at least 4 characters)");
+      return;
+    }
 
     setSavingProfile(true);
     try {
-      const res = await saveSlotProfile({
+      const res = await registerSlotProfile({
         poppoId: cleanId,
         name: cleanName,
         phone: cleanPhone,
+        password: profilePassword,
         dp: profileDp,
       });
-      setProfile(res.profile);
-      setConfig(res.overview.config);
-      setLeaderboard(res.overview.leaderboard);
-      setRedemptions(res.overview.redemptions);
-      setProgressiveJackpot(
-        res.overview.progressiveJackpotCredits ?? PROGRESSIVE_JACKPOT_SEED
-      );
-      setIstDayKey(res.overview.istDayKey || getIstDateKey());
-      setNextResetIso(res.overview.nextResetIso || getNextIstMidnightIso());
-      setStoredPoppoId(res.profile.poppoId);
-      setRedeemTargetId(res.profile.poppoId);
-      try {
-        localStorage.setItem(STORAGE_POPPO_ID_KEY, res.profile.poppoId);
-      } catch {
-        // Ignore storage error
-      }
-      setActiveOverlay("none");
-      onToast(res.message);
-      playCoinRewardSound(muted);
+      applyAuthenticatedProfileResponse(res);
     } catch (error) {
-      onToast(error instanceof Error ? error.message : "Could not save profile");
+      if (error instanceof ApiError && error.status === 409 && (error.field === "poppoId" || error.field === "phone")) {
+        setLoginIdentifier(error.field === "phone" ? cleanPhone : cleanId);
+        setAuthTab("login");
+      }
+      onToast(error instanceof Error ? error.message : "Could not create profile");
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleLoginProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanIdentifier = loginIdentifier.trim();
+    if (!cleanIdentifier) {
+      onToast("Enter your registered Poppo ID or Phone Number");
+      return;
+    }
+    if (loginPassword.length < 4) {
+      onToast("Enter your password / PIN (at least 4 characters)");
+      return;
+    }
+    if (needsPasswordSetup && loginVerifyPhone.replace(/\D/g, "").length < 10) {
+      onToast("Enter your registered 10–15 digit phone number to verify ownership");
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await loginSlotProfile({
+        identifier: cleanIdentifier,
+        password: loginPassword,
+        verifyPhone: needsPasswordSetup ? loginVerifyPhone.trim() : undefined,
+      });
+      applyAuthenticatedProfileResponse(res);
+    } catch (error) {
+      if (error instanceof ApiError && error.needsPasswordSetup) {
+        setNeedsPasswordSetup(true);
+      }
+      onToast(error instanceof Error ? error.message : "Could not login");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const cleanName = profileName.trim();
+    if (cleanName.length < 2) {
+      onToast("Please enter a display name (at least 2 characters)");
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await saveSlotProfile(
+        {
+          name: cleanName,
+          dp: profileDp,
+        },
+        playerTokenRef.current || undefined
+      );
+      applyAuthenticatedProfileResponse({
+        ...res,
+        sessionToken: playerTokenRef.current || undefined,
+      });
+    } catch (error) {
+      handleSessionExpiredError(error, "Could not update profile");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleLogoutProfile = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutSlotProfile(playerTokenRef.current || undefined);
+    } catch {
+      // Clear local session state even if network hiccups during logout
+    } finally {
+      updatePlayerToken("");
+      setAutoSpinsLeft(0);
+      setProfile(null);
+      setRedemptions([]);
+      setProfileName("");
+      setProfilePoppoId("");
+      setProfilePhone("");
+      setProfilePassword("");
+      setLoginIdentifier("");
+      setLoginPassword("");
+      setLoginVerifyPhone("");
+      setNeedsPasswordSetup(false);
+      setAuthTab("login");
+      setActiveOverlay("none");
+      setLoggingOut(false);
+      onToast("Logged out safely. Sign in anytime with your Poppo ID or Phone.");
     }
   };
 
@@ -579,7 +732,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     setClaimingDaily(true);
     try {
       unlockSlotAudio();
-      const res = await claimSlotDailyReward(profile.poppoId);
+      const res = await claimSlotDailyReward(playerTokenRef.current || undefined);
       setProfile(res.profile);
       if (Array.isArray(res.leaderboard)) {
         setLeaderboard(res.leaderboard);
@@ -587,11 +740,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       playCoinRewardSound(muted);
       onToast(res.message);
     } catch (error) {
-      onToast(
-        error instanceof Error
-          ? error.message
-          : "Daily reward is on 24h cooldown"
-      );
+      handleSessionExpiredError(error, "Daily reward is on 24h cooldown");
     } finally {
       setClaimingDaily(false);
     }
@@ -600,7 +749,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   const handleClaimLuckyDrop = async () => {
     if (!profile) {
       openOverlayAndPause("profile");
-      onToast("Create your free profile to unlock Lucky Drop chests");
+      onToast("Login or create your free profile to unlock Lucky Drop chests");
       return;
     }
     if (!canClaimLuckyDrop || claimingLuckyDrop || isSpinning) return;
@@ -608,16 +757,14 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     setClaimingLuckyDrop(true);
     try {
       unlockSlotAudio();
-      const res = await claimSlotLuckyDrop(profile.poppoId);
+      const res = await claimSlotLuckyDrop(playerTokenRef.current || undefined);
       setProfile(res.profile);
       setLeaderboard(res.leaderboard);
       setProgressiveJackpot(res.progressiveJackpotCredits);
       playLuckyDropSound(muted);
       onToast(res.message);
     } catch (error) {
-      onToast(
-        error instanceof Error ? error.message : "Lucky Drop is recharging"
-      );
+      handleSessionExpiredError(error, "Lucky Drop is recharging");
     } finally {
       setClaimingLuckyDrop(false);
     }
@@ -628,7 +775,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     if (!profile) {
       openOverlayAndPause("profile");
       onToast(
-        "Enter your Poppo ID, Name & Phone to claim 1,00,000 free fun credits"
+        "Login or create your unique profile to claim 1,00,000 free fun credits"
       );
       return;
     }
@@ -658,7 +805,10 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     playSpinLaunchSound(muted);
 
     try {
-      const response = await spinSlotReels(profile.poppoId, betCredits);
+      const response = await spinSlotReels(
+        betCredits,
+        playerTokenRef.current || undefined
+      );
       if (!mountedRef.current) return;
 
       const finalGrid = toGrid5x3(response.grid);
@@ -763,9 +913,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       setIsSpinning(false);
       setIsAnticipationActive(false);
       setAutoSpinsLeft(0);
-      onToast(
-        error instanceof Error ? error.message : "Spin could not complete"
-      );
+      handleSessionExpiredError(error, "Spin could not complete");
     }
   }, [
     isSpinning,
@@ -776,6 +924,8 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     muted,
     turboMode,
     onToast,
+    openOverlayAndPause,
+    handleSessionExpiredError,
   ]);
 
   // Auto-spin engine automatically pauses when Ranking/Wallet/Profile/Paytable/BigWin/Loader is open
@@ -813,19 +963,19 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     }
     setRedeeming(true);
     try {
-      const res = await redeemSlotPoppoCoins({
-        poppoId: profile.poppoId,
-        targetPoppoId: redeemTargetId.trim() || profile.poppoId,
-        coins,
-      });
+      const res = await redeemSlotPoppoCoins(
+        {
+          targetPoppoId: redeemTargetId.trim() || profile.poppoId,
+          coins,
+        },
+        playerTokenRef.current || undefined
+      );
       setProfile(res.profile);
       setRedemptions(res.redemptions);
       onToast(res.message);
       playCoinRewardSound(muted);
     } catch (error) {
-      onToast(
-        error instanceof Error ? error.message : "Could not submit redemption"
-      );
+      handleSessionExpiredError(error, "Could not submit redemption");
     } finally {
       setRedeeming(false);
     }
@@ -844,10 +994,10 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     }
     setConverting(true);
     try {
-      const res = await convertSlotCoinsToCredits({
-        poppoId: profile.poppoId,
-        coins,
-      });
+      const res = await convertSlotCoinsToCredits(
+        { coins },
+        playerTokenRef.current || undefined
+      );
       setProfile(res.profile);
       if (Array.isArray(res.leaderboard)) {
         setLeaderboard(res.leaderboard);
@@ -855,7 +1005,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       onToast(res.message);
       playCoinRewardSound(muted);
     } catch (error) {
-      onToast(error instanceof Error ? error.message : "Conversion failed");
+      handleSessionExpiredError(error, "Conversion failed");
     } finally {
       setConverting(false);
     }
@@ -1747,7 +1897,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
         )}
       </AnimatePresence>
 
-      {/* 3. PERMANENT PROFILE & DP MODAL (Name + Poppo ID + Phone Number + DP) */}
+      {/* 3. PERMANENT PROFILE, LOGIN & LOGOUT MODAL */}
       <AnimatePresence>
         {activeOverlay === "profile" && (
           <motion.div
@@ -1770,7 +1920,11 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                     Permanent Creator Profile
                   </p>
                   <h3 className="font-display text-lg font-bold text-stone-950">
-                    {profile ? "Update Profile & DP" : "Create Free Profile"}
+                    {profile
+                      ? "Your Profile & Account"
+                      : authTab === "login"
+                        ? "Player Login"
+                        : "Create Free Profile"}
                   </h3>
                 </div>
                 <button
@@ -1783,111 +1937,349 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                 </button>
               </div>
 
-              <form
-                onSubmit={(e) => void handleSaveProfile(e)}
-                className="mt-4 space-y-4"
-              >
-                <div className="flex items-center gap-4">
-                  <PlayerDpAvatar
-                    dp={profileDp}
-                    name={profileName || "Creator"}
-                    size="lg"
-                  />
-                  <div className="flex-1">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7]">
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Upload Custom DP</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => void handleDpFileUpload(e)}
-                        className="hidden"
-                      />
-                    </label>
-                    <p className="mt-1 text-[11px] text-stone-500">
-                      Or pick a reef emblem below
-                    </p>
+              {!profile ? (
+                <>
+                  {/* Switch between Login (returning player) and Create Profile (one unique account per ID/Name/Phone) */}
+                  <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D4A85B]/45 bg-[#FAF0DC]/60 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab("login");
+                        setNeedsPasswordSetup(false);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition-colors ${
+                        authTab === "login"
+                          ? "bg-[#9D2B48] text-white shadow-xs"
+                          : "text-stone-700 hover:bg-white/70"
+                      }`}
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      <span>Login</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab("register");
+                        setNeedsPasswordSetup(false);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition-colors ${
+                        authTab === "register"
+                          ? "bg-[#9D2B48] text-white shadow-xs"
+                          : "text-stone-700 hover:bg-white/70"
+                      }`}
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>Create Profile</span>
+                    </button>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-6 gap-2">
-                  {SLOT_PRESET_AVATARS.map((preset) => {
-                    const selected = profileDp === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setProfileDp(preset.id)}
-                        title={preset.label}
-                        className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all ${
-                          selected
-                            ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
-                            : "border-stone-200 bg-white hover:border-[#D4A85B]"
-                        }`}
-                      >
-                        <PlayerDpAvatar
-                          dp={preset.id}
-                          name={profileName || "TU"}
-                          size="sm"
+                  {authTab === "login" ? (
+                    <form
+                      onSubmit={(e) => void handleLoginProfile(e)}
+                      className="mt-4 space-y-4"
+                    >
+                      <p className="rounded-xl border border-[#D4A85B]/40 bg-[#FDF9F1] px-3 py-2 text-[11px] font-medium text-stone-600">
+                        Returning player? Sign in with your registered Poppo ID or Phone Number to continue with your saved wallet.
+                      </p>
+
+                      <label className="block">
+                        <span className="text-xs font-bold text-stone-700">
+                          Poppo ID or Phone Number
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={loginIdentifier}
+                          onChange={(e) => {
+                            setLoginIdentifier(e.target.value);
+                            if (needsPasswordSetup) setNeedsPasswordSetup(false);
+                          }}
+                          placeholder="e.g. 49201844 or +91 98765 43210"
+                          className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
                         />
+                      </label>
+
+                      {needsPasswordSetup && (
+                        <label className="block">
+                          <span className="text-xs font-bold text-[#9D2B48]">
+                            Verify Registered Phone Number (One-Time Security Setup)
+                          </span>
+                          <input
+                            type="tel"
+                            required
+                            value={loginVerifyPhone}
+                            onChange={(e) => setLoginVerifyPhone(e.target.value)}
+                            placeholder="Enter the phone number linked to this ID"
+                            className="font-mono-tabular mt-1 w-full rounded-xl border border-[#9D2B48]/50 bg-[#FFF7F9] px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                          />
+                        </label>
+                      )}
+
+                      <label className="block">
+                        <span className="text-xs font-bold text-stone-700">
+                          {needsPasswordSetup ? "Set New Password / PIN" : "Password / PIN"}
+                        </span>
+                        <input
+                          type="password"
+                          required
+                          minLength={4}
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="Enter your 4+ character password / PIN"
+                          className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                        />
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={savingProfile}
+                        className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
+                      >
+                        <LogIn className="h-4 w-4" />
+                        <span>
+                          {savingProfile
+                            ? "Signing in..."
+                            : needsPasswordSetup
+                              ? "Verify & Unlock Profile"
+                              : "Login to Profile"}
+                        </span>
                       </button>
-                    );
-                  })}
-                </div>
+                    </form>
+                  ) : (
+                    <form
+                      onSubmit={(e) => void handleRegisterProfile(e)}
+                      className="mt-4 space-y-3.5"
+                    >
+                      <div className="flex items-center gap-4">
+                        <PlayerDpAvatar
+                          dp={profileDp}
+                          name={profileName || "Creator"}
+                          size="lg"
+                        />
+                        <div className="flex-1">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7]">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>Upload Custom DP</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleDpFileUpload(e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <p className="mt-1 text-[11px] text-stone-500">
+                            Or pick a reef emblem below
+                          </p>
+                        </div>
+                      </div>
 
-                <label className="block">
-                  <span className="text-xs font-bold text-stone-700">
-                    Poppo User ID
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={profilePoppoId}
-                    onChange={(e) => setProfilePoppoId(e.target.value)}
-                    placeholder="Enter your Poppo ID (e.g. 49201844)"
-                    className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                  />
-                </label>
+                      <div className="grid grid-cols-6 gap-2">
+                        {SLOT_PRESET_AVATARS.map((preset) => {
+                          const selected = profileDp === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setProfileDp(preset.id)}
+                              title={preset.label}
+                              className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all ${
+                                selected
+                                  ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
+                                  : "border-stone-200 bg-white hover:border-[#D4A85B]"
+                              }`}
+                            >
+                              <PlayerDpAvatar
+                                dp={preset.id}
+                                name={profileName || "TU"}
+                                size="sm"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                <label className="block">
-                  <span className="text-xs font-bold text-stone-700">
-                    Display Name
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
-                    placeholder="Your display name"
-                    className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                  />
-                </label>
+                      <label className="block">
+                        <span className="text-xs font-bold text-stone-700">
+                          Poppo User ID (Unique)
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={profilePoppoId}
+                          onChange={(e) => setProfilePoppoId(e.target.value)}
+                          placeholder="Enter your Poppo ID (e.g. 49201844)"
+                          className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                        />
+                      </label>
 
-                <label className="block">
-                  <span className="text-xs font-bold text-stone-700">
-                    Phone Number
-                  </span>
-                  <input
-                    type="tel"
-                    required
-                    value={profilePhone}
-                    onChange={(e) => setProfilePhone(e.target.value)}
-                    placeholder="Enter phone number (e.g. +91 98765 43210)"
-                    className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                  />
-                </label>
+                      <label className="block">
+                        <span className="text-xs font-bold text-stone-700">
+                          Display Name (Unique)
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={profileName}
+                          onChange={(e) => setProfileName(e.target.value)}
+                          placeholder="Your unique display name"
+                          className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                        />
+                      </label>
 
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
+                      <label className="block">
+                        <span className="text-xs font-bold text-stone-700">
+                          Phone Number (Unique)
+                        </span>
+                        <input
+                          type="tel"
+                          required
+                          value={profilePhone}
+                          onChange={(e) => setProfilePhone(e.target.value)}
+                          placeholder="Enter phone number (e.g. +91 98765 43210)"
+                          className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="text-xs font-bold text-stone-700">
+                          Create Password / PIN
+                        </span>
+                        <input
+                          type="password"
+                          required
+                          minLength={4}
+                          value={profilePassword}
+                          onChange={(e) => setProfilePassword(e.target.value)}
+                          placeholder="Min 4 characters (for future login)"
+                          className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                        />
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={savingProfile}
+                        className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>
+                          {savingProfile ? "Creating..." : "Create Permanent Profile"}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+                </>
+              ) : (
+                <form
+                  onSubmit={(e) => void handleSaveProfile(e)}
+                  className="mt-4 space-y-4"
                 >
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>
-                    {savingProfile ? "Saving..." : "Save Permanent Profile"}
-                  </span>
-                </button>
-              </form>
+                  <div className="flex items-center gap-4">
+                    <PlayerDpAvatar
+                      dp={profileDp}
+                      name={profileName || "Creator"}
+                      size="lg"
+                    />
+                    <div className="flex-1">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7]">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Upload Custom DP</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleDpFileUpload(e)}
+                          className="hidden"
+                        />
+                      </label>
+                      <p className="mt-1 text-[11px] text-stone-500">
+                        Or pick a reef emblem below
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-6 gap-2">
+                    {SLOT_PRESET_AVATARS.map((preset) => {
+                      const selected = profileDp === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setProfileDp(preset.id)}
+                          title={preset.label}
+                          className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all ${
+                            selected
+                              ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
+                              : "border-stone-200 bg-white hover:border-[#D4A85B]"
+                          }`}
+                        >
+                          <PlayerDpAvatar
+                            dp={preset.id}
+                            name={profileName || "TU"}
+                            size="sm"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-[#D4A85B]/40 bg-[#FDF9F1] p-3">
+                    <div>
+                      <p className="flex items-center gap-1 text-[10px] font-bold text-stone-500 uppercase">
+                        <Lock className="h-3 w-3" />
+                        <span>Poppo ID</span>
+                      </p>
+                      <p className="font-mono-tabular mt-0.5 truncate text-xs font-extrabold text-stone-900">
+                        {profile.poppoId}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="flex items-center gap-1 text-[10px] font-bold text-stone-500 uppercase">
+                        <Lock className="h-3 w-3" />
+                        <span>Registered Phone</span>
+                      </p>
+                      <p className="font-mono-tabular mt-0.5 truncate text-xs font-extrabold text-stone-900">
+                        {profile.phone || "Linked"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <label className="block">
+                    <span className="text-xs font-bold text-stone-700">
+                      Display Name
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      placeholder="Your display name"
+                      className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
+                    />
+                  </label>
+
+                  <div className="space-y-2.5 pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>
+                        {savingProfile ? "Saving..." : "Update Profile & DP"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={loggingOut}
+                      onClick={() => void handleLogoutProfile()}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>{loggingOut ? "Logging out..." : "Logout"}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
             </motion.div>
           </motion.div>
         )}

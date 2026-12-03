@@ -58,6 +58,7 @@ export interface SlotPlayerProfile {
   name: string;
   phone: string;
   dp: string; // preset avatar id (e.g. "avatar:champagne-crown") or validated safe data URL
+  passwordHash?: string; // server-only salted scrypt hash; never exposed to clients
   credits: number;
   poppoCoins: number;
   totalSpins: number;
@@ -168,6 +169,7 @@ export interface SlotOverviewResponse {
   success: boolean;
   config: SlotGameConfig;
   profile: SlotPlayerProfile | null;
+  sessionToken?: string;
   leaderboard: SlotLeaderboardRow[];
   redemptions: SlotRedemptionRecord[];
   activePlayersCount: number;
