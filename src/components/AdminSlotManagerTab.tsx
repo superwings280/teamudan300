@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Trophy,
+  UserPlus,
   Users,
   X,
   XCircle,
@@ -30,6 +31,7 @@ import {
   adjustAdminSlotPlayer,
   awardAdminSlotLeaderboard,
   connectAdminSheetWebhook,
+  createAdminSlotPlayer,
   deleteAdminSlotPlayer,
   deleteAdminSlotRedemption,
   payAdminSlotArchiveWinner,
@@ -116,8 +118,15 @@ export function AdminSlotManagerTab({
     | null
   >(null);
 
-  // Real-Time Player Moderation & Search state
+  // Real-Time Player Moderation, Creation & Search state
   const [playerSearch, setPlayerSearch] = useState("");
+  const [showCreatePlayer, setShowCreatePlayer] = useState(false);
+  const [creatingPlayer, setCreatingPlayer] = useState(false);
+  const [newPlayerPoppoId, setNewPlayerPoppoId] = useState("");
+  const [newPlayerName, setNewPlayerName] = useState("");
+  const [newPlayerPhone, setNewPlayerPhone] = useState("");
+  const [newPlayerPassword, setNewPlayerPassword] = useState("");
+  const [newPlayerCredits, setNewPlayerCredits] = useState("100000");
   const [expandedPlayerId, setExpandedPlayerId] = useState<string | null>(null);
   const [playerDrafts, setPlayerDrafts] = useState<
     Record<string, { coinsInput: string; creditsInput: string; nameInput: string }>
@@ -353,6 +362,41 @@ export function AdminSlotManagerTab({
       },
     }));
     setExpandedPlayerId(profile.poppoId);
+  };
+
+  const handleCreatePlayer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const poppoId = newPlayerPoppoId.trim();
+    const name = newPlayerName.trim();
+    const phone = newPlayerPhone.trim();
+    const password = newPlayerPassword;
+    const credits = Math.max(0, Math.round(Number(newPlayerCredits || cfg.dailyRewardCredits || 100000)));
+    if (!poppoId || !name || !phone || password.length < 4) {
+      onToast("Enter Poppo ID, Display Name, 10-digit Phone, and a 4+ char PIN/Password.");
+      return;
+    }
+    setCreatingPlayer(true);
+    try {
+      const res = await createAdminSlotPlayer(token, {
+        poppoId,
+        name,
+        phone,
+        password,
+        credits,
+      });
+      onSyncAdminData(res.adminData);
+      setNewPlayerPoppoId("");
+      setNewPlayerName("");
+      setNewPlayerPhone("");
+      setNewPlayerPassword("");
+      setNewPlayerCredits(String(cfg.dailyRewardCredits || 100000));
+      setShowCreatePlayer(false);
+      onToast(res.message);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Could not create player profile");
+    } finally {
+      setCreatingPlayer(false);
+    }
   };
 
   const handleDeletePlayer = async (poppoId: string) => {
@@ -996,27 +1040,109 @@ export function AdminSlotManagerTab({
             </p>
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-            <input
-              type="text"
-              value={playerSearch}
-              onChange={(e) => setPlayerSearch(e.target.value)}
-              placeholder="Search ID, name, or phone..."
-              className="w-full rounded-xl border border-stone-300 bg-[#FDFBF7] py-1.5 pr-8 pl-8 text-xs font-medium text-stone-900 focus:border-[#0F766E] focus:outline-none"
-            />
-            {playerSearch && (
-              <button
-                type="button"
-                onClick={() => setPlayerSearch("")}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-stone-400 hover:text-stone-700"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreatePlayer((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#0B5B55]"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>{showCreatePlayer ? "Close Form" : "+ Create Player"}</span>
+            </button>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+              <input
+                type="text"
+                value={playerSearch}
+                onChange={(e) => setPlayerSearch(e.target.value)}
+                placeholder="Search ID, name, or phone..."
+                className="w-full rounded-xl border border-stone-300 bg-[#FDFBF7] py-1.5 pr-8 pl-8 text-xs font-medium text-stone-900 focus:border-[#0F766E] focus:outline-none"
+              />
+              {playerSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPlayerSearch("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-stone-400 hover:text-stone-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
+
+        {showCreatePlayer && (
+          <form
+            onSubmit={(e) => void handleCreatePlayer(e)}
+            className="mt-4 rounded-2xl border border-[#0F766E]/30 bg-[#EEF8F7]/65 p-4"
+          >
+            <p className="text-xs font-extrabold text-[#0B5B55]">
+              Create New Player Profile (Auto-Synced to Google Sheet)
+            </p>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+              <input
+                type="text"
+                required
+                value={newPlayerPoppoId}
+                onChange={(e) => setNewPlayerPoppoId(e.target.value)}
+                placeholder="Poppo ID (e.g. 49201855)"
+                className="font-mono-tabular rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:border-[#0F766E] focus:outline-none"
+              />
+              <input
+                type="text"
+                required
+                value={newPlayerName}
+                onChange={(e) => setNewPlayerName(e.target.value)}
+                placeholder="Display Name"
+                className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:border-[#0F766E] focus:outline-none"
+              />
+              <input
+                type="tel"
+                required
+                value={newPlayerPhone}
+                onChange={(e) => setNewPlayerPhone(e.target.value)}
+                placeholder="Phone (10 digits)"
+                className="font-mono-tabular rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:border-[#0F766E] focus:outline-none"
+              />
+              <input
+                type="password"
+                required
+                minLength={4}
+                value={newPlayerPassword}
+                onChange={(e) => setNewPlayerPassword(e.target.value)}
+                placeholder="Login PIN (4+ chars)"
+                className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:border-[#0F766E] focus:outline-none"
+              />
+              <input
+                type="number"
+                min={0}
+                value={newPlayerCredits}
+                onChange={(e) => setNewPlayerCredits(e.target.value)}
+                placeholder="Starting Credits"
+                className="font-mono-tabular rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:border-[#0F766E] focus:outline-none"
+              />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCreatePlayer(false)}
+                className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingPlayer}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0B5B55] disabled:opacity-50"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>{creatingPlayer ? "Creating & Syncing..." : "Create Player"}</span>
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="mt-4 max-h-[460px] space-y-2 overflow-y-auto pr-1">
           {filteredProfiles.length === 0 ? (
@@ -1115,6 +1241,38 @@ export function AdminSlotManagerTab({
                           <ChevronDown className="h-3 w-3" />
                         )}
                       </button>
+
+                      {confirmDeletePlayerId === p.poppoId ? (
+                        <div className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-1.5 py-0.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeletePlayer(p.poppoId)}
+                            className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                          >
+                            {busy ? "Deleting..." : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDeletePlayerId(null)}
+                            className="rounded px-1.5 py-0.5 text-[11px] font-bold text-stone-600 hover:bg-stone-200/70"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmDeletePlayerId(p.poppoId)}
+                          title="Permanently delete player from Admin Panel & Google Sheet"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-bold text-rose-700 hover:border-rose-400 hover:bg-rose-50 disabled:opacity-45"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

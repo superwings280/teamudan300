@@ -152,7 +152,7 @@ async function resizeImageToDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error("Invalid image file"));
       img.onload = () => {
-        const size = 160;
+        const size = 120;
         const canvas = document.createElement("canvas");
         canvas.width = size;
         canvas.height = size;
@@ -165,7 +165,7 @@ async function resizeImageToDataUrl(file: File): Promise<string> {
         const sx = (img.width - minSide) / 2;
         const sy = (img.height - minSide) / 2;
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        resolve(canvas.toDataURL("image/jpeg", 0.82));
+        resolve(canvas.toDataURL("image/jpeg", 0.74));
       };
       img.src = String(reader.result || "");
     };
@@ -718,11 +718,13 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     try {
       const dataUrl = await resizeImageToDataUrl(file);
       setProfileDp(dataUrl);
-      onToast("Profile picture ready — click Save Profile");
+      onToast("DP selected — click Update Profile & DP to save permanently");
     } catch (error) {
       onToast(
         error instanceof Error ? error.message : "Could not process image"
       );
+    } finally {
+      e.target.value = "";
     }
   };
 
@@ -2326,7 +2328,11 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                       className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
                     >
                       <LogOut className="h-3.5 w-3.5" />
-                      <span>{loggingOut ? "Logging out..." : "Logout"}</span>
+                      <span>
+                        {loggingOut
+                          ? "Logging out..."
+                          : "Logout / Switch or Create Another Profile"}
+                      </span>
                     </button>
                   </div>
                 </form>

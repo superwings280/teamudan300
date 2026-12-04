@@ -100,12 +100,50 @@ function sanitizeSlotProfileForClient(profile: SlotPlayerProfile): SlotPlayerPro
   return clean;
 }
 
-const VALID_SCRYPT_HASH_RE = /^scrypt:[a-f0-9]{16,128}:[a-f0-9]{32,256}$/i;
+const VALID_SCRYPT_HASH_RE = /^scrypt[:$][a-f0-9]{16,128}[:$][a-f0-9]{32,256}$/i;
+const SHEET_DP_IMG_PREFIX = "dpimg:";
+const MAX_SHEET_DP_CHARS = 44000;
+
+/**
+ * Encodes a player's DP for Google Sheet storage.
+ * Compact custom base64 photos are stored with a `dpimg:` prefix so even previously
+ * deployed Apps Script versions preserve the full photo inside the cell instead of
+ * stripping `data:image/` to a placeholder string.
+ */
+function encodeDpForSheet(rawDp: string): string {
+  const clean = sanitizeSlotDp(rawDp);
+  if (clean.startsWith("data:image/")) {
+    const encoded = `${SHEET_DP_IMG_PREFIX}${clean.slice("data:image/".length)}`;
+    if (encoded.length <= MAX_SHEET_DP_CHARS) {
+      return encoded;
+    }
+    return "Custom Uploaded DP";
+  }
+  return clean;
+}
+
+function decodeDpFromSheet(rawDp: unknown): string {
+  const clean = String(rawDp || "").trim();
+  if (!clean || clean === "Custom Uploaded DP") return "";
+  if (clean.startsWith(SHEET_DP_IMG_PREFIX)) {
+    const restored = `data:image/${clean.slice(SHEET_DP_IMG_PREFIX.length)}`;
+    const valid = sanitizeSlotDp(restored);
+    return valid.startsWith("data:image/") ? valid : "";
+  }
+  if (clean.startsWith("data:image/")) {
+    const valid = sanitizeSlotDp(clean);
+    return valid.startsWith("data:image/") ? valid : "";
+  }
+  if (clean.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(clean)) {
+    return clean;
+  }
+  return "";
+}
 
 /**
  * Serializes a SlotPlayerProfile strictly for the allowlisted Google Apps Script Sheet sync.
- * Includes the salted scrypt `pinHash` (NEVER plaintext) so returning players can log in
- * seamlessly even after Render free-tier restarts. Never sent to any browser/admin API response.
+ * Includes the salted scrypt `pinHash` (NEVER plaintext) and encoded custom DP so returning
+ * players keep both instant PIN login and their custom photo across server restarts.
  */
 function serializeSlotProfileForSheet(
   profile: SlotPlayerProfile
@@ -113,6 +151,7 @@ function serializeSlotProfileForSheet(
   const safe = sanitizeSlotProfileForClient(profile);
   return {
     ...safe,
+    dp: encodeDpForSheet(safe.dp),
     pinHash:
       typeof profile.passwordHash === "string" && VALID_SCRYPT_HASH_RE.test(profile.passwordHash)
         ? profile.passwordHash
@@ -583,7 +622,18 @@ function markAdminDeletionTombstone(
   }
 }
 
-function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = true): void {
+function clearAdminDeletionTombstone(
+  db: StoredPortalDatabase,
+  table: keyof SheetSyncTombstones,
+  id: string
+): void {
+  const snap = ensureSheetSyncSnapshot(db);
+  const cleanId = table === "profiles" ? normalizePoppoIdKey(id) : String(id || "").trim();
+  if (!cleanId) return;
+  delete snap.deletedTombstones[table][cleanId];
+}
+
+function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = false): void {
   const slotData = getSlotSlice(db);
   const snap = ensureSheetSyncSnapshot(db);
   const nowIso = new Date().toISOString();
@@ -1000,10 +1050,7 @@ function applyPulledSheetState(
         const restoredName = String(rawProf.name || "").trim().slice(0, 48) || `Player ${poppoId}`;
         const restoredPhone = String(rawProf.phone || "").trim().slice(0, 24);
         const restoredDpRaw = String(rawProf.dp || "").trim();
-        const restoredDp =
-          restoredDpRaw.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(restoredDpRaw)
-            ? restoredDpRaw
-            : "avatar:champagne-crown";
+        const restoredDp = decodeDpFromSheet(restoredDpRaw) || "avatar:champagne-crown";
         const restoredCredits = Number.isFinite(Number(rawProf.credits))
           ? Math.max(0, Math.round(Number(rawProf.credits)))
           : Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
@@ -1091,20 +1138,23 @@ function applyPulledSheetState(
         }
       }
 
-      // DP moderation: clearing cell or typing REMOVE / RESET / DEFAULT strips custom DP to default emblem
+      // DP moderation: clearing cell or typing REMOVE / RESET / DEFAULT strips custom DP to default emblem.
+      // Never let a legacy "Custom Uploaded DP" placeholder overwrite a real locally stored photo.
       const isDpClearCommand =
         sheetDpRaw === "" ||
         /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
-      if (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand) {
+      const isLegacyPlaceholder = sheetDpRaw === "Custom Uploaded DP";
+      if (!isLegacyPlaceholder && (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand)) {
         if (isDpClearCommand) {
           if (profile.dp !== "avatar:champagne-crown") {
             profile.dp = "avatar:champagne-crown";
             profileChanged = true;
             identityChanged = true;
           }
-        } else if (sheetDpRaw.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(sheetDpRaw)) {
-          if (profile.dp !== sheetDpRaw) {
-            profile.dp = sheetDpRaw;
+        } else {
+          const decodedSheetDp = decodeDpFromSheet(sheetDpRaw);
+          if (decodedSheetDp && profile.dp !== decodedSheetDp) {
+            profile.dp = decodedSheetDp;
             profileChanged = true;
             identityChanged = true;
           }
@@ -1187,67 +1237,75 @@ let activeSheetSyncPromise: Promise<{
   error?: string;
 }> | null = null;
 
+// Single serialized mutex queue so push, pull, and single-profile upserts NEVER overlap
+let sheetSyncQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueSheetSync<T>(task: () => Promise<T>): Promise<T> {
+  const run = sheetSyncQueue.then(task, task);
+  sheetSyncQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
   ok: boolean;
   error?: string;
 }> {
-  if (activeSheetSyncPromise) {
+  return enqueueSheetSync(async () => {
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (!webhookUrl) {
+      return { ok: false, error: "Apps Script Web App URL not configured yet." };
+    }
+
+    const slotData = getSlotSlice(db);
+    pruneSlotRankingHistoryInPlace(slotData);
+
+    sheetSyncState.inFlight = true;
     try {
-      await activeSheetSyncPromise;
-    } catch {
-      // Proceed with latest local state
-    }
-  }
-  const webhookUrl = getEffectiveSheetWebhookUrl(db);
-  if (!webhookUrl) {
-    return { ok: false, error: "Apps Script Web App URL not configured yet." };
-  }
+      const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "syncFullState",
+        istDayKey: getIstDateKey(),
+        settings: buildExportablePortalSettings(db),
+        nocPolicy: db.nocPolicy,
+        nocRequests: db.nocRequests,
+        profiles: slotData.profiles.map(serializeSlotProfileForSheet),
+        rankingHistory: slotData.rankingHistory,
+        dailyTop3Archive: slotData.dailyTop3Archive || [],
+        redemptions: slotData.redemptions,
+        feedback: db.feedback,
+      });
 
-  const slotData = getSlotSlice(db);
-  pruneSlotRankingHistoryInPlace(slotData);
+      if (!pushRes.ok) {
+        sheetSyncState.lastError = pushRes.error || "Push sync failed";
+        return { ok: false, error: sheetSyncState.lastError };
+      }
 
-  sheetSyncState.inFlight = true;
-  try {
-    const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-      action: "syncFullState",
-      istDayKey: getIstDateKey(),
-      settings: buildExportablePortalSettings(db),
-      nocPolicy: db.nocPolicy,
-      nocRequests: db.nocRequests,
-      profiles: slotData.profiles.map(serializeSlotProfileForSheet),
-      rankingHistory: slotData.rankingHistory,
-      dailyTop3Archive: slotData.dailyTop3Archive || [],
-      redemptions: slotData.redemptions,
-      feedback: db.feedback,
-    });
+      for (const p of slotData.profiles) p.sheetSynced = true;
+      for (const r of slotData.redemptions) r.sheetSynced = true;
+      for (const f of db.feedback) {
+        f.sheet_synced = true;
+        f.sheet_sync_error = undefined;
+      }
+      // Keep active deletion tombstones until TTL expires so delayed Sheet reads never resurrect deleted rows
+      recordSheetSyncSnapshot(db, false);
+      saveDatabase(db);
 
-    if (!pushRes.ok) {
-      sheetSyncState.lastError = pushRes.error || "Push sync failed";
+      const nowMs = Date.now();
+      sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
+      sheetSyncState.nextSyncAtIso = new Date(nowMs + SHEET_SYNC_INTERVAL_MS).toISOString();
+      sheetSyncState.lastError = "";
+      sheetSyncState.syncCount += 1;
+      return { ok: true };
+    } catch (err) {
+      sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet push failed";
       return { ok: false, error: sheetSyncState.lastError };
+    } finally {
+      sheetSyncState.inFlight = false;
+      sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
     }
-
-    for (const p of slotData.profiles) p.sheetSynced = true;
-    for (const r of slotData.redemptions) r.sheetSynced = true;
-    for (const f of db.feedback) {
-      f.sheet_synced = true;
-      f.sheet_sync_error = undefined;
-    }
-    recordSheetSyncSnapshot(db, true);
-    saveDatabase(db);
-
-    const nowMs = Date.now();
-    sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
-    sheetSyncState.nextSyncAtIso = new Date(nowMs + SHEET_SYNC_INTERVAL_MS).toISOString();
-    sheetSyncState.lastError = "";
-    sheetSyncState.syncCount += 1;
-    return { ok: true };
-  } catch (err) {
-    sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet push failed";
-    return { ok: false, error: sheetSyncState.lastError };
-  } finally {
-    sheetSyncState.inFlight = false;
-    sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
-  }
+  });
 }
 
 async function runBidirectionalSheetSync(): Promise<{
@@ -1259,7 +1317,7 @@ async function runBidirectionalSheetSync(): Promise<{
     return activeSheetSyncPromise;
   }
 
-  const runPromise = (async () => {
+  const runPromise = enqueueSheetSync(async () => {
     const db = ensureDatabase();
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (!webhookUrl) {
@@ -1307,7 +1365,7 @@ async function runBidirectionalSheetSync(): Promise<{
         f.sheet_synced = true;
         f.sheet_sync_error = undefined;
       }
-      recordSheetSyncSnapshot(db, true);
+      recordSheetSyncSnapshot(db, false);
 
       saveDatabase(db);
       if (pulledChanges > 0) {
@@ -1329,7 +1387,7 @@ async function runBidirectionalSheetSync(): Promise<{
       sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
       activeSheetSyncPromise = null;
     }
-  })();
+  });
 
   activeSheetSyncPromise = runPromise;
   return runPromise;
@@ -1542,9 +1600,7 @@ function buildPublicPortalData(db: StoredPortalDatabase): PublicPortalData {
 }
 
 function getProfileDpSheetLabel(dp: string): string {
-  const clean = String(dp || "").trim();
-  if (!clean) return "avatar:champagne-crown";
-  return clean.startsWith("data:image/") ? "Custom Uploaded DP" : clean;
+  return encodeDpForSheet(dp);
 }
 
 function recordSheetProfileBaselines(slotData: SlotDatabaseSlice): void {
@@ -2764,7 +2820,16 @@ async function startServer(): Promise<void> {
       sheetSynced: false,
     };
 
+    clearAdminDeletionTombstone(db, "profiles", created.poppoId);
     slotData.profiles.unshift(created);
+    if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+    slotData.sheetProfileBaselines[created.poppoId] = {
+      name: created.name,
+      credits: created.credits,
+      poppoCoins: created.poppoCoins,
+      dpLabel: getProfileDpSheetLabel(created.dp),
+      syncedAtIso: created.updatedAtIso,
+    };
     saveDatabase(db);
 
     const { token } = signPlayerSessionToken(created.poppoId);
@@ -2772,26 +2837,20 @@ async function startServer(): Promise<void> {
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(created),
-      });
-      if (sheetRes.ok) {
-        created.sheetSynced = true;
-        if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-        slotData.sheetProfileBaselines[created.poppoId] = {
-          name: created.name,
-          credits: created.credits,
-          poppoCoins: created.poppoCoins,
-          dpLabel: getProfileDpSheetLabel(created.dp),
-          syncedAtIso: created.updatedAtIso,
-        };
-        const snap = ensureSheetSyncSnapshot(db);
-        if (!snap.profileIds.some((id) => normalizePoppoIdKey(id) === normalizePoppoIdKey(created.poppoId))) {
-          snap.profileIds.push(created.poppoId);
+      await enqueueSheetSync(async () => {
+        const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile: serializeSlotProfileForSheet(created),
+        });
+        if (sheetRes.ok) {
+          created.sheetSynced = true;
+          const snap = ensureSheetSyncSnapshot(db);
+          if (!snap.profileIds.some((id) => normalizePoppoIdKey(id) === normalizePoppoIdKey(created.poppoId))) {
+            snap.profileIds.push(created.poppoId);
+          }
+          saveDatabase(db);
         }
-        saveDatabase(db);
-      }
+      });
     }
 
     const safeProfile = sanitizeSlotProfileForClient(created);
@@ -2996,14 +3055,23 @@ async function startServer(): Promise<void> {
     profile.dp = dp;
     profile.updatedAtIso = nowIso;
     syncPlayerIdentityAcrossRecords(slotData, profile);
+    if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+    slotData.sheetProfileBaselines[profile.poppoId] = {
+      name: profile.name,
+      credits: profile.credits,
+      poppoCoins: profile.poppoCoins,
+      dpLabel: getProfileDpSheetLabel(profile.dp),
+      syncedAtIso: nowIso,
+    };
     saveDatabase(db);
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(profile),
-      }).then((sheetRes) => {
+      await enqueueSheetSync(async () => {
+        const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile: serializeSlotProfileForSheet(profile),
+        });
         if (sheetRes.ok) {
           profile.sheetSynced = true;
           saveDatabase(db);
@@ -3731,6 +3799,121 @@ async function startServer(): Promise<void> {
         actionsTaken.length > 0
           ? `Updated ${profile.name} (${profile.poppoId}): ${actionsTaken.join(" · ")} — synced to Sheet.`
           : `Saved ${profile.name} (${profile.poppoId}) profile live.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/slot/player/create", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const poppoId = String(body.poppoId || "").trim().slice(0, 24);
+    const name = String(body.name || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 48);
+    const rawPhone = String(body.phone || "").trim().slice(0, 24);
+    const phoneDigits = normalizePhoneDigits(rawPhone);
+    const password = String(body.password || "");
+    const dp = sanitizeSlotDp(body.dp);
+
+    if (!/^[A-Za-z0-9_-]{4,24}$/.test(poppoId)) {
+      res.status(400).json({
+        success: false,
+        message: "Enter a valid Poppo ID (4–24 letters or numbers).",
+      });
+      return;
+    }
+    if (name.length < 2) {
+      res.status(400).json({
+        success: false,
+        message: "Enter a display name (at least 2 characters).",
+      });
+      return;
+    }
+    if (phoneDigits.length < 10 || phoneDigits.length > 15 || !/^[+\d\s()-]+$/.test(rawPhone)) {
+      res.status(400).json({
+        success: false,
+        message: "Enter a valid phone number (10–15 digits).",
+      });
+      return;
+    }
+    if (password.length < 4 || password.length > 64) {
+      res.status(400).json({
+        success: false,
+        message: "Set a password / PIN (at least 4 characters).",
+      });
+      return;
+    }
+
+    if (slotData.profiles.some((p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(poppoId))) {
+      res.status(409).json({
+        success: false,
+        message: `Poppo ID ${poppoId} already exists.`,
+      });
+      return;
+    }
+    if (slotData.profiles.some((p) => phonesMatch(p.phone, rawPhone))) {
+      res.status(409).json({
+        success: false,
+        message: "This phone number is already linked to another player.",
+      });
+      return;
+    }
+    if (slotData.profiles.some((p) => normalizeNameKey(p.name) === normalizeNameKey(name))) {
+      res.status(409).json({
+        success: false,
+        message: "This display name is already taken by another player.",
+      });
+      return;
+    }
+
+    const defaultCredits = Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
+    const credits = Number.isFinite(Number(body.credits))
+      ? Math.max(0, Math.round(Number(body.credits)))
+      : defaultCredits;
+    const poppoCoins = Number.isFinite(Number(body.poppoCoins))
+      ? Math.max(0, Math.round(Number(body.poppoCoins)))
+      : 0;
+
+    const nowIso = new Date().toISOString();
+    const created: SlotPlayerProfile = {
+      poppoId,
+      name,
+      phone: rawPhone,
+      dp,
+      passwordHash: hashPassword(password),
+      credits,
+      poppoCoins,
+      totalSpins: 0,
+      totalWonCredits: 0,
+      biggestWin: 0,
+      lastDailyClaimIso: nowIso,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      sheetSynced: false,
+    };
+
+    clearAdminDeletionTombstone(db, "profiles", created.poppoId);
+    slotData.profiles.unshift(created);
+    if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+    slotData.sheetProfileBaselines[created.poppoId] = {
+      name: created.name,
+      credits: created.credits,
+      poppoCoins: created.poppoCoins,
+      dpLabel: getProfileDpSheetLabel(created.dp),
+      syncedAtIso: nowIso,
+    };
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    const syncRes = await pushFullStateToSheetNow(db);
+
+    res.json({
+      success: true,
+      message: syncRes.ok
+        ? `Player ${created.name} (${created.poppoId}) created & synced to Google Sheet.`
+        : `Player ${created.name} (${created.poppoId}) created (Sheet sync queued).`,
       adminData: buildAdminDashboardData(db),
     });
   });

@@ -75,69 +75,8 @@
       "active": "YES"
     }
   ],
-  "nocRequests": [
-    {
-      "request_id": "REQ-260418",
-      "submitted_at": "18 Nov 2026, 04:15 PM",
-      "host_id": "48291034",
-      "host_name": "Aanya Sharma",
-      "level_range": "Level 10 – 15",
-      "fee_usd": "$600",
-      "contact": "+91 98765 41209",
-      "reason": "Relocating broadcast schedule",
-      "payment_ref": "UTR9284019283",
-      "status": "APPROVED",
-      "certificate_no": "UDAN-NOC-2026-84219",
-      "approved_at": "19 Nov 2026",
-      "approved_by": "Authorized Director • Team Udan",
-      "admin_note": "Settlement verified. Full release granted with zero objection."
-    },
-    {
-      "request_id": "REQ-260592",
-      "submitted_at": "21 Nov 2026, 11:30 AM",
-      "host_id": "51904412",
-      "host_name": "Rohan Verma",
-      "level_range": "Level 5 – 10",
-      "fee_usd": "$300",
-      "contact": "+91 98112 30944",
-      "reason": "Personal break from daily streaming",
-      "payment_ref": "UTR7741902311",
-      "status": "PENDING",
-      "certificate_no": "",
-      "approved_at": "",
-      "approved_by": "",
-      "admin_note": "Submitted online. Awaiting Admin verification."
-    }
-  ],
+  "nocRequests": [],
   "feedback": [
-    {
-      "feedback_id": "FB-904512",
-      "submitted_at": "29 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-29T10:12:23.558Z",
-      "category": "APPRECIATION",
-      "rating": 5,
-      "host_id": "",
-      "host_name": "Anonymous Creator",
-      "anonymous": true,
-      "message": "Loved how transparent the weekly payout breakdown and Digital NOC certificate tracking are. Manager response time has been super quick.",
-      "status": "NEW",
-      "admin_note": "",
-      "sheet_synced": true
-    },
-    {
-      "feedback_id": "FB-904480",
-      "submitted_at": "27 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-27T10:12:23.582Z",
-      "category": "SUGGESTION",
-      "rating": 5,
-      "host_id": "49201844",
-      "host_name": "Meera Nair",
-      "anonymous": false,
-      "message": "Please add a weekend evening PK tournament bracket for acoustic singers—our live rooms get the highest gift engagement between 8 PM and 11 PM.",
-      "status": "REVIEWED",
-      "admin_note": "Added to December PK schedule review.",
-      "sheet_synced": true
-    },
     {
       "feedback_id": "FB-904419",
       "submitted_at": "24 Nov 2026, 10:12 am",
@@ -150,76 +89,6 @@
       "message": "Need lighting calibration tips for dual-screen PK battles on smartphone—my ring light creates slight glare on glasses.",
       "status": "RESOLVED",
       "admin_note": "Shared Host Training Center lighting guide.",
-      "sheet_synced": true
-    },
-    {
-      "feedback_id": "FB-904372",
-      "submitted_at": "21 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-21T10:12:23.582Z",
-      "category": "SUGGESTION",
-      "rating": 5,
-      "host_id": "51042983",
-      "host_name": "Arjun Kapoor",
-      "anonymous": false,
-      "message": "Direct links to Current Month and Previous Month Records right inside the Command Hub save so much time before weekly audits.",
-      "status": "RESOLVED",
-      "admin_note": "Implemented in Command Hub quick cards.",
-      "sheet_synced": true
-    },
-    {
-      "feedback_id": "FB-904318",
-      "submitted_at": "17 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-17T10:12:23.582Z",
-      "category": "COMPLAINT",
-      "rating": 3,
-      "host_id": "",
-      "host_name": "Anonymous Creator",
-      "anonymous": true,
-      "message": "Late-night PK room matchups sometimes take 10+ minutes to pair—can managers pre-schedule fixed opponent slots?",
-      "status": "REVIEWED",
-      "admin_note": "Coordinating fixed 10 PM IST PK slots.",
-      "sheet_synced": true
-    },
-    {
-      "feedback_id": "FB-904265",
-      "submitted_at": "12 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-12T10:12:23.582Z",
-      "category": "APPRECIATION",
-      "rating": 5,
-      "host_id": "47612098",
-      "host_name": "Priya Deshmukh",
-      "anonymous": false,
-      "message": "Best Poppo agency experience so far. Got my first weekly leaderboard bonus credited right on time with full clarity.",
-      "status": "RESOLVED",
-      "admin_note": "Thanked creator in agency broadcast.",
-      "sheet_synced": true
-    },
-    {
-      "feedback_id": "FB-904210",
-      "submitted_at": "08 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-08T10:12:23.582Z",
-      "category": "SUPPORT",
-      "rating": 4,
-      "host_id": "50318842",
-      "host_name": "Nisha Verma",
-      "anonymous": false,
-      "message": "Could we get a short Hindi walkthrough video on setting up external condenser mics with Android?",
-      "status": "REVIEWED",
-      "admin_note": "Queued for Host Training Center update.",
-      "sheet_synced": true
-    },
-    {
-      "feedback_id": "FB-904155",
-      "submitted_at": "03 Nov 2026, 10:12 am",
-      "created_at_iso": "2026-11-03T10:12:23.582Z",
-      "category": "SUGGESTION",
-      "rating": 5,
-      "host_id": "48920114",
-      "host_name": "Devika Sen",
-      "anonymous": false,
-      "message": "Adding a monthly top-gifted host spotlight in the Studio Gallery would motivate new creators joining Team Udan.",
-      "status": "RESOLVED",
-      "admin_note": "Planned for next monthly showcase.",
       "sheet_synced": true
     }
   ],
@@ -562,6 +431,21 @@
         "createdAtIso": "2026-12-04T07:10:06.310Z",
         "updatedAtIso": "2026-12-04T07:24:24.176Z",
         "sheetSynced": true
+      },
+      {
+        "poppoId": "3132122",
+        "name": "Rock",
+        "phone": "8585588556",
+        "dp": "avatar:champagne-crown",
+        "credits": 266659,
+        "poppoCoins": 0,
+        "totalSpins": 62,
+        "totalWonCredits": 1644158,
+        "biggestWin": 176666,
+        "lastDailyClaimIso": "2026-12-04T11:36:18.072Z",
+        "createdAtIso": "2026-12-04T11:36:18.072Z",
+        "updatedAtIso": "2026-12-04T11:46:21.949Z",
+        "sheetSynced": true
       }
     ],
     "rankingHistory": [],
@@ -600,49 +484,56 @@
         "credits": 492898,
         "poppoCoins": 10000,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
       },
       "2932185": {
         "name": "rj delhi",
         "credits": 13232,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
+      },
+      "3132122": {
+        "name": "Rock",
+        "credits": 266659,
+        "poppoCoins": 0,
+        "dpLabel": "avatar:champagne-crown",
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
       },
       "48291034": {
         "name": "Aanya Sharma",
         "credits": 154000,
         "poppoCoins": 2100,
         "dpLabel": "avatar:emerald-crest",
-        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
       },
       "49201844": {
         "name": "Meera Nair",
         "credits": 248500,
         "poppoCoins": 5000,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
       },
       "51904412": {
         "name": "Rohan Verma",
         "credits": 118500,
         "poppoCoins": 900,
         "dpLabel": "avatar:sapphire-mic",
-        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
       },
       "52881019": {
         "name": "Kavya Joshi",
         "credits": 186000,
         "poppoCoins": 3800,
         "dpLabel": "avatar:garnet-studio",
-        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+        "syncedAtIso": "2026-12-04T11:56:25.969Z"
       }
     },
     "progressiveJackpotCredits": 250000
   },
   "sheetSyncSnapshot": {
     "initialized": true,
-    "syncedAtIso": "2026-12-04T09:31:03.563Z",
+    "syncedAtIso": "2026-12-04T11:56:25.968Z",
     "settings": {
       "APP_NAME": "TEAM UDAN | Live Creator Studio",
       "AGENCY_NAME": "TEAM UDAN",
@@ -667,71 +558,23 @@
       "48291034",
       "51904412",
       "2932185",
-      "2931185"
+      "2931185",
+      "3132122"
     ],
-    "nocRequestIds": [
-      "REQ-260418",
-      "REQ-260592"
-    ],
+    "nocRequestIds": [],
     "feedbackIds": [
-      "FB-904512",
-      "FB-904480",
-      "FB-904419",
-      "FB-904372",
-      "FB-904318",
-      "FB-904265",
-      "FB-904210",
-      "FB-904155"
+      "FB-904419"
     ],
     "redemptionIds": [
       "RDM-84102",
       "RDM-84019"
     ],
     "archiveIds": [],
-    "nocRequestBaselines": {
-      "REQ-260418": {
-        "status": "APPROVED",
-        "admin_note": "Settlement verified. Full release granted with zero objection.",
-        "certificate_no": "UDAN-NOC-2026-84219"
-      },
-      "REQ-260592": {
-        "status": "PENDING",
-        "admin_note": "Submitted online. Awaiting Admin verification.",
-        "certificate_no": ""
-      }
-    },
+    "nocRequestBaselines": {},
     "feedbackBaselines": {
-      "FB-904512": {
-        "status": "NEW",
-        "admin_note": ""
-      },
-      "FB-904480": {
-        "status": "REVIEWED",
-        "admin_note": "Added to December PK schedule review."
-      },
       "FB-904419": {
         "status": "RESOLVED",
         "admin_note": "Shared Host Training Center lighting guide."
-      },
-      "FB-904372": {
-        "status": "RESOLVED",
-        "admin_note": "Implemented in Command Hub quick cards."
-      },
-      "FB-904318": {
-        "status": "REVIEWED",
-        "admin_note": "Coordinating fixed 10 PM IST PK slots."
-      },
-      "FB-904265": {
-        "status": "RESOLVED",
-        "admin_note": "Thanked creator in agency broadcast."
-      },
-      "FB-904210": {
-        "status": "REVIEWED",
-        "admin_note": "Queued for Host Training Center update."
-      },
-      "FB-904155": {
-        "status": "RESOLVED",
-        "admin_note": "Planned for next monthly showcase."
       }
     },
     "redemptionBaselines": {

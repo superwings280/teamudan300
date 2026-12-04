@@ -530,6 +530,28 @@ export async function adjustAdminSlotPlayer(
   );
 }
 
+export async function createAdminSlotPlayer(
+  token: string,
+  payload: {
+    poppoId: string;
+    name: string;
+    phone: string;
+    password: string;
+    credits?: number;
+    poppoCoins?: number;
+    dp?: string;
+  }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/slot/player/create",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
 export async function deleteAdminSlotPlayer(
   token: string,
   poppoId: string

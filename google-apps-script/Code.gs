@@ -610,7 +610,7 @@ function doPost(e) {
         for (var pi = 0; pi < payload.profiles.length; pi++) {
           var prof = payload.profiles[pi];
           var dpVal = String(prof.dp || "");
-          if (dpVal.indexOf("data:image/") === 0) dpVal = "Custom Uploaded DP";
+          if (dpVal.indexOf("data:image/") === 0 && dpVal.length > 45000) dpVal = "Custom Uploaded DP";
           var profIdStr = String(prof.poppoId || "");
           var pinHashVal = String(prof.pinHash || existingPinMap[profIdStr] || "");
           pRows.push([
@@ -805,7 +805,7 @@ function doPost(e) {
       if (!poppoId) return jsonOut_({ success: false, message: "Missing Poppo ID" });
 
       var dpLabel = String(prof.dp || "");
-      if (dpLabel.indexOf("data:image/") === 0) {
+      if (dpLabel.indexOf("data:image/") === 0 && dpLabel.length > 45000) {
         dpLabel = "Custom Uploaded DP";
       }
 
