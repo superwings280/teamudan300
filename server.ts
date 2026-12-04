@@ -32,6 +32,8 @@ import type {
   NocStatus,
   PortalConfig,
   PublicPortalData,
+  SheetSyncSnapshot,
+  SheetSyncTombstones,
   StoredPortalDatabase,
 } from "./src/types/portal.ts";
 import type {
@@ -377,7 +379,7 @@ async function forwardToGoogleSheetWebhook(
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(payload),
       redirect: "follow",
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(30000),
     });
     if (!response.ok) {
       return { ok: false, error: `Google Sheet responded with HTTP ${response.status}` };
@@ -434,7 +436,7 @@ async function pullFromGoogleSheetWebhook(
     const response = await fetch(`${webhookUrl}${sep}action=getFullState`, {
       method: "GET",
       redirect: "follow",
-      signal: AbortSignal.timeout(9000),
+      signal: AbortSignal.timeout(28000),
     });
     if (!response.ok) {
       return { ok: false, error: `Google Sheet GET responded with HTTP ${response.status}` };
@@ -477,14 +479,170 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
   };
 }
 
+const ADMIN_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
+
+function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
+  return {
+    initialized: false,
+    syncedAtIso: "",
+    settings: {},
+    nocPolicyJson: "",
+    profileIds: [],
+    nocRequestIds: [],
+    feedbackIds: [],
+    redemptionIds: [],
+    archiveIds: [],
+    nocRequestBaselines: {},
+    feedbackBaselines: {},
+    redemptionBaselines: {},
+    deletedTombstones: {
+      profiles: {},
+      nocRequests: {},
+      feedback: {},
+      redemptions: {},
+    },
+  };
+}
+
+function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
+  if (!db.sheetSyncSnapshot || typeof db.sheetSyncSnapshot !== "object") {
+    db.sheetSyncSnapshot = createEmptySheetSyncSnapshot();
+  }
+  const snap = db.sheetSyncSnapshot;
+  if (!snap.settings || typeof snap.settings !== "object") snap.settings = {};
+  if (!Array.isArray(snap.profileIds)) snap.profileIds = [];
+  if (!Array.isArray(snap.nocRequestIds)) snap.nocRequestIds = [];
+  if (!Array.isArray(snap.feedbackIds)) snap.feedbackIds = [];
+  if (!Array.isArray(snap.redemptionIds)) snap.redemptionIds = [];
+  if (!Array.isArray(snap.archiveIds)) snap.archiveIds = [];
+  if (!snap.nocRequestBaselines || typeof snap.nocRequestBaselines !== "object") {
+    snap.nocRequestBaselines = {};
+  }
+  if (!snap.feedbackBaselines || typeof snap.feedbackBaselines !== "object") {
+    snap.feedbackBaselines = {};
+  }
+  if (!snap.redemptionBaselines || typeof snap.redemptionBaselines !== "object") {
+    snap.redemptionBaselines = {};
+  }
+  if (!snap.deletedTombstones || typeof snap.deletedTombstones !== "object") {
+    snap.deletedTombstones = { profiles: {}, nocRequests: {}, feedback: {}, redemptions: {} };
+  }
+  const tsNow = Date.now();
+  for (const key of ["profiles", "nocRequests", "feedback", "redemptions"] as const) {
+    if (!snap.deletedTombstones[key] || typeof snap.deletedTombstones[key] !== "object") {
+      snap.deletedTombstones[key] = {};
+    }
+    for (const [id, expiresAt] of Object.entries(snap.deletedTombstones[key])) {
+      if (!Number.isFinite(expiresAt) || expiresAt < tsNow) {
+        delete snap.deletedTombstones[key][id];
+      }
+    }
+  }
+  return snap;
+}
+
+function isTombstoned(
+  snap: SheetSyncSnapshot,
+  table: keyof SheetSyncTombstones,
+  id: string
+): boolean {
+  const key = table === "profiles" ? normalizePoppoIdKey(id) : String(id || "").trim();
+  if (!key) return false;
+  const exp = snap.deletedTombstones[table]?.[key];
+  return typeof exp === "number" && exp > Date.now();
+}
+
+function markAdminDeletionTombstone(
+  db: StoredPortalDatabase,
+  table: keyof SheetSyncTombstones,
+  id: string
+): void {
+  const snap = ensureSheetSyncSnapshot(db);
+  const cleanId = table === "profiles" ? normalizePoppoIdKey(id) : String(id || "").trim();
+  if (!cleanId) return;
+  snap.deletedTombstones[table][cleanId] = Date.now() + ADMIN_TOMBSTONE_TTL_MS;
+  if (table === "profiles") {
+    snap.profileIds = snap.profileIds.filter((x) => normalizePoppoIdKey(x) !== cleanId);
+    const slotData = getSlotSlice(db);
+    if (slotData.sheetProfileBaselines) {
+      for (const k of Object.keys(slotData.sheetProfileBaselines)) {
+        if (normalizePoppoIdKey(k) === cleanId) {
+          delete slotData.sheetProfileBaselines[k];
+        }
+      }
+    }
+  } else if (table === "nocRequests") {
+    snap.nocRequestIds = snap.nocRequestIds.filter((x) => x !== cleanId);
+    delete snap.nocRequestBaselines[cleanId];
+  } else if (table === "feedback") {
+    snap.feedbackIds = snap.feedbackIds.filter((x) => x !== cleanId);
+    delete snap.feedbackBaselines[cleanId];
+  } else if (table === "redemptions") {
+    snap.redemptionIds = snap.redemptionIds.filter((x) => x !== cleanId);
+    delete snap.redemptionBaselines[cleanId];
+  }
+}
+
+function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = true): void {
+  const slotData = getSlotSlice(db);
+  const snap = ensureSheetSyncSnapshot(db);
+  const nowIso = new Date().toISOString();
+  const exportSettings = buildExportablePortalSettings(db);
+  const settingsStrings: Record<string, string> = {};
+  for (const [k, v] of Object.entries(exportSettings)) {
+    settingsStrings[k] = String(v ?? "");
+  }
+
+  snap.initialized = true;
+  snap.syncedAtIso = nowIso;
+  snap.settings = settingsStrings;
+  snap.nocPolicyJson = JSON.stringify(db.nocPolicy);
+  snap.profileIds = slotData.profiles.map((p) => p.poppoId);
+  snap.nocRequestIds = db.nocRequests.map((r) => r.request_id);
+  snap.feedbackIds = db.feedback.map((f) => f.feedback_id);
+  snap.redemptionIds = slotData.redemptions.map((r) => r.redemptionId);
+  snap.archiveIds = (slotData.dailyTop3Archive || []).map((a) => a.archiveId);
+
+  snap.nocRequestBaselines = {};
+  for (const r of db.nocRequests) {
+    snap.nocRequestBaselines[r.request_id] = {
+      status: r.status,
+      admin_note: r.admin_note || "",
+      certificate_no: r.certificate_no || "",
+    };
+  }
+  snap.feedbackBaselines = {};
+  for (const f of db.feedback) {
+    snap.feedbackBaselines[f.feedback_id] = {
+      status: f.status,
+      admin_note: f.admin_note || "",
+    };
+  }
+  snap.redemptionBaselines = {};
+  for (const rd of slotData.redemptions) {
+    snap.redemptionBaselines[rd.redemptionId] = {
+      status: rd.status,
+      adminNote: rd.adminNote || "",
+    };
+  }
+
+  if (clearTombstones) {
+    snap.deletedTombstones = { profiles: {}, nocRequests: {}, feedback: {}, redemptions: {} };
+  }
+
+  recordSheetProfileBaselines(slotData);
+}
+
 function applyPulledSheetState(
   db: StoredPortalDatabase,
   pulled: Record<string, unknown>
 ): number {
   let changes = 0;
   const slotData = getSlotSlice(db);
+  const snap = ensureSheetSyncSnapshot(db);
+  const isInitialSheetHydration = !snap.initialized;
 
-  // 1. PortalSettings & Slot economy settings edited in Sheet
+  // 1. PortalSettings & Slot economy settings edited in Sheet (baseline diff so untouched cells never revert Admin edits)
   if (pulled.settings && typeof pulled.settings === "object") {
     const settings = pulled.settings as Record<string, unknown>;
     const allowedTextKeys = [
@@ -502,7 +660,9 @@ function applyPulledSheetState(
         const nextVal = URL_CONFIG_KEYS.has(key)
           ? normalizePortalUrl(settings[key].trim(), "#")
           : settings[key].trim();
-        if (db.config[key] !== nextVal) {
+        const baselineVal = snap.settings[key];
+        const changedInSheet = isInitialSheetHydration || baselineVal === undefined || nextVal !== baselineVal;
+        if (changedInSheet && db.config[key] !== nextVal) {
           db.config[key] = nextVal;
           changes++;
         }
@@ -524,7 +684,10 @@ function applyPulledSheetState(
         const n = Math.round(Number(settings[sheetKey]));
         if (Number.isFinite(n)) {
           const clamped = Math.min(max, Math.max(min, n));
-          if (slotData.config[cfgKey] !== clamped) {
+          const baselineStr = snap.settings[sheetKey];
+          const changedInSheet =
+            isInitialSheetHydration || baselineStr === undefined || String(clamped) !== baselineStr;
+          if (changedInSheet && slotData.config[cfgKey] !== clamped) {
             slotData.config[cfgKey] = clamped;
             changes++;
           }
@@ -533,7 +696,7 @@ function applyPulledSheetState(
     }
   }
 
-  // 2. NocPolicy tiers edited in Sheet
+  // 2. NocPolicy tiers edited in Sheet (only apply if changed vs last-synced snapshot)
   if (Array.isArray(pulled.nocPolicy) && pulled.nocPolicy.length > 0) {
     const incomingPolicy = (pulled.nocPolicy as Array<Record<string, unknown>>)
       .filter((t) => String(t.tier_id || "").trim() && String(t.level_range || "").trim())
@@ -546,17 +709,25 @@ function applyPulledSheetState(
         guarantee_hinglish: String(t.guarantee_hinglish || "").trim(),
         active: (String(t.active || "YES").toUpperCase() === "NO" ? "NO" : "YES") as "YES" | "NO",
       }));
-    if (incomingPolicy.length > 0 && JSON.stringify(incomingPolicy) !== JSON.stringify(db.nocPolicy)) {
+    const incomingJson = JSON.stringify(incomingPolicy);
+    const changedInSheet = isInitialSheetHydration || !snap.nocPolicyJson || incomingJson !== snap.nocPolicyJson;
+    if (incomingPolicy.length > 0 && changedInSheet && incomingJson !== JSON.stringify(db.nocPolicy)) {
       db.nocPolicy = incomingPolicy;
       changes++;
     }
   }
 
-  // 3. NocRequests (approvals, certificates, admin notes, or new rows added in Sheet)
+  // 3. NocRequests (true two-way edits, additions, AND permanent deletions from Google Sheet)
   if (Array.isArray(pulled.nocRequests)) {
+    const pulledNocIds = new Set<string>();
+    const previouslySyncedNocIds = new Set(snap.nocRequestIds);
+
     for (const rawReq of pulled.nocRequests as Array<Record<string, unknown>>) {
       const reqId = String(rawReq.request_id || "").trim();
       if (!reqId) continue;
+      if (isTombstoned(snap, "nocRequests", reqId)) continue;
+      pulledNocIds.add(reqId);
+
       const statusRaw = String(rawReq.status || "PENDING").toUpperCase();
       const nextStatus: NocStatus = (["PENDING", "APPROVED", "REJECTED"].includes(statusRaw)
         ? statusRaw
@@ -564,19 +735,23 @@ function applyPulledSheetState(
       const existing = db.nocRequests.find((r) => r.request_id === reqId);
 
       if (existing) {
+        const base = snap.nocRequestBaselines[reqId];
         let rowChanged = false;
-        if (existing.status !== nextStatus) {
+        const statusEditedInSheet = !base || nextStatus !== base.status;
+        if (statusEditedInSheet && existing.status !== nextStatus) {
           existing.status = nextStatus;
           rowChanged = true;
         }
         const sheetNote = String(rawReq.admin_note ?? "").trim();
-        if (sheetNote && sheetNote !== existing.admin_note) {
+        const noteEditedInSheet = base ? sheetNote !== base.admin_note : sheetNote.length > 0;
+        if (noteEditedInSheet && sheetNote !== existing.admin_note) {
           existing.admin_note = sheetNote;
           rowChanged = true;
         }
         const sheetCert = String(rawReq.certificate_no ?? "").trim();
-        if (nextStatus === "APPROVED") {
-          if (sheetCert && sheetCert !== existing.certificate_no) {
+        const certEditedInSheet = base ? sheetCert !== base.certificate_no : sheetCert.length > 0;
+        if (existing.status === "APPROVED") {
+          if (certEditedInSheet && sheetCert && sheetCert !== existing.certificate_no) {
             existing.certificate_no = sheetCert;
             rowChanged = true;
           } else if (!existing.certificate_no) {
@@ -594,7 +769,7 @@ function applyPulledSheetState(
               "Authorized Director • Team Udan";
             rowChanged = true;
           }
-        } else if (nextStatus === "REJECTED" && existing.certificate_no) {
+        } else if (existing.status === "REJECTED" && existing.certificate_no) {
           existing.certificate_no = "";
           existing.approved_at = "";
           rowChanged = true;
@@ -633,21 +808,59 @@ function applyPulledSheetState(
         }
       }
     }
+
+    // Reconcile Sheet-side deletions (and drop seed defaults on initial cold-start hydration)
+    const beforeNocLen = db.nocRequests.length;
+    db.nocRequests = db.nocRequests.filter((r) => {
+      if (pulledNocIds.has(r.request_id)) return true;
+      if (isInitialSheetHydration) return false;
+      if (previouslySyncedNocIds.has(r.request_id)) return false;
+      return true;
+    });
+    if (db.nocRequests.length !== beforeNocLen) {
+      changes += beforeNocLen - db.nocRequests.length;
+    }
   }
 
-  // 4. SlotRedemptions — marking a PENDING redemption PAID in Sheet auto-deducts Poppo Coins!
+  // 4. SlotRedemptions — two-way status updates (PAID auto-deducts Poppo Coins) + permanent deletions
   if (Array.isArray(pulled.redemptions)) {
+    const pulledRedeemIds = new Set<string>();
+    const previouslySyncedRedeemIds = new Set(snap.redemptionIds);
+
     for (const rawRd of pulled.redemptions as Array<Record<string, unknown>>) {
       const rdId = String(rawRd.redemptionId || "").trim();
       if (!rdId) continue;
-      const existing = slotData.redemptions.find((r) => r.redemptionId === rdId);
-      if (!existing) continue;
+      if (isTombstoned(snap, "redemptions", rdId)) continue;
+      pulledRedeemIds.add(rdId);
 
-      const statusRaw = String(rawRd.status || existing.status).toUpperCase();
+      const existing = slotData.redemptions.find((r) => r.redemptionId === rdId);
+      const statusRaw = String(rawRd.status || existing?.status || "PENDING").toUpperCase();
       if (!["PENDING", "PAID", "REJECTED"].includes(statusRaw)) continue;
       const nextStatus = statusRaw as SlotRedemptionStatus;
 
-      if (existing.status !== "PAID" && nextStatus === "PAID") {
+      if (!existing) {
+        const poppoId = String(rawRd.poppoId || "").trim();
+        if (!poppoId) continue;
+        slotData.redemptions.unshift({
+          redemptionId: rdId,
+          poppoId,
+          playerName: String(rawRd.playerName || `Player ${poppoId}`).trim(),
+          targetPoppoId: String(rawRd.targetPoppoId || poppoId).trim(),
+          coins: Math.max(0, Math.round(Number(rawRd.coins || 0) || 0)),
+          status: nextStatus,
+          requestedAt: String(rawRd.requestedAt || formatDateTime(new Date())).trim(),
+          requestedAtIso: new Date().toISOString(),
+          processedAt: String(rawRd.processedAt || "").trim(),
+          adminNote: String(rawRd.adminNote || "").trim(),
+          sheetSynced: true,
+        });
+        changes++;
+        continue;
+      }
+
+      const base = snap.redemptionBaselines[rdId];
+      const statusEditedInSheet = !base || nextStatus !== base.status;
+      if (statusEditedInSheet && existing.status !== "PAID" && nextStatus === "PAID") {
         const prof = slotData.profiles.find((p) => p.poppoId === existing.poppoId);
         if (prof && prof.poppoCoins >= existing.coins) {
           prof.poppoCoins = Math.max(0, prof.poppoCoins - existing.coins);
@@ -660,7 +873,7 @@ function applyPulledSheetState(
             `Paid via Google Sheet. ${existing.coins.toLocaleString("en-IN")} Coins auto-deducted.`;
           changes++;
         }
-      } else if (existing.status === "PENDING" && nextStatus === "REJECTED") {
+      } else if (statusEditedInSheet && existing.status === "PENDING" && nextStatus === "REJECTED") {
         existing.status = "REJECTED";
         existing.processedAt =
           String(rawRd.processedAt || "").trim() || formatDateTime(new Date());
@@ -668,46 +881,115 @@ function applyPulledSheetState(
         if (note) existing.adminNote = note;
         changes++;
       } else {
-        const note = String(rawRd.adminNote || "").trim();
-        if (note && note !== existing.adminNote) {
+        const note = String(rawRd.adminNote ?? "").trim();
+        const noteEditedInSheet = base ? note !== base.adminNote : note.length > 0;
+        if (noteEditedInSheet && note !== existing.adminNote) {
           existing.adminNote = note;
           changes++;
         }
       }
     }
+
+    const beforeRedeemLen = slotData.redemptions.length;
+    slotData.redemptions = slotData.redemptions.filter((rd) => {
+      if (pulledRedeemIds.has(rd.redemptionId)) return true;
+      if (rd.sheetSynced === false) return true;
+      if (isInitialSheetHydration) return false;
+      if (previouslySyncedRedeemIds.has(rd.redemptionId)) return false;
+      return true;
+    });
+    if (slotData.redemptions.length !== beforeRedeemLen) {
+      changes += beforeRedeemLen - slotData.redemptions.length;
+    }
   }
 
-  // 5. CreatorFeedback statuses/notes edited in Sheet
+  // 5. CreatorFeedback — two-way edits, additions, AND permanent deletions from Sheet
   if (Array.isArray(pulled.feedback)) {
+    const pulledFeedbackIds = new Set<string>();
+    const previouslySyncedFbIds = new Set(snap.feedbackIds);
+
     for (const rawFb of pulled.feedback as Array<Record<string, unknown>>) {
       const fbId = String(rawFb.feedback_id || "").trim();
       if (!fbId) continue;
+      if (isTombstoned(snap, "feedback", fbId)) continue;
+      pulledFeedbackIds.add(fbId);
+
       const existing = db.feedback.find((f) => f.feedback_id === fbId);
-      if (!existing) continue;
-      const statusRaw = String(rawFb.status || existing.status).toUpperCase();
-      if (["NEW", "REVIEWED", "RESOLVED"].includes(statusRaw) && existing.status !== statusRaw) {
-        existing.status = statusRaw as CreatorFeedbackStatus;
+      const statusRaw = String(rawFb.status || existing?.status || "NEW").toUpperCase();
+      const validStatus: CreatorFeedbackStatus = (["NEW", "REVIEWED", "RESOLVED"].includes(
+        statusRaw
+      )
+        ? statusRaw
+        : "NEW") as CreatorFeedbackStatus;
+
+      if (!existing) {
+        const msg = String(rawFb.message || "").trim();
+        if (!msg) continue;
+        const rawCat = String(rawFb.category || "SUGGESTION").toUpperCase() as CreatorFeedbackCategory;
+        const category: CreatorFeedbackCategory = ALLOWED_FEEDBACK_CATEGORIES.has(rawCat)
+          ? rawCat
+          : "SUGGESTION";
+        const isAnon = Boolean(rawFb.anonymous);
+        db.feedback.unshift({
+          feedback_id: fbId,
+          submitted_at: String(rawFb.submitted_at || formatDateTime(new Date())).trim(),
+          category,
+          rating: Math.min(5, Math.max(1, Math.round(Number(rawFb.rating || 5) || 5))),
+          host_id: isAnon ? "" : String(rawFb.host_id || "").trim(),
+          host_name: isAnon ? "Anonymous Creator" : String(rawFb.host_name || "Creator").trim(),
+          anonymous: isAnon,
+          message: msg.slice(0, 1200),
+          status: validStatus,
+          admin_note: String(rawFb.admin_note || "").trim(),
+          sheet_synced: true,
+        });
+        changes++;
+        continue;
+      }
+
+      const base = snap.feedbackBaselines[fbId];
+      const statusEditedInSheet = !base || validStatus !== base.status;
+      if (statusEditedInSheet && existing.status !== validStatus) {
+        existing.status = validStatus;
         changes++;
       }
       const note = String(rawFb.admin_note ?? "").trim();
-      if (note && note !== existing.admin_note) {
+      const noteEditedInSheet = base ? note !== base.admin_note : note.length > 0;
+      if (noteEditedInSheet && note !== existing.admin_note) {
         existing.admin_note = note;
         changes++;
       }
     }
+
+    const beforeFbLen = db.feedback.length;
+    db.feedback = db.feedback.filter((fb) => {
+      if (pulledFeedbackIds.has(fb.feedback_id)) return true;
+      if (fb.sheet_synced === false) return true;
+      if (isInitialSheetHydration) return false;
+      if (previouslySyncedFbIds.has(fb.feedback_id)) return false;
+      return true;
+    });
+    if (db.feedback.length !== beforeFbLen) {
+      changes += beforeFbLen - db.feedback.length;
+    }
   }
 
-  // 6. SlotProfiles — Real-time wallet (Coins/Credits), Nickname & DP moderation from Sheet
-  // Uses baseline snapshot diffing so active gameplay spins are never overwritten by stale Sheet cells!
+  // 6. SlotProfiles — Real-time wallet (Coins/Credits), Nickname/DP moderation, AND permanent two-way deletions
   if (Array.isArray(pulled.profiles)) {
     const baselines = slotData.sheetProfileBaselines || {};
     const nowIso = new Date().toISOString();
+    const pulledProfileIdKeys = new Set<string>();
+    const previouslySyncedProfileKeys = new Set(snap.profileIds.map(normalizePoppoIdKey));
 
     for (const rawProf of pulled.profiles as Array<Record<string, unknown>>) {
       const poppoId = String(rawProf.poppoId || "").trim().slice(0, 24);
       if (!/^[A-Za-z0-9_-]{4,24}$/.test(poppoId)) continue;
+      if (isTombstoned(snap, "profiles", poppoId)) continue;
+      const poppoKey = normalizePoppoIdKey(poppoId);
+      pulledProfileIdKeys.add(poppoKey);
+
       let profile = slotData.profiles.find(
-        (p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(poppoId)
+        (p) => normalizePoppoIdKey(p.poppoId) === poppoKey
       );
 
       // Restore permanent profiles from Google Sheet (critical after Render free-tier cold starts!)
@@ -752,6 +1034,7 @@ function applyPulledSheetState(
 
       const base = baselines[profile.poppoId] || baselines[poppoId];
       const sheetNameRaw = String(rawProf.name ?? "").trim();
+      const sheetPhoneRaw = String(rawProf.phone ?? "").trim().slice(0, 24);
       const sheetDpRaw = String(rawProf.dp ?? "").trim();
       const sheetCreditsRaw = Number(rawProf.credits);
       const sheetCoinsRaw = Number(rawProf.poppoCoins);
@@ -764,29 +1047,40 @@ function applyPulledSheetState(
         profileChanged = true;
       }
 
-      // Wallet Credits & Poppo Coins: apply ONLY when edited away from last-synced baseline
-      if (base) {
+      // Wallet Credits & Poppo Coins: apply when edited away from last-synced baseline (or on initial cold-start pull)
+      if (isInitialSheetHydration || base) {
         if (Number.isFinite(sheetCreditsRaw)) {
           const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
-          if (clampedCredits !== base.credits && clampedCredits !== profile.credits) {
+          if (
+            (isInitialSheetHydration || (base && clampedCredits !== base.credits)) &&
+            clampedCredits !== profile.credits
+          ) {
             profile.credits = clampedCredits;
             profileChanged = true;
           }
         }
         if (Number.isFinite(sheetCoinsRaw)) {
           const clampedCoins = Math.max(0, Math.round(sheetCoinsRaw));
-          if (clampedCoins !== base.poppoCoins && clampedCoins !== profile.poppoCoins) {
+          if (
+            (isInitialSheetHydration || (base && clampedCoins !== base.poppoCoins)) &&
+            clampedCoins !== profile.poppoCoins
+          ) {
             profile.poppoCoins = clampedCoins;
             profileChanged = true;
           }
         }
       }
 
+      if (sheetPhoneRaw && sheetPhoneRaw !== profile.phone && isInitialSheetHydration) {
+        profile.phone = sheetPhoneRaw;
+        profileChanged = true;
+      }
+
       // Nickname moderation: custom replacement or explicit REMOVE / RESET / blank
       const isNameClearCommand =
         sheetNameRaw === "" ||
         /^(REMOVE|RESET|CLEAR|DELETE)$/i.test(sheetNameRaw);
-      if (base ? sheetNameRaw !== base.name : isNameClearCommand) {
+      if (isInitialSheetHydration || (base ? sheetNameRaw !== base.name : isNameClearCommand)) {
         const nextName = isNameClearCommand
           ? `Player ${profile.poppoId}`
           : sheetNameRaw.slice(0, 48);
@@ -824,6 +1118,30 @@ function applyPulledSheetState(
         profile.updatedAtIso = nowIso;
         changes++;
       }
+    }
+
+    // Reconcile Sheet-side player deletions (protect unsynced brand-new local registrations!)
+    const deletedProfileKeys = new Set<string>();
+    const beforeProfilesLen = slotData.profiles.length;
+    slotData.profiles = slotData.profiles.filter((p) => {
+      const key = normalizePoppoIdKey(p.poppoId);
+      if (pulledProfileIdKeys.has(key)) return true;
+      if (p.sheetSynced === false) return true;
+      if (isInitialSheetHydration) {
+        deletedProfileKeys.add(key);
+        return false;
+      }
+      if (previouslySyncedProfileKeys.has(key)) {
+        deletedProfileKeys.add(key);
+        return false;
+      }
+      return true;
+    });
+    if (slotData.profiles.length !== beforeProfilesLen) {
+      changes += beforeProfilesLen - slotData.profiles.length;
+      slotData.rankingHistory = slotData.rankingHistory.filter(
+        (entry) => !deletedProfileKeys.has(normalizePoppoIdKey(entry.poppoId))
+      );
     }
   }
 
@@ -863,34 +1181,33 @@ function applyPulledSheetState(
   return changes;
 }
 
-async function runBidirectionalSheetSync(): Promise<{
+let activeSheetSyncPromise: Promise<{
   ok: boolean;
   pulledChanges: number;
   error?: string;
+}> | null = null;
+
+async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
+  ok: boolean;
+  error?: string;
 }> {
-  if (sheetSyncState.inFlight) {
-    return { ok: true, pulledChanges: 0 };
+  if (activeSheetSyncPromise) {
+    try {
+      await activeSheetSyncPromise;
+    } catch {
+      // Proceed with latest local state
+    }
   }
-  const db = ensureDatabase();
   const webhookUrl = getEffectiveSheetWebhookUrl(db);
   if (!webhookUrl) {
-    sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
-    return { ok: false, pulledChanges: 0, error: "Apps Script Web App URL not configured yet." };
+    return { ok: false, error: "Apps Script Web App URL not configured yet." };
   }
+
+  const slotData = getSlotSlice(db);
+  pruneSlotRankingHistoryInPlace(slotData);
 
   sheetSyncState.inFlight = true;
   try {
-    const slotData = getSlotSlice(db);
-    pruneSlotRankingHistoryInPlace(slotData);
-
-    // Step 1: Pull latest authoritative edits from Google Sheet
-    let pulledChanges = 0;
-    const pullRes = await pullFromGoogleSheetWebhook(webhookUrl);
-    if (pullRes.ok && pullRes.data) {
-      pulledChanges = applyPulledSheetState(db, pullRes.data);
-    }
-
-    // Step 2: Push reconciled 8-tab state back to Google Sheet
     const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
       action: "syncFullState",
       istDayKey: getIstDateKey(),
@@ -906,7 +1223,7 @@ async function runBidirectionalSheetSync(): Promise<{
 
     if (!pushRes.ok) {
       sheetSyncState.lastError = pushRes.error || "Push sync failed";
-      return { ok: false, pulledChanges, error: sheetSyncState.lastError };
+      return { ok: false, error: sheetSyncState.lastError };
     }
 
     for (const p of slotData.profiles) p.sheetSynced = true;
@@ -915,27 +1232,107 @@ async function runBidirectionalSheetSync(): Promise<{
       f.sheet_synced = true;
       f.sheet_sync_error = undefined;
     }
-    recordSheetProfileBaselines(slotData);
-
+    recordSheetSyncSnapshot(db, true);
     saveDatabase(db);
-    if (pulledChanges > 0) {
-      broadcastPortalUpdate(db);
-    }
 
     const nowMs = Date.now();
     sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
     sheetSyncState.nextSyncAtIso = new Date(nowMs + SHEET_SYNC_INTERVAL_MS).toISOString();
     sheetSyncState.lastError = "";
     sheetSyncState.syncCount += 1;
-    sheetSyncState.lastPulledChanges = pulledChanges;
-    return { ok: true, pulledChanges };
+    return { ok: true };
   } catch (err) {
-    sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet sync failed";
-    return { ok: false, pulledChanges: 0, error: sheetSyncState.lastError };
+    sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet push failed";
+    return { ok: false, error: sheetSyncState.lastError };
   } finally {
     sheetSyncState.inFlight = false;
     sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
   }
+}
+
+async function runBidirectionalSheetSync(): Promise<{
+  ok: boolean;
+  pulledChanges: number;
+  error?: string;
+}> {
+  if (activeSheetSyncPromise) {
+    return activeSheetSyncPromise;
+  }
+
+  const runPromise = (async () => {
+    const db = ensureDatabase();
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (!webhookUrl) {
+      sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
+      return { ok: false, pulledChanges: 0, error: "Apps Script Web App URL not configured yet." };
+    }
+
+    sheetSyncState.inFlight = true;
+    try {
+      const slotData = getSlotSlice(db);
+      pruneSlotRankingHistoryInPlace(slotData);
+
+      // Step 1: Pull latest authoritative edits & deletions from Google Sheet
+      let pulledChanges = 0;
+      const pullRes = await pullFromGoogleSheetWebhook(webhookUrl);
+      if (pullRes.ok && pullRes.data) {
+        pulledChanges = applyPulledSheetState(db, pullRes.data);
+      } else if (!ensureSheetSyncSnapshot(db).initialized) {
+        sheetSyncState.lastError = pullRes.error || "Initial Sheet read failed";
+        return { ok: false, pulledChanges: 0, error: sheetSyncState.lastError };
+      }
+
+      // Step 2: Push reconciled 8-tab state back to Google Sheet
+      const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "syncFullState",
+        istDayKey: getIstDateKey(),
+        settings: buildExportablePortalSettings(db),
+        nocPolicy: db.nocPolicy,
+        nocRequests: db.nocRequests,
+        profiles: slotData.profiles.map(serializeSlotProfileForSheet),
+        rankingHistory: slotData.rankingHistory,
+        dailyTop3Archive: slotData.dailyTop3Archive || [],
+        redemptions: slotData.redemptions,
+        feedback: db.feedback,
+      });
+
+      if (!pushRes.ok) {
+        sheetSyncState.lastError = pushRes.error || "Push sync failed";
+        return { ok: false, pulledChanges, error: sheetSyncState.lastError };
+      }
+
+      for (const p of slotData.profiles) p.sheetSynced = true;
+      for (const r of slotData.redemptions) r.sheetSynced = true;
+      for (const f of db.feedback) {
+        f.sheet_synced = true;
+        f.sheet_sync_error = undefined;
+      }
+      recordSheetSyncSnapshot(db, true);
+
+      saveDatabase(db);
+      if (pulledChanges > 0) {
+        broadcastPortalUpdate(db);
+      }
+
+      const nowMs = Date.now();
+      sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
+      sheetSyncState.nextSyncAtIso = new Date(nowMs + SHEET_SYNC_INTERVAL_MS).toISOString();
+      sheetSyncState.lastError = "";
+      sheetSyncState.syncCount += 1;
+      sheetSyncState.lastPulledChanges = pulledChanges;
+      return { ok: true, pulledChanges };
+    } catch (err) {
+      sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet sync failed";
+      return { ok: false, pulledChanges: 0, error: sheetSyncState.lastError };
+    } finally {
+      sheetSyncState.inFlight = false;
+      sheetSyncState.nextSyncAtIso = new Date(Date.now() + SHEET_SYNC_INTERVAL_MS).toISOString();
+      activeSheetSyncPromise = null;
+    }
+  })();
+
+  activeSheetSyncPromise = runPromise;
+  return runPromise;
 }
 
 function saveDatabase(db: StoredPortalDatabase): void {
@@ -1074,6 +1471,7 @@ function ensureDatabase(): StoredPortalDatabase {
       faqs: Array.isArray(parsed.faqs) ? parsed.faqs : defaults.faqs,
       translations: { ...defaults.translations, ...(parsed.translations || {}) },
       slotData: mergedSlot,
+      ...(parsed.sheetSyncSnapshot ? { sheetSyncSnapshot: parsed.sheetSyncSnapshot } : {}),
     };
 
     if (!Array.isArray(parsed.feedback) || !rawSlot) {
@@ -1796,9 +2194,13 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get("/api/admin/dashboard", requireAdminAuth, (_req, res) => {
+  app.get("/api/admin/dashboard", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
-    res.json({ success: true, adminData: buildAdminDashboardData(db) });
+    const skipSync = String(req.query.skipSync || "") === "1";
+    if (!skipSync && getEffectiveSheetWebhookUrl(db)) {
+      await runBidirectionalSheetSync();
+    }
+    res.json({ success: true, adminData: buildAdminDashboardData(ensureDatabase()) });
   });
 
   // ADMIN CREATOR FEEDBACK MANAGEMENT & GOOGLE SHEET SYNC
@@ -1827,24 +2229,18 @@ async function startServer(): Promise<void> {
     target.admin_note = adminNote;
     saveDatabase(db);
 
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "updateFeedback",
-        feedback_id: target.feedback_id,
-        status: target.status,
-        admin_note: target.admin_note,
-      });
-    }
+    const syncRes = await pushFullStateToSheetNow(db);
 
     res.json({
       success: true,
-      message: `Feedback ${target.feedback_id} marked as ${status}.`,
+      message: syncRes.ok
+        ? `Feedback ${target.feedback_id} marked as ${status} & synced to Google Sheet.`
+        : `Feedback ${target.feedback_id} marked as ${status}.`,
       adminData: buildAdminDashboardData(db),
     });
   });
 
-  app.delete("/api/admin/feedback/:feedbackId", requireAdminAuth, (req, res) => {
+  app.delete("/api/admin/feedback/:feedbackId", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const feedbackId = String(req.params.feedbackId || "").trim();
     const prevLength = db.feedback.length;
@@ -1855,10 +2251,15 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    markAdminDeletionTombstone(db, "feedback", feedbackId);
     saveDatabase(db);
+    const syncRes = await pushFullStateToSheetNow(db);
+
     res.json({
       success: true,
-      message: "Feedback entry deleted.",
+      message: syncRes.ok
+        ? "Feedback entry deleted permanently from Admin & Google Sheet."
+        : "Feedback entry deleted (Sheet sync queued).",
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -1931,7 +2332,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post("/api/admin/noc/update", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/noc/update", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const body = req.body as {
       request_id?: string;
@@ -1970,26 +2371,19 @@ async function startServer(): Promise<void> {
 
     saveDatabase(db);
     broadcastPortalUpdate(db);
-
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertNocRequest",
-        request: target,
-      });
-    }
+    await pushFullStateToSheetNow(db);
 
     res.json({
       success: true,
       message:
         newStatus === "APPROVED"
-          ? `Approved & Official Certificate Issued (${target.certificate_no})`
-          : `Request updated to ${newStatus}`,
+          ? `Approved & Official Certificate Issued (${target.certificate_no}) — synced to Sheet.`
+          : `Request updated to ${newStatus} & synced to Sheet.`,
       adminData: buildAdminDashboardData(db),
     });
   });
 
-  app.delete("/api/admin/noc/:requestId", requireAdminAuth, (req, res) => {
+  app.delete("/api/admin/noc/:requestId", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const requestId = String(req.params.requestId || "").trim();
     const prevLength = db.nocRequests.length;
@@ -2000,16 +2394,21 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    markAdminDeletionTombstone(db, "nocRequests", requestId);
     saveDatabase(db);
     broadcastPortalUpdate(db);
+    const syncRes = await pushFullStateToSheetNow(db);
+
     res.json({
       success: true,
-      message: "Request deleted.",
+      message: syncRes.ok
+        ? "NOC request deleted permanently from Admin & Google Sheet."
+        : "NOC request deleted (Sheet sync queued).",
       adminData: buildAdminDashboardData(db),
     });
   });
 
-  app.post("/api/admin/settings", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/settings", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const incoming = (req.body || {}) as Partial<PortalConfig>;
 
@@ -2039,14 +2438,15 @@ async function startServer(): Promise<void> {
 
     saveDatabase(db);
     broadcastPortalUpdate(db);
+    await pushFullStateToSheetNow(db);
     res.json({
       success: true,
-      message: "Settings & links updated live across the portal.",
+      message: "Settings & links updated live and synced to Google Sheet.",
       adminData: buildAdminDashboardData(db),
     });
   });
 
-  app.post("/api/admin/policy", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/policy", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const tiers = Array.isArray(req.body?.tiers) ? (req.body.tiers as NocPolicyTier[]) : [];
     db.nocPolicy = tiers
@@ -2062,9 +2462,10 @@ async function startServer(): Promise<void> {
       }));
     saveDatabase(db);
     broadcastPortalUpdate(db);
+    await pushFullStateToSheetNow(db);
     res.json({
       success: true,
-      message: "NOC Policy tiers updated live.",
+      message: "NOC Policy tiers updated live & synced to Google Sheet.",
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -2385,6 +2786,10 @@ async function startServer(): Promise<void> {
           dpLabel: getProfileDpSheetLabel(created.dp),
           syncedAtIso: created.updatedAtIso,
         };
+        const snap = ensureSheetSyncSnapshot(db);
+        if (!snap.profileIds.some((id) => normalizePoppoIdKey(id) === normalizePoppoIdKey(created.poppoId))) {
+          snap.profileIds.push(created.poppoId);
+        }
         saveDatabase(db);
       }
     }
@@ -3071,7 +3476,7 @@ async function startServer(): Promise<void> {
 
   /* ======================== ADMIN SLOT ARCADE CONTROL API ======================== */
 
-  app.post("/api/admin/slot/config", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/slot/config", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const slotData = getSlotSlice(db);
     const body = (req.body || {}) as Record<string, unknown>;
@@ -3097,10 +3502,11 @@ async function startServer(): Promise<void> {
     pruneSlotRankingHistoryInPlace(slotData);
     saveDatabase(db);
     broadcastPortalUpdate(db);
+    await pushFullStateToSheetNow(db);
 
     res.json({
       success: true,
-      message: "Slot Arcade reward tiers, daily refill, and exchange rate updated live.",
+      message: "Slot Arcade reward tiers, daily refill, and exchange rate updated live & synced to Sheet.",
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3160,29 +3566,36 @@ async function startServer(): Promise<void> {
         ? `Paid to Poppo ID ${record.targetPoppoId}. Balance auto-deducted.`
         : record.adminNote);
 
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "updateSlotRedemption",
-        redemptionId: record.redemptionId,
-        status: record.status,
-        processedAt: record.processedAt,
-        adminNote: record.adminNote,
-      });
-      record.sheetSynced = sheetRes.ok;
-      if (profile) {
-        const profRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-          action: "upsertSlotProfile",
-          profile: serializeSlotProfileForSheet(profile),
-        });
-        profile.sheetSynced = profRes.ok;
-      }
-    }
-
     saveDatabase(db);
+    await pushFullStateToSheetNow(db);
     res.json({
       success: true,
       message: `Redemption ${record.redemptionId} marked ${nextStatus}.${balanceMessage}`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.delete("/api/admin/slot/redemption/:redemptionId", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const redemptionId = String(req.params.redemptionId || "").trim();
+    const prevLen = slotData.redemptions.length;
+    slotData.redemptions = slotData.redemptions.filter((r) => r.redemptionId !== redemptionId);
+
+    if (slotData.redemptions.length === prevLen) {
+      res.status(404).json({ success: false, message: "Redemption request not found." });
+      return;
+    }
+
+    markAdminDeletionTombstone(db, "redemptions", redemptionId);
+    saveDatabase(db);
+    const syncRes = await pushFullStateToSheetNow(db);
+
+    res.json({
+      success: true,
+      message: syncRes.ok
+        ? `Redemption ${redemptionId} deleted permanently from Admin & Google Sheet.`
+        : `Redemption ${redemptionId} deleted (Sheet sync queued).`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3208,7 +3621,6 @@ async function startServer(): Promise<void> {
 
     const nowIso = new Date().toISOString();
     let totalAwarded = 0;
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
 
     for (const row of eligible) {
       const profile = slotData.profiles.find((p) => p.poppoId === row.poppoId);
@@ -3216,20 +3628,13 @@ async function startServer(): Promise<void> {
       profile.poppoCoins += row.rewardCoins;
       profile.updatedAtIso = nowIso;
       totalAwarded += row.rewardCoins;
-
-      if (webhookUrl) {
-        const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-          action: "upsertSlotProfile",
-          profile: serializeSlotProfileForSheet(profile),
-        });
-        profile.sheetSynced = syncRes.ok;
-      }
     }
 
     saveDatabase(db);
+    await pushFullStateToSheetNow(db);
     res.json({
       success: true,
-      message: `Awarded ${totalAwarded.toLocaleString("en-IN")} Poppo Coins across ${eligible.length} daily leaderboard winner(s)!`,
+      message: `Awarded ${totalAwarded.toLocaleString("en-IN")} Poppo Coins across ${eligible.length} daily leaderboard winner(s) & synced to Sheet!`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3239,19 +3644,11 @@ async function startServer(): Promise<void> {
     const slotData = getSlotSlice(db);
     const pruned = pruneSlotRankingHistoryInPlace(slotData);
     saveDatabase(db);
-
-    const todayIstKey = getIstDateKey();
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "pruneSlotRankingHistory",
-        istDayKey: todayIstKey,
-      });
-    }
+    await pushFullStateToSheetNow(db);
 
     res.json({
       success: true,
-      message: `Daily 12:00 AM IST check complete: pruned ${pruned} previous-day ranking record(s). All ${slotData.profiles.length} permanent profiles preserved.`,
+      message: `Daily 12:00 AM IST check complete: pruned ${pruned} previous-day ranking record(s) & synced to Sheet.`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3326,32 +3723,47 @@ async function startServer(): Promise<void> {
 
     profile.updatedAtIso = new Date().toISOString();
 
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(profile),
-      });
-      profile.sheetSynced = syncRes.ok;
-      if (syncRes.ok) {
-        if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-        slotData.sheetProfileBaselines[profile.poppoId] = {
-          name: profile.name,
-          credits: profile.credits,
-          poppoCoins: profile.poppoCoins,
-          dpLabel: getProfileDpSheetLabel(profile.dp),
-          syncedAtIso: profile.updatedAtIso,
-        };
-      }
-    }
-
     saveDatabase(db);
+    await pushFullStateToSheetNow(db);
     res.json({
       success: true,
       message:
         actionsTaken.length > 0
-          ? `Updated ${profile.name} (${profile.poppoId}): ${actionsTaken.join(" · ")}.`
+          ? `Updated ${profile.name} (${profile.poppoId}): ${actionsTaken.join(" · ")} — synced to Sheet.`
           : `Saved ${profile.name} (${profile.poppoId}) profile live.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.delete("/api/admin/slot/player/:poppoId", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const slotData = getSlotSlice(db);
+    const rawId = String(req.params.poppoId || "").trim();
+    const key = normalizePoppoIdKey(rawId);
+    const target = slotData.profiles.find((p) => normalizePoppoIdKey(p.poppoId) === key);
+
+    if (!target) {
+      res.status(404).json({ success: false, message: "Player profile not found." });
+      return;
+    }
+
+    slotData.profiles = slotData.profiles.filter(
+      (p) => normalizePoppoIdKey(p.poppoId) !== key
+    );
+    slotData.rankingHistory = slotData.rankingHistory.filter(
+      (entry) => normalizePoppoIdKey(entry.poppoId) !== key
+    );
+
+    markAdminDeletionTombstone(db, "profiles", target.poppoId);
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+    const syncRes = await pushFullStateToSheetNow(db);
+
+    res.json({
+      success: true,
+      message: syncRes.ok
+        ? `Player ${target.name} (${target.poppoId}) deleted permanently from Admin & Google Sheet.`
+        : `Player ${target.name} (${target.poppoId}) deleted (Sheet sync queued).`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3372,18 +3784,12 @@ async function startServer(): Promise<void> {
     }
 
     saveDatabase(db);
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "syncDailyTop3Archive",
-        dailyTop3Archive: slotData.dailyTop3Archive || [],
-      });
-    }
+    await pushFullStateToSheetNow(db);
 
     res.json({
       success: true,
       archivedCount,
-      message: `Saved Top ${archivedCount} leaderboard snapshot for ${todayIst} (status: PENDING manual Coin payout).`,
+      message: `Saved Top ${archivedCount} leaderboard snapshot for ${todayIst} (status: PENDING manual Coin payout) & synced to Sheet.`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3419,7 +3825,6 @@ async function startServer(): Promise<void> {
 
     const nowIso = new Date().toISOString();
     let totalCoinsPaid = 0;
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
 
     for (const rec of targets) {
       const profile = slotData.profiles.find((p) => p.poppoId === rec.poppoId);
@@ -3428,23 +3833,6 @@ async function startServer(): Promise<void> {
         profile.poppoCoins += reward;
         profile.updatedAtIso = nowIso;
         totalCoinsPaid += reward;
-
-        if (webhookUrl) {
-          const pSync = await forwardToGoogleSheetWebhook(webhookUrl, {
-            action: "upsertSlotProfile",
-            profile: serializeSlotProfileForSheet(profile),
-          });
-          profile.sheetSynced = pSync.ok;
-          if (pSync.ok && slotData.sheetProfileBaselines) {
-            slotData.sheetProfileBaselines[profile.poppoId] = {
-              name: profile.name,
-              credits: profile.credits,
-              poppoCoins: profile.poppoCoins,
-              dpLabel: getProfileDpSheetLabel(profile.dp),
-              syncedAtIso: nowIso,
-            };
-          }
-        }
       }
       rec.payoutStatus = "PAID";
       rec.paidAtIso = nowIso;
@@ -3454,17 +3842,12 @@ async function startServer(): Promise<void> {
     }
 
     saveDatabase(db);
-    if (webhookUrl) {
-      await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "syncDailyTop3Archive",
-        dailyTop3Archive: slotData.dailyTop3Archive || [],
-      });
-    }
+    await pushFullStateToSheetNow(db);
 
     res.json({
       success: true,
       paidCount: targets.length,
-      message: `Paid ${totalCoinsPaid.toLocaleString("en-IN")} Poppo Coins across ${targets.length} archived Top 3 winner(s) and locked status as PAID.`,
+      message: `Paid ${totalCoinsPaid.toLocaleString("en-IN")} Poppo Coins across ${targets.length} archived Top 3 winner(s) & synced to Sheet.`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -3555,7 +3938,7 @@ async function startServer(): Promise<void> {
       fb.sheet_synced = true;
       fb.sheet_sync_error = undefined;
     }
-    recordSheetProfileBaselines(slotData);
+    recordSheetSyncSnapshot(db, true);
     saveDatabase(db);
     res.json({
       success: true,

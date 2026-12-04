@@ -484,6 +484,17 @@ export async function updateAdminSlotRedemption(
   );
 }
 
+export async function deleteAdminSlotRedemption(
+  token: string,
+  redemptionId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    `/api/admin/slot/redemption/${encodeURIComponent(redemptionId)}`,
+    { method: "DELETE" },
+    token
+  );
+}
+
 export async function awardAdminSlotLeaderboard(
   token: string
 ): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
@@ -515,6 +526,17 @@ export async function adjustAdminSlotPlayer(
       method: "POST",
       body: JSON.stringify(payload),
     },
+    token
+  );
+}
+
+export async function deleteAdminSlotPlayer(
+  token: string,
+  poppoId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    `/api/admin/slot/player/${encodeURIComponent(poppoId)}`,
+    { method: "DELETE" },
     token
   );
 }

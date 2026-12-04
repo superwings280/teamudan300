@@ -478,13 +478,13 @@
         "name": "Meera Nair",
         "dp": "avatar:champagne-crown",
         "credits": 248500,
-        "poppoCoins": 6500,
+        "poppoCoins": 5000,
         "totalSpins": 42,
         "totalWonCredits": 312000,
         "biggestWin": 55000,
         "lastDailyClaimIso": "2026-11-30T08:15:35.424Z",
         "createdAtIso": "2026-11-25T14:15:35.424Z",
-        "updatedAtIso": "2026-11-30T12:15:35.424Z",
+        "updatedAtIso": "2026-12-04T08:27:09.594Z",
         "sheetSynced": true,
         "phone": "+91 98765 41021"
       },
@@ -547,6 +547,21 @@
         "createdAtIso": "2026-12-03T15:02:42.133Z",
         "updatedAtIso": "2026-12-03T15:05:07.204Z",
         "sheetSynced": true
+      },
+      {
+        "poppoId": "2931185",
+        "name": "RJ_DELHI",
+        "phone": "6548725435",
+        "dp": "avatar:champagne-crown",
+        "credits": 492898,
+        "poppoCoins": 10000,
+        "totalSpins": 0,
+        "totalWonCredits": 0,
+        "biggestWin": 0,
+        "lastDailyClaimIso": "2026-12-04T07:10:06.310Z",
+        "createdAtIso": "2026-12-04T07:10:06.310Z",
+        "updatedAtIso": "2026-12-04T07:24:24.176Z",
+        "sheetSynced": true
       }
     ],
     "rankingHistory": [],
@@ -557,10 +572,10 @@
         "playerName": "Meera Nair",
         "targetPoppoId": "49201844",
         "coins": 1500,
-        "status": "PENDING",
+        "status": "PAID",
         "requestedAt": "29 Nov 2026, 02:15 pm",
         "requestedAtIso": "2026-11-29T16:15:35.424Z",
-        "processedAt": "",
+        "processedAt": "Fri Dec 04 2026 07:18:00 GMT+0530 (インド標準時)",
         "adminNote": "Weekly Top-1 Poppo Coin reward withdrawal request.",
         "sheetSynced": true
       },
@@ -580,42 +595,160 @@
     ],
     "dailyTop3Archive": [],
     "sheetProfileBaselines": {
+      "2931185": {
+        "name": "RJ_DELHI",
+        "credits": 492898,
+        "poppoCoins": 10000,
+        "dpLabel": "avatar:champagne-crown",
+        "syncedAtIso": "2026-12-04T09:31:03.563Z"
+      },
       "2932185": {
         "name": "rj delhi",
         "credits": 13232,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+        "syncedAtIso": "2026-12-04T09:31:03.563Z"
       },
       "48291034": {
         "name": "Aanya Sharma",
         "credits": 154000,
         "poppoCoins": 2100,
         "dpLabel": "avatar:emerald-crest",
-        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+        "syncedAtIso": "2026-12-04T09:31:03.563Z"
       },
       "49201844": {
         "name": "Meera Nair",
         "credits": 248500,
-        "poppoCoins": 6500,
+        "poppoCoins": 5000,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+        "syncedAtIso": "2026-12-04T09:31:03.563Z"
       },
       "51904412": {
         "name": "Rohan Verma",
         "credits": 118500,
         "poppoCoins": 900,
         "dpLabel": "avatar:sapphire-mic",
-        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+        "syncedAtIso": "2026-12-04T09:31:03.563Z"
       },
       "52881019": {
         "name": "Kavya Joshi",
         "credits": 186000,
         "poppoCoins": 3800,
         "dpLabel": "avatar:garnet-studio",
-        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+        "syncedAtIso": "2026-12-04T09:31:03.563Z"
       }
     },
     "progressiveJackpotCredits": 250000
+  },
+  "sheetSyncSnapshot": {
+    "initialized": true,
+    "syncedAtIso": "2026-12-04T09:31:03.563Z",
+    "settings": {
+      "APP_NAME": "TEAM UDAN | Live Creator Studio",
+      "AGENCY_NAME": "TEAM UDAN",
+      "AGENCY_ID": "2931185",
+      "CERT_SIGNATORY": "Authorized Director • Team Udan",
+      "DOWNLOAD_URL": "https://static.pp-static.com/uploads/25b39c3cf65af377e900a687f45c6cc31795749931.apk",
+      "SUPPORT_URL": "https://sites.google.com/view/guidance280/home",
+      "TICKER_TEXT": "Live Creator Payout Boost & 100% Transparent Guaranteed NOC Policy Active",
+      "SLOT_DAILY_REWARD_CREDITS": "100000",
+      "SLOT_TOP1_COINS": "10000",
+      "SLOT_TOP2_COINS": "8000",
+      "SLOT_TOP3_COINS": "6000",
+      "SLOT_TOP4_TO_10_COINS": "1000",
+      "SLOT_COINS_PER_UNIT": "5000",
+      "SLOT_CREDITS_PER_UNIT": "100000",
+      "SLOT_MIN_REDEEM_COINS": "500"
+    },
+    "nocPolicyJson": "[{\"tier_id\":\"TIER_1\",\"level_range\":\"Level 5 – 10\",\"fee_usd\":\"$300\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_2\",\"level_range\":\"Level 10 – 15\",\"fee_usd\":\"$600\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_3\",\"level_range\":\"Level 15 – 20\",\"fee_usd\":\"$800\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_4\",\"level_range\":\"Level 20+\",\"fee_usd\":\"$1,200\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"}]",
+    "profileIds": [
+      "49201844",
+      "52881019",
+      "48291034",
+      "51904412",
+      "2932185",
+      "2931185"
+    ],
+    "nocRequestIds": [
+      "REQ-260418",
+      "REQ-260592"
+    ],
+    "feedbackIds": [
+      "FB-904512",
+      "FB-904480",
+      "FB-904419",
+      "FB-904372",
+      "FB-904318",
+      "FB-904265",
+      "FB-904210",
+      "FB-904155"
+    ],
+    "redemptionIds": [
+      "RDM-84102",
+      "RDM-84019"
+    ],
+    "archiveIds": [],
+    "nocRequestBaselines": {
+      "REQ-260418": {
+        "status": "APPROVED",
+        "admin_note": "Settlement verified. Full release granted with zero objection.",
+        "certificate_no": "UDAN-NOC-2026-84219"
+      },
+      "REQ-260592": {
+        "status": "PENDING",
+        "admin_note": "Submitted online. Awaiting Admin verification.",
+        "certificate_no": ""
+      }
+    },
+    "feedbackBaselines": {
+      "FB-904512": {
+        "status": "NEW",
+        "admin_note": ""
+      },
+      "FB-904480": {
+        "status": "REVIEWED",
+        "admin_note": "Added to December PK schedule review."
+      },
+      "FB-904419": {
+        "status": "RESOLVED",
+        "admin_note": "Shared Host Training Center lighting guide."
+      },
+      "FB-904372": {
+        "status": "RESOLVED",
+        "admin_note": "Implemented in Command Hub quick cards."
+      },
+      "FB-904318": {
+        "status": "REVIEWED",
+        "admin_note": "Coordinating fixed 10 PM IST PK slots."
+      },
+      "FB-904265": {
+        "status": "RESOLVED",
+        "admin_note": "Thanked creator in agency broadcast."
+      },
+      "FB-904210": {
+        "status": "REVIEWED",
+        "admin_note": "Queued for Host Training Center update."
+      },
+      "FB-904155": {
+        "status": "RESOLVED",
+        "admin_note": "Planned for next monthly showcase."
+      }
+    },
+    "redemptionBaselines": {
+      "RDM-84102": {
+        "status": "PAID",
+        "adminNote": "Weekly Top-1 Poppo Coin reward withdrawal request."
+      },
+      "RDM-84019": {
+        "status": "PAID",
+        "adminNote": "Transferred to Poppo Live ID 52881019."
+      }
+    },
+    "deletedTombstones": {
+      "profiles": {},
+      "nocRequests": {},
+      "feedback": {},
+      "redemptions": {}
+    }
   }
 }

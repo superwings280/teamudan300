@@ -931,6 +931,30 @@ function doPost(e) {
       return jsonOut_({ success: false, message: "Redemption row not found in Sheet" });
     }
 
+    if (action === "deleteSheetRecord") {
+      var targetTable = String(payload.table || "");
+      var targetKey = String(payload.id || "").trim();
+      if (!targetKey) return jsonOut_({ success: false, message: "Missing record ID" });
+
+      var delSheet = null;
+      if (targetTable === "profiles") delSheet = getOrCreateSlotProfilesSheet_();
+      else if (targetTable === "nocRequests") delSheet = getOrCreateNocRequestsSheet_();
+      else if (targetTable === "feedback") delSheet = getOrCreateFeedbackSheet_();
+      else if (targetTable === "redemptions") delSheet = getOrCreateSlotRedemptionsSheet_();
+
+      if (!delSheet) return jsonOut_({ success: false, message: "Unsupported delete table" });
+
+      var delRows = delSheet.getDataRange().getValues();
+      var deletedCount = 0;
+      for (var dr = delRows.length - 1; dr >= 1; dr--) {
+        if (String(delRows[dr][0] || "").trim().toLowerCase() === targetKey.toLowerCase()) {
+          delSheet.deleteRow(dr + 1);
+          deletedCount++;
+        }
+      }
+      return jsonOut_({ success: true, table: targetTable, id: targetKey, deleted: deletedCount });
+    }
+
     return jsonOut_({ success: false, message: "Unsupported POST action" });
   } catch (err) {
     return jsonOut_({ success: false, message: String(err) });

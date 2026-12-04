@@ -30,6 +30,8 @@ import {
   adjustAdminSlotPlayer,
   awardAdminSlotLeaderboard,
   connectAdminSheetWebhook,
+  deleteAdminSlotPlayer,
+  deleteAdminSlotRedemption,
   payAdminSlotArchiveWinner,
   pruneAdminSlotRankings,
   saveAdminSlotConfig,
@@ -99,9 +101,11 @@ export function AdminSlotManagerTab({
   const [statusFilter, setStatusFilter] = useState<"ALL" | SlotRedemptionStatus>("ALL");
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [busyRedeemId, setBusyRedeemId] = useState<string | null>(null);
+  const [confirmDeleteRedeemId, setConfirmDeleteRedeemId] = useState<string | null>(null);
   const [awarding, setAwarding] = useState(false);
   const [pruning, setPruning] = useState(false);
   const [busyPlayerId, setBusyPlayerId] = useState<string | null>(null);
+  const [confirmDeletePlayerId, setConfirmDeletePlayerId] = useState<string | null>(null);
 
   // Daily Top 3 Archive state (12:00 AM IST rollover + manual Coin payout)
   const [snapshottingArchive, setSnapshottingArchive] = useState(false);
@@ -259,6 +263,20 @@ export function AdminSlotManagerTab({
     }
   };
 
+  const handleDeleteRedemption = async (redemptionId: string) => {
+    setBusyRedeemId(redemptionId);
+    try {
+      const res = await deleteAdminSlotRedemption(token, redemptionId);
+      onSyncAdminData(res.adminData);
+      setConfirmDeleteRedeemId(null);
+      onToast(res.message);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Could not delete redemption record");
+    } finally {
+      setBusyRedeemId(null);
+    }
+  };
+
   const handleAwardLeaderboard = async () => {
     setAwarding(true);
     try {
@@ -321,6 +339,7 @@ export function AdminSlotManagerTab({
   };
 
   const handleToggleManagePlayer = (profile: SlotPlayerProfile) => {
+    setConfirmDeletePlayerId(null);
     if (expandedPlayerId === profile.poppoId) {
       setExpandedPlayerId(null);
       return;
@@ -334,6 +353,23 @@ export function AdminSlotManagerTab({
       },
     }));
     setExpandedPlayerId(profile.poppoId);
+  };
+
+  const handleDeletePlayer = async (poppoId: string) => {
+    setBusyPlayerId(poppoId);
+    try {
+      const res = await deleteAdminSlotPlayer(token, poppoId);
+      onSyncAdminData(res.adminData);
+      setConfirmDeletePlayerId(null);
+      if (expandedPlayerId === poppoId) {
+        setExpandedPlayerId(null);
+      }
+      onToast(res.message);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Could not delete player profile");
+    } finally {
+      setBusyPlayerId(null);
+    }
   };
 
   const handleSnapshotTop3Archive = async () => {
@@ -698,6 +734,38 @@ export function AdminSlotManagerTab({
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         <span>Reject</span>
+                      </button>
+                    )}
+
+                    {confirmDeleteRedeemId === rec.redemptionId ? (
+                      <div className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-2 py-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteRedemption(rec.redemptionId)}
+                          className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                        >
+                          {isBusy ? "Deleting..." : "Confirm Delete"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteRedeemId(null)}
+                          className="rounded-lg px-2 py-1 text-[11px] font-bold text-stone-600 hover:bg-stone-200/70"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteRedeemId(rec.redemptionId)}
+                        title="Permanently delete from Admin Panel & Google Sheet"
+                        className="inline-flex items-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-bold text-stone-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete</span>
                       </button>
                     )}
                   </div>
@@ -1225,6 +1293,50 @@ export function AdminSlotManagerTab({
                             </button>
                           </div>
                         </div>
+                      </div>
+
+                      {/* Permanent Delete Player (Two-Way Sheet Sync) */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/90 bg-rose-50/70 px-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold text-rose-900">
+                            Delete Player Permanently (Admin Panel &amp; Google Sheet)
+                          </p>
+                          <p className="text-[11px] text-rose-700/90">
+                            Removes <strong>{p.name}</strong> ({p.poppoId}) and today&apos;s ranking logs from both portal and Google Sheet.
+                          </p>
+                        </div>
+
+                        {confirmDeletePlayerId === p.poppoId ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleDeletePlayer(p.poppoId)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>{busy ? "Deleting..." : "Confirm Permanent Delete"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setConfirmDeletePlayerId(null)}
+                              className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDeletePlayerId(p.poppoId)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Delete Player</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

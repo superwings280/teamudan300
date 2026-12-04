@@ -182,6 +182,32 @@ export interface AdminDashboardData {
   publicData: PublicPortalData;
 }
 
+export interface SheetSyncTombstones {
+  profiles: Record<string, number>;
+  nocRequests: Record<string, number>;
+  feedback: Record<string, number>;
+  redemptions: Record<string, number>;
+}
+
+export interface SheetSyncSnapshot {
+  initialized: boolean;
+  syncedAtIso: string;
+  settings: Record<string, string>;
+  nocPolicyJson: string;
+  profileIds: string[];
+  nocRequestIds: string[];
+  feedbackIds: string[];
+  redemptionIds: string[];
+  archiveIds: string[];
+  nocRequestBaselines: Record<
+    string,
+    { status: string; admin_note: string; certificate_no: string }
+  >;
+  feedbackBaselines: Record<string, { status: string; admin_note: string }>;
+  redemptionBaselines: Record<string, { status: string; adminNote: string }>;
+  deletedTombstones: SheetSyncTombstones;
+}
+
 export interface StoredPortalDatabase {
   config: PortalConfig;
   nocPolicy: NocPolicyTier[];
@@ -192,4 +218,5 @@ export interface StoredPortalDatabase {
   faqs: FaqItem[];
   translations: TranslationsMap;
   slotData?: SlotDatabaseSlice;
+  sheetSyncSnapshot?: SheetSyncSnapshot;
 }
