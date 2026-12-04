@@ -122,7 +122,7 @@
       "message": "Loved how transparent the weekly payout breakdown and Digital NOC certificate tracking are. Manager response time has been super quick.",
       "status": "NEW",
       "admin_note": "",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904480",
@@ -136,7 +136,7 @@
       "message": "Please add a weekend evening PK tournament bracket for acoustic singers—our live rooms get the highest gift engagement between 8 PM and 11 PM.",
       "status": "REVIEWED",
       "admin_note": "Added to December PK schedule review.",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904419",
@@ -150,7 +150,7 @@
       "message": "Need lighting calibration tips for dual-screen PK battles on smartphone—my ring light creates slight glare on glasses.",
       "status": "RESOLVED",
       "admin_note": "Shared Host Training Center lighting guide.",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904372",
@@ -164,7 +164,7 @@
       "message": "Direct links to Current Month and Previous Month Records right inside the Command Hub save so much time before weekly audits.",
       "status": "RESOLVED",
       "admin_note": "Implemented in Command Hub quick cards.",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904318",
@@ -178,7 +178,7 @@
       "message": "Late-night PK room matchups sometimes take 10+ minutes to pair—can managers pre-schedule fixed opponent slots?",
       "status": "REVIEWED",
       "admin_note": "Coordinating fixed 10 PM IST PK slots.",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904265",
@@ -192,7 +192,7 @@
       "message": "Best Poppo agency experience so far. Got my first weekly leaderboard bonus credited right on time with full clarity.",
       "status": "RESOLVED",
       "admin_note": "Thanked creator in agency broadcast.",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904210",
@@ -206,7 +206,7 @@
       "message": "Could we get a short Hindi walkthrough video on setting up external condenser mics with Android?",
       "status": "REVIEWED",
       "admin_note": "Queued for Host Training Center update.",
-      "sheet_synced": false
+      "sheet_synced": true
     },
     {
       "feedback_id": "FB-904155",
@@ -220,7 +220,7 @@
       "message": "Adding a monthly top-gifted host spotlight in the Studio Gallery would motivate new creators joining Team Udan.",
       "status": "RESOLVED",
       "admin_note": "Planned for next monthly showcase.",
-      "sheet_synced": false
+      "sheet_synced": true
     }
   ],
   "news": [
@@ -485,7 +485,7 @@
         "lastDailyClaimIso": "2026-11-30T08:15:35.424Z",
         "createdAtIso": "2026-11-25T14:15:35.424Z",
         "updatedAtIso": "2026-11-30T12:15:35.424Z",
-        "sheetSynced": false,
+        "sheetSynced": true,
         "phone": "+91 98765 41021"
       },
       {
@@ -500,7 +500,7 @@
         "lastDailyClaimIso": "2026-11-30T05:15:35.424Z",
         "createdAtIso": "2026-11-26T14:15:35.424Z",
         "updatedAtIso": "2026-11-30T09:15:35.424Z",
-        "sheetSynced": false,
+        "sheetSynced": true,
         "phone": "+91 98204 51982"
       },
       {
@@ -515,7 +515,7 @@
         "lastDailyClaimIso": "2026-11-30T00:15:35.424Z",
         "createdAtIso": "2026-11-27T02:15:35.424Z",
         "updatedAtIso": "2026-11-30T06:15:35.424Z",
-        "sheetSynced": false,
+        "sheetSynced": true,
         "phone": "+91 98765 41209"
       },
       {
@@ -530,8 +530,23 @@
         "lastDailyClaimIso": "2026-11-29T20:15:35.424Z",
         "createdAtIso": "2026-11-28T02:15:35.424Z",
         "updatedAtIso": "2026-11-30T03:15:35.424Z",
-        "sheetSynced": false,
+        "sheetSynced": true,
         "phone": "+91 98112 30944"
+      },
+      {
+        "poppoId": "2932185",
+        "name": "rj delhi",
+        "phone": "9097548916",
+        "dp": "avatar:champagne-crown",
+        "credits": 13232,
+        "poppoCoins": 0,
+        "totalSpins": 32,
+        "totalWonCredits": 452565,
+        "biggestWin": 66667,
+        "lastDailyClaimIso": "2026-12-03T15:02:42.133Z",
+        "createdAtIso": "2026-12-03T15:02:42.133Z",
+        "updatedAtIso": "2026-12-03T15:05:07.204Z",
+        "sheetSynced": true
       }
     ],
     "rankingHistory": [],
@@ -547,7 +562,7 @@
         "requestedAtIso": "2026-11-29T16:15:35.424Z",
         "processedAt": "",
         "adminNote": "Weekly Top-1 Poppo Coin reward withdrawal request.",
-        "sheetSynced": false
+        "sheetSynced": true
       },
       {
         "redemptionId": "RDM-84019",
@@ -560,11 +575,47 @@
         "requestedAtIso": "2026-11-27T14:15:35.424Z",
         "processedAt": "28 Nov 2026, 02:15 pm",
         "adminNote": "Transferred to Poppo Live ID 52881019.",
-        "sheetSynced": false
+        "sheetSynced": true
       }
     ],
     "dailyTop3Archive": [],
-    "sheetProfileBaselines": {},
-    "progressiveJackpotCredits": 250150
+    "sheetProfileBaselines": {
+      "2932185": {
+        "name": "rj delhi",
+        "credits": 13232,
+        "poppoCoins": 0,
+        "dpLabel": "avatar:champagne-crown",
+        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+      },
+      "48291034": {
+        "name": "Aanya Sharma",
+        "credits": 154000,
+        "poppoCoins": 2100,
+        "dpLabel": "avatar:emerald-crest",
+        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+      },
+      "49201844": {
+        "name": "Meera Nair",
+        "credits": 248500,
+        "poppoCoins": 6500,
+        "dpLabel": "avatar:champagne-crown",
+        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+      },
+      "51904412": {
+        "name": "Rohan Verma",
+        "credits": 118500,
+        "poppoCoins": 900,
+        "dpLabel": "avatar:sapphire-mic",
+        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+      },
+      "52881019": {
+        "name": "Kavya Joshi",
+        "credits": 186000,
+        "poppoCoins": 3800,
+        "dpLabel": "avatar:garnet-studio",
+        "syncedAtIso": "2026-12-04T05:25:48.207Z"
+      }
+    },
+    "progressiveJackpotCredits": 250000
   }
 }

@@ -17,68 +17,152 @@ type SoundKey =
   | "coinCascade"
   | "coinReward";
 
+type SynthWave =
+  | "sine"
+  | "triangle"
+  | "bell"
+  | "coin"
+  | "brass"
+  | "bubble"
+  | "drop"
+  | "splash"
+  | "sonar";
+
 interface SynthNote {
   freq: number;
+  endFreq?: number;
   startSec: number;
   durationSec: number;
   gain: number;
-  wave?: "sine" | "triangle" | "bell" | "coin" | "brass";
+  wave?: SynthWave;
 }
 
 const SAMPLE_RATE = 22050;
 
 /**
- * Renders a layered list of harmonic notes into a 16-bit mono PCM WAV Data URL
- * so Howler.js can play rich, zero-latency celebratory effects completely offline.
+ * Deterministic fast PRNG so underwater splash noise renders consistently
+ * with zero runtime overhead and clean spectral texture.
+ */
+function createNoiseGen(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return (state / 0xffffffff) * 2 - 1;
+  };
+}
+
+/**
+ * Renders layered aquatic & celebratory notes into a 16-bit mono PCM WAV Data URL
+ * so Howler.js can play rich, zero-latency underwater fishing SFX completely offline.
  */
 function renderNotesToWavDataUri(notes: SynthNote[], totalDurationSec: number): string {
   const numSamples = Math.max(1, Math.ceil(totalDurationSec * SAMPLE_RATE));
   const mix = new Float32Array(numSamples);
 
-  for (const note of notes) {
+  for (let nIdx = 0; nIdx < notes.length; nIdx++) {
+    const note = notes[nIdx];
     const startIdx = Math.max(0, Math.floor(note.startSec * SAMPLE_RATE));
     const noteSamples = Math.max(1, Math.floor(note.durationSec * SAMPLE_RATE));
     const endIdx = Math.min(numSamples, startIdx + noteSamples);
-    const wave = note.wave || "bell";
-    const attackSamples = Math.max(1, Math.floor(0.012 * SAMPLE_RATE));
+    const wave: SynthWave = note.wave || "bell";
+    const attackSec =
+      wave === "splash" ? 0.025 : wave === "bubble" || wave === "drop" ? 0.004 : 0.011;
+    const attackSamples = Math.max(1, Math.floor(attackSec * SAMPLE_RATE));
+
+    const rand = createNoiseGen(1337 + nIdx * 7919);
+    let lp1 = 0;
+    let lp2 = 0;
+    let phase = 0;
 
     for (let i = startIdx; i < endIdx; i++) {
       const localIdx = i - startIdx;
       const t = localIdx / SAMPLE_RATE;
       const progress = localIdx / noteSamples;
 
-      // Smooth attack & exponential decay envelope
-      const env =
-        localIdx < attackSamples
-          ? localIdx / attackSamples
-          : Math.pow(1 - progress, wave === "coin" ? 3.2 : 1.75);
+      let env = 0;
+      if (localIdx < attackSamples) {
+        env = localIdx / attackSamples;
+      } else if (wave === "coin") {
+        env = Math.pow(1 - progress, 3.1);
+      } else if (wave === "bubble") {
+        env = Math.sin(Math.min(1, progress) * Math.PI) * Math.pow(1 - progress, 0.7);
+      } else if (wave === "drop") {
+        env = Math.pow(1 - progress, 2.35);
+      } else if (wave === "splash") {
+        env = Math.pow(1 - progress, 1.55);
+      } else if (wave === "sonar") {
+        env = Math.pow(1 - progress, 2.0);
+      } else {
+        env = Math.pow(1 - progress, 1.65);
+      }
 
-      const phase = 2 * Math.PI * note.freq * t;
       let sample = 0;
 
-      if (wave === "sine") {
+      if (wave === "bubble") {
+        // Authentic rising underwater bubble pop (rapid upward frequency chirp)
+        const targetFreq = note.endFreq ?? note.freq * 2.35;
+        const instFreq = note.freq + (targetFreq - note.freq) * Math.pow(progress, 1.35);
+        phase += (2 * Math.PI * instFreq) / SAMPLE_RATE;
+        sample = Math.sin(phase) * 0.82 + Math.sin(phase * 2) * 0.18 * (1 - progress);
+      } else if (wave === "drop") {
+        // Tactile aquatic water-drop plop + bright marimba resonance for reel stops
+        const targetFreq = note.endFreq ?? note.freq * 1.48;
+        const chirpProgress = Math.min(1, progress * 2.4);
+        const instFreq = note.freq + (targetFreq - note.freq) * chirpProgress;
+        phase += (2 * Math.PI * instFreq) / SAMPLE_RATE;
+        sample =
+          Math.sin(phase) * 0.68 +
+          Math.sin(phase * 2) * 0.22 * Math.exp(-t * 14) +
+          Math.sin(phase * 3) * 0.1 * Math.exp(-t * 22);
+      } else if (wave === "splash") {
+        // Band-shaped ocean water splash / wave swoosh using dual-pole lowpass noise + subtle shimmer
+        const white = rand();
+        const cutoff = Math.min(
+          0.42,
+          Math.max(0.03, (note.freq / (SAMPLE_RATE * 0.5)) * (1.2 - progress * 0.75))
+        );
+        lp1 += cutoff * (white - lp1);
+        lp2 += cutoff * 0.85 * (lp1 - lp2);
+        // Subtle foam sparkle modulation
+        const foam = (lp1 - lp2) * 2.4;
+        sample = (lp2 * 0.62 + foam * 0.55) * 1.35;
+      } else if (wave === "sonar") {
+        // Deep luminous reef sonar ping with harmonic shimmer
+        const p = 2 * Math.PI * note.freq * t;
+        sample =
+          Math.sin(p) * 0.72 +
+          Math.sin(p * 2.0) * 0.18 * Math.exp(-t * 7) +
+          Math.sin(p * 3.01) * 0.1 * Math.exp(-t * 11);
+      } else if (wave === "sine") {
+        const instFreq = note.endFreq
+          ? note.freq + (note.endFreq - note.freq) * progress
+          : note.freq;
+        phase += (2 * Math.PI * instFreq) / SAMPLE_RATE;
         sample = Math.sin(phase);
       } else if (wave === "triangle") {
-        sample = (2 / Math.PI) * Math.asin(Math.sin(phase));
+        const p = 2 * Math.PI * note.freq * t;
+        sample = (2 / Math.PI) * Math.asin(Math.sin(p));
       } else if (wave === "bell") {
-        // Warm studio chime: fundamental + octave shimmer + crisp 3rd partial
+        const p = 2 * Math.PI * note.freq * t;
         sample =
-          Math.sin(phase) * 0.62 +
-          Math.sin(phase * 2) * 0.25 * Math.exp(-t * 5.5) +
-          Math.sin(phase * 3) * 0.13 * Math.exp(-t * 9.0);
+          Math.sin(p) * 0.6 +
+          Math.sin(p * 2) * 0.26 * Math.exp(-t * 5.2) +
+          Math.sin(p * 3) * 0.14 * Math.exp(-t * 8.8);
       } else if (wave === "brass") {
-        // Celebratory warm fanfare harmonic blend
+        // Warm celebratory horn harmonic blend with gentle shimmer
+        const p = 2 * Math.PI * note.freq * t;
         sample =
-          Math.sin(phase) * 0.54 +
-          Math.sin(phase * 2) * 0.28 +
-          Math.sin(phase * 3) * 0.12 +
-          Math.sin(phase * 4) * 0.06;
+          Math.sin(p) * 0.52 +
+          Math.sin(p * 2) * 0.28 +
+          Math.sin(p * 3) * 0.13 +
+          Math.sin(p * 4) * 0.07;
       } else if (wave === "coin") {
-        // Crisp metallic gold coin ring (high inharmonic shimmer)
+        // Crisp metallic gold coin ring (bright inharmonic shimmer)
+        const p = 2 * Math.PI * note.freq * t;
         sample =
-          Math.sin(phase) * 0.55 +
-          Math.sin(phase * 2.41) * 0.3 * Math.exp(-t * 14) +
-          Math.sin(phase * 3.87) * 0.15 * Math.exp(-t * 20);
+          Math.sin(p) * 0.54 +
+          Math.sin(p * 2.41) * 0.31 * Math.exp(-t * 13) +
+          Math.sin(p * 3.87) * 0.15 * Math.exp(-t * 19);
       }
 
       mix[i] += sample * env * note.gain;
@@ -100,25 +184,24 @@ function renderNotesToWavDataUri(notes: SynthNote[], totalDurationSec: number): 
   view.setUint32(4, 36 + dataBytes, true);
   writeAscii(8, "WAVE");
   writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // Mono
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, SAMPLE_RATE, true);
-  view.setUint32(28, SAMPLE_RATE * 2, true); // Byte rate
-  view.setUint16(32, 2, true); // Block align
-  view.setUint16(34, 16, true); // Bits per sample
+  view.setUint32(28, SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(36, "data");
   view.setUint32(40, dataBytes, true);
 
   let offset = 44;
   for (let i = 0; i < numSamples; i++) {
-    const limited = Math.tanh(mix[i] * 1.15);
+    const limited = Math.tanh(mix[i] * 1.18);
     const int16 = Math.max(-32768, Math.min(32767, Math.round(limited * 32767)));
     view.setInt16(offset, int16, true);
     offset += 2;
   }
 
-  // Convert ArrayBuffer to base64 Data URI
   const bytes = new Uint8Array(buffer);
   let binary = "";
   const chunkSize = 0x8000;
@@ -137,169 +220,230 @@ function buildCelebratoryBank(): Record<SoundKey, Howl> {
       preload: true,
     });
 
-  // Celebratory gold coin shower sequence helper
-  const coinShowerNotes = (startSec: number, count: number, spacing: number): SynthNote[] => {
-    const pitches = [2093, 2349.32, 2637.02, 3135.96, 2793.83, 3520];
+  // Sparkling gold coin waterfall sequence
+  const coinShowerNotes = (
+    startSec: number,
+    count: number,
+    spacing: number,
+    gain = 0.2
+  ): SynthNote[] => {
+    const pitches = [2093, 2349.32, 2637.02, 3135.96, 2793.83, 3520, 3951.07];
     return Array.from({ length: count }, (_, idx) => ({
       freq: pitches[idx % pitches.length],
       startSec: startSec + idx * spacing,
       durationSec: 0.19,
-      gain: 0.18,
+      gain,
       wave: "coin" as const,
     }));
   };
 
+  // Rising underwater ocean bubble stream
+  const bubbleStreamNotes = (
+    startSec: number,
+    count: number,
+    spacing: number,
+    baseFreq = 320
+  ): SynthNote[] =>
+    Array.from({ length: count }, (_, idx) => {
+      const f = baseFreq + (idx % 4) * 95 + idx * 24;
+      return {
+        freq: f,
+        endFreq: f * 2.2,
+        startSec: startSec + idx * spacing,
+        durationSec: 0.085,
+        gain: 0.22,
+        wave: "bubble" as const,
+      };
+    });
+
   return {
+    // Aquatic fishing cast: water splash plunge + effervescent rising bubbles
     spinLaunch: makeHowl(
       [
-        { freq: 330, startSec: 0, durationSec: 0.1, gain: 0.28, wave: "sine" },
-        { freq: 493.88, startSec: 0.045, durationSec: 0.12, gain: 0.24, wave: "bell" },
+        { freq: 1850, startSec: 0, durationSec: 0.22, gain: 0.24, wave: "splash" },
+        { freq: 270, endFreq: 680, startSec: 0.02, durationSec: 0.095, gain: 0.28, wave: "bubble" },
+        { freq: 380, endFreq: 920, startSec: 0.075, durationSec: 0.095, gain: 0.26, wave: "bubble" },
+        { freq: 523.25, startSec: 0.11, durationSec: 0.14, gain: 0.2, wave: "bell" },
       ],
-      0.2,
-      0.42
-    ),
-
-    reelLock0: makeHowl(
-      [{ freq: 392.0, startSec: 0, durationSec: 0.12, gain: 0.34, wave: "bell" }],
-      0.16,
-      0.42
-    ),
-    reelLock1: makeHowl(
-      [{ freq: 440.0, startSec: 0, durationSec: 0.12, gain: 0.34, wave: "bell" }],
-      0.16,
-      0.42
-    ),
-    reelLock2: makeHowl(
-      [{ freq: 493.88, startSec: 0, durationSec: 0.12, gain: 0.34, wave: "bell" }],
-      0.16,
-      0.44
-    ),
-    reelLock3: makeHowl(
-      [{ freq: 587.33, startSec: 0, durationSec: 0.14, gain: 0.36, wave: "bell" }],
-      0.18,
-      0.45
-    ),
-    reelLock4: makeHowl(
-      [{ freq: 659.25, startSec: 0, durationSec: 0.16, gain: 0.4, wave: "bell" }],
-      0.2,
+      0.27,
       0.48
     ),
 
-    // Rising bioluminescent tension shimmer for near-miss Reels 4 & 5
-    anticipation: makeHowl(
+    // Crisp ascending water-drop plops as each of the 5 reels locks in
+    reelLock0: makeHowl(
       [
-        { freq: 587.33, startSec: 0, durationSec: 0.18, gain: 0.24, wave: "bell" },
-        { freq: 659.25, startSec: 0.12, durationSec: 0.18, gain: 0.26, wave: "bell" },
-        { freq: 783.99, startSec: 0.24, durationSec: 0.22, gain: 0.28, wave: "bell" },
-        { freq: 880.0, startSec: 0.36, durationSec: 0.26, gain: 0.3, wave: "bell" },
-        { freq: 1046.5, startSec: 0.48, durationSec: 0.32, gain: 0.32, wave: "coin" },
+        { freq: 295, endFreq: 440, startSec: 0, durationSec: 0.11, gain: 0.36, wave: "drop" },
+        { freq: 1100, startSec: 0, durationSec: 0.06, gain: 0.1, wave: "splash" },
       ],
-      0.85,
+      0.15,
+      0.46
+    ),
+    reelLock1: makeHowl(
+      [
+        { freq: 340, endFreq: 510, startSec: 0, durationSec: 0.11, gain: 0.36, wave: "drop" },
+        { freq: 1200, startSec: 0, durationSec: 0.06, gain: 0.1, wave: "splash" },
+      ],
+      0.15,
+      0.46
+    ),
+    reelLock2: makeHowl(
+      [
+        { freq: 392, endFreq: 587.33, startSec: 0, durationSec: 0.12, gain: 0.38, wave: "drop" },
+        { freq: 1320, startSec: 0, durationSec: 0.065, gain: 0.11, wave: "splash" },
+      ],
+      0.16,
+      0.48
+    ),
+    reelLock3: makeHowl(
+      [
+        { freq: 440, endFreq: 659.25, startSec: 0, durationSec: 0.13, gain: 0.4, wave: "drop" },
+        { freq: 1450, startSec: 0, durationSec: 0.07, gain: 0.12, wave: "splash" },
+      ],
+      0.17,
+      0.5
+    ),
+    reelLock4: makeHowl(
+      [
+        { freq: 523.25, endFreq: 783.99, startSec: 0, durationSec: 0.15, gain: 0.42, wave: "drop" },
+        { freq: 783.99, startSec: 0.03, durationSec: 0.13, gain: 0.22, wave: "bell" },
+        { freq: 1600, startSec: 0, durationSec: 0.08, gain: 0.13, wave: "splash" },
+      ],
+      0.2,
       0.52
     ),
 
-    // Sparkling treasure chest Lucky Drop fanfare
+    // Deep underwater sonar ping + accelerating rising bubble stream for bonus anticipation
+    anticipation: makeHowl(
+      [
+        { freq: 880, startSec: 0, durationSec: 0.34, gain: 0.3, wave: "sonar" },
+        { freq: 1046.5, startSec: 0.32, durationSec: 0.38, gain: 0.32, wave: "sonar" },
+        { freq: 1318.51, startSec: 0.62, durationSec: 0.32, gain: 0.34, wave: "sonar" },
+        ...bubbleStreamNotes(0.06, 7, 0.11, 340),
+        { freq: 1900, startSec: 0.1, durationSec: 0.72, gain: 0.12, wave: "splash" },
+      ],
+      0.96,
+      0.56
+    ),
+
+    // Sunken treasure chest & daily 1L gift claim: aquatic splash + effervescent bubbles + golden coins
     luckyDrop: makeHowl(
       [
-        { freq: 659.25, startSec: 0, durationSec: 0.16, gain: 0.32, wave: "bell" },
-        { freq: 783.99, startSec: 0.08, durationSec: 0.18, gain: 0.34, wave: "bell" },
-        { freq: 1046.5, startSec: 0.16, durationSec: 0.26, gain: 0.38, wave: "bell" },
-        { freq: 1318.51, startSec: 0.24, durationSec: 0.38, gain: 0.36, wave: "bell" },
-        ...coinShowerNotes(0.18, 6, 0.08),
+        { freq: 2100, startSec: 0, durationSec: 0.28, gain: 0.24, wave: "splash" },
+        ...bubbleStreamNotes(0.03, 5, 0.065, 380),
+        { freq: 659.25, startSec: 0.08, durationSec: 0.18, gain: 0.32, wave: "bell" },
+        { freq: 783.99, startSec: 0.16, durationSec: 0.2, gain: 0.34, wave: "bell" },
+        { freq: 1046.5, startSec: 0.24, durationSec: 0.28, gain: 0.38, wave: "bell" },
+        { freq: 1318.51, startSec: 0.32, durationSec: 0.42, gain: 0.36, wave: "bell" },
+        ...coinShowerNotes(0.24, 7, 0.075, 0.2),
       ],
-      0.9,
-      0.62
+      0.98,
+      0.66
     ),
 
+    // Crisp standard catch chime with playful aquatic bubble sparkle
     normalWin: makeHowl(
       [
-        { freq: 523.25, startSec: 0, durationSec: 0.22, gain: 0.32, wave: "bell" },
-        { freq: 659.25, startSec: 0.09, durationSec: 0.24, gain: 0.34, wave: "bell" },
-        { freq: 783.99, startSec: 0.18, durationSec: 0.34, gain: 0.38, wave: "bell" },
-        { freq: 1046.5, startSec: 0.27, durationSec: 0.42, gain: 0.3, wave: "bell" },
+        { freq: 420, endFreq: 960, startSec: 0, durationSec: 0.09, gain: 0.24, wave: "bubble" },
+        { freq: 523.25, startSec: 0.02, durationSec: 0.2, gain: 0.32, wave: "bell" },
+        { freq: 659.25, startSec: 0.1, durationSec: 0.22, gain: 0.34, wave: "bell" },
+        { freq: 783.99, startSec: 0.18, durationSec: 0.32, gain: 0.38, wave: "bell" },
+        { freq: 1046.5, startSec: 0.27, durationSec: 0.4, gain: 0.32, wave: "bell" },
+        ...coinShowerNotes(0.22, 3, 0.09, 0.16),
       ],
-      0.75,
-      0.55
+      0.78,
+      0.58
     ),
 
-    // Short celebratory BIG WIN fanfare (~1.55s) with bright chord + coin sparkles
+    // BIG CATCH fanfare (~1.65s): leaping fish splash + upbeat ocean brass + sparkling coin shower
     bigWin: makeHowl(
       [
-        // Warm champagne bass foundation
-        { freq: 261.63, startSec: 0, durationSec: 0.9, gain: 0.24, wave: "brass" },
-        { freq: 329.63, startSec: 0.12, durationSec: 0.85, gain: 0.2, wave: "brass" },
-        // Ascending celebratory trumpet-chime arpeggio
-        { freq: 523.25, startSec: 0, durationSec: 0.24, gain: 0.32, wave: "brass" },
-        { freq: 659.25, startSec: 0.1, durationSec: 0.24, gain: 0.34, wave: "brass" },
-        { freq: 783.99, startSec: 0.2, durationSec: 0.28, gain: 0.36, wave: "brass" },
-        { freq: 1046.5, startSec: 0.32, durationSec: 0.72, gain: 0.42, wave: "bell" },
-        { freq: 1318.51, startSec: 0.42, durationSec: 0.68, gain: 0.34, wave: "bell" },
-        // Crisp gold coin burst
-        ...coinShowerNotes(0.45, 7, 0.11),
+        { freq: 2400, startSec: 0, durationSec: 0.36, gain: 0.28, wave: "splash" },
+        ...bubbleStreamNotes(0.04, 6, 0.07, 360),
+        { freq: 261.63, startSec: 0.06, durationSec: 0.9, gain: 0.24, wave: "brass" },
+        { freq: 329.63, startSec: 0.16, durationSec: 0.85, gain: 0.2, wave: "brass" },
+        { freq: 523.25, startSec: 0.06, durationSec: 0.22, gain: 0.34, wave: "brass" },
+        { freq: 659.25, startSec: 0.16, durationSec: 0.22, gain: 0.36, wave: "brass" },
+        { freq: 783.99, startSec: 0.26, durationSec: 0.26, gain: 0.38, wave: "brass" },
+        { freq: 1046.5, startSec: 0.38, durationSec: 0.72, gain: 0.42, wave: "bell" },
+        { freq: 1318.51, startSec: 0.48, durationSec: 0.68, gain: 0.34, wave: "bell" },
+        ...coinShowerNotes(0.45, 9, 0.095, 0.22),
       ],
-      1.55,
-      0.7
-    ),
-
-    // Grand celebratory MEGA WIN fanfare (~2.05s) with dual cadence + cascading coins
-    megaWin: makeHowl(
-      [
-        { freq: 261.63, startSec: 0, durationSec: 0.6, gain: 0.24, wave: "brass" },
-        { freq: 349.23, startSec: 0.52, durationSec: 0.55, gain: 0.24, wave: "brass" },
-        { freq: 392.0, startSec: 0.92, durationSec: 0.95, gain: 0.28, wave: "brass" },
-        // Rising brass + chime fanfare
-        { freq: 523.25, startSec: 0, durationSec: 0.2, gain: 0.32, wave: "brass" },
-        { freq: 659.25, startSec: 0.09, durationSec: 0.2, gain: 0.34, wave: "brass" },
-        { freq: 783.99, startSec: 0.18, durationSec: 0.24, gain: 0.36, wave: "brass" },
-        { freq: 1046.5, startSec: 0.28, durationSec: 0.36, gain: 0.38, wave: "bell" },
-        { freq: 987.77, startSec: 0.52, durationSec: 0.22, gain: 0.32, wave: "brass" },
-        { freq: 1174.66, startSec: 0.68, durationSec: 0.28, gain: 0.36, wave: "brass" },
-        { freq: 1318.51, startSec: 0.88, durationSec: 0.85, gain: 0.4, wave: "bell" },
-        { freq: 1567.98, startSec: 0.98, durationSec: 0.85, gain: 0.38, wave: "bell" },
-        ...coinShowerNotes(0.55, 11, 0.1),
-      ],
-      2.05,
+      1.65,
       0.74
     ),
 
-    // Royal JACKPOT fanfare (~2.45s) with triumphant chord crescendo & coin waterfall
-    jackpotWin: makeHowl(
+    // TSUNAMI MEGA fanfare (~2.15s): crashing tidal wave swell + soaring dual cadence + dense coin surge
+    megaWin: makeHowl(
       [
-        // Deep royal brass chords
-        { freq: 196.0, startSec: 0, durationSec: 0.55, gain: 0.22, wave: "brass" },
-        { freq: 261.63, startSec: 0.48, durationSec: 0.65, gain: 0.24, wave: "brass" },
-        { freq: 329.63, startSec: 1.05, durationSec: 1.25, gain: 0.24, wave: "brass" },
-        { freq: 392.0, startSec: 1.05, durationSec: 1.25, gain: 0.24, wave: "brass" },
-        // Triumphant studio melody
-        { freq: 523.25, startSec: 0, durationSec: 0.18, gain: 0.34, wave: "brass" },
-        { freq: 659.25, startSec: 0.12, durationSec: 0.18, gain: 0.34, wave: "brass" },
-        { freq: 783.99, startSec: 0.24, durationSec: 0.22, gain: 0.36, wave: "brass" },
-        { freq: 1046.5, startSec: 0.38, durationSec: 0.34, gain: 0.4, wave: "bell" },
-        { freq: 880.0, startSec: 0.62, durationSec: 0.2, gain: 0.34, wave: "brass" },
-        { freq: 1046.5, startSec: 0.78, durationSec: 0.22, gain: 0.36, wave: "brass" },
-        { freq: 1318.51, startSec: 0.95, durationSec: 0.3, gain: 0.4, wave: "bell" },
-        // Sparkling final chord shimmer
-        { freq: 1046.5, startSec: 1.12, durationSec: 1.15, gain: 0.32, wave: "bell" },
-        { freq: 1318.51, startSec: 1.16, durationSec: 1.12, gain: 0.32, wave: "bell" },
-        { freq: 1567.98, startSec: 1.22, durationSec: 1.08, gain: 0.34, wave: "bell" },
-        { freq: 2093.0, startSec: 1.3, durationSec: 1.0, gain: 0.28, wave: "bell" },
-        ...coinShowerNotes(0.65, 14, 0.1),
+        { freq: 2600, startSec: 0, durationSec: 0.58, gain: 0.34, wave: "splash" },
+        { freq: 1800, startSec: 0.55, durationSec: 0.55, gain: 0.24, wave: "splash" },
+        ...bubbleStreamNotes(0.05, 8, 0.075, 310),
+        { freq: 261.63, startSec: 0.05, durationSec: 0.6, gain: 0.25, wave: "brass" },
+        { freq: 349.23, startSec: 0.55, durationSec: 0.55, gain: 0.26, wave: "brass" },
+        { freq: 392.0, startSec: 0.96, durationSec: 1.0, gain: 0.3, wave: "brass" },
+        { freq: 523.25, startSec: 0.06, durationSec: 0.2, gain: 0.34, wave: "brass" },
+        { freq: 659.25, startSec: 0.15, durationSec: 0.2, gain: 0.36, wave: "brass" },
+        { freq: 783.99, startSec: 0.24, durationSec: 0.24, gain: 0.38, wave: "brass" },
+        { freq: 1046.5, startSec: 0.34, durationSec: 0.36, gain: 0.4, wave: "bell" },
+        { freq: 987.77, startSec: 0.58, durationSec: 0.22, gain: 0.34, wave: "brass" },
+        { freq: 1174.66, startSec: 0.74, durationSec: 0.28, gain: 0.38, wave: "brass" },
+        { freq: 1318.51, startSec: 0.94, durationSec: 0.88, gain: 0.42, wave: "bell" },
+        { freq: 1567.98, startSec: 1.04, durationSec: 0.88, gain: 0.4, wave: "bell" },
+        ...coinShowerNotes(0.58, 13, 0.095, 0.22),
       ],
-      2.45,
+      2.15,
       0.78
     ),
 
-    // Short celebratory metallic coin cascade for roll-up & BigWinCelebration accent
-    coinCascade: makeHowl(coinShowerNotes(0, 6, 0.085), 0.78, 0.5),
+    // TREASURE KING JACKPOT fanfare (~2.65s): royal ocean swell + triumphant brass crescendo + grand coin waterfall
+    jackpotWin: makeHowl(
+      [
+        { freq: 2900, startSec: 0, durationSec: 0.65, gain: 0.34, wave: "splash" },
+        { freq: 2100, startSec: 0.85, durationSec: 0.7, gain: 0.22, wave: "splash" },
+        ...bubbleStreamNotes(0.03, 10, 0.08, 300),
+        // Royal deep brass chord progression
+        { freq: 196.0, startSec: 0.04, durationSec: 0.58, gain: 0.24, wave: "brass" },
+        { freq: 261.63, startSec: 0.52, durationSec: 0.65, gain: 0.26, wave: "brass" },
+        { freq: 329.63, startSec: 1.1, durationSec: 1.35, gain: 0.26, wave: "brass" },
+        { freq: 392.0, startSec: 1.1, durationSec: 1.35, gain: 0.26, wave: "brass" },
+        // Triumphant crown fanfare
+        { freq: 523.25, startSec: 0.04, durationSec: 0.18, gain: 0.36, wave: "brass" },
+        { freq: 659.25, startSec: 0.16, durationSec: 0.18, gain: 0.36, wave: "brass" },
+        { freq: 783.99, startSec: 0.28, durationSec: 0.22, gain: 0.38, wave: "brass" },
+        { freq: 1046.5, startSec: 0.42, durationSec: 0.34, gain: 0.42, wave: "bell" },
+        { freq: 880.0, startSec: 0.66, durationSec: 0.2, gain: 0.36, wave: "brass" },
+        { freq: 1046.5, startSec: 0.82, durationSec: 0.22, gain: 0.38, wave: "brass" },
+        { freq: 1318.51, startSec: 0.98, durationSec: 0.32, gain: 0.42, wave: "bell" },
+        // Radiant final royal chord shimmer
+        { freq: 1046.5, startSec: 1.16, durationSec: 1.25, gain: 0.34, wave: "bell" },
+        { freq: 1318.51, startSec: 1.2, durationSec: 1.22, gain: 0.34, wave: "bell" },
+        { freq: 1567.98, startSec: 1.26, durationSec: 1.18, gain: 0.36, wave: "bell" },
+        { freq: 2093.0, startSec: 1.34, durationSec: 1.1, gain: 0.3, wave: "bell" },
+        ...coinShowerNotes(0.68, 17, 0.095, 0.23),
+      ],
+      2.65,
+      0.82
+    ),
+
+    // Crisp metallic coin cascade with light water bubbles for celebration roll-up
+    coinCascade: makeHowl(
+      [
+        ...bubbleStreamNotes(0, 3, 0.11, 440),
+        ...coinShowerNotes(0.02, 7, 0.08, 0.21),
+      ],
+      0.85,
+      0.54
+    ),
 
     coinReward: makeHowl(
       [
-        { freq: 880, startSec: 0, durationSec: 0.15, gain: 0.32, wave: "coin" },
-        { freq: 1174.66, startSec: 0.085, durationSec: 0.24, gain: 0.36, wave: "bell" },
-        { freq: 1760, startSec: 0.16, durationSec: 0.28, gain: 0.26, wave: "coin" },
+        { freq: 440, endFreq: 980, startSec: 0, durationSec: 0.08, gain: 0.22, wave: "bubble" },
+        { freq: 880, startSec: 0.02, durationSec: 0.15, gain: 0.32, wave: "coin" },
+        { freq: 1174.66, startSec: 0.1, durationSec: 0.24, gain: 0.36, wave: "bell" },
+        { freq: 1760, startSec: 0.18, durationSec: 0.28, gain: 0.28, wave: "coin" },
       ],
-      0.5,
-      0.55
+      0.54,
+      0.58
     ),
   };
 }

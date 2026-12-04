@@ -98,6 +98,26 @@ function sanitizeSlotProfileForClient(profile: SlotPlayerProfile): SlotPlayerPro
   return clean;
 }
 
+const VALID_SCRYPT_HASH_RE = /^scrypt:[a-f0-9]{16,128}:[a-f0-9]{32,256}$/i;
+
+/**
+ * Serializes a SlotPlayerProfile strictly for the allowlisted Google Apps Script Sheet sync.
+ * Includes the salted scrypt `pinHash` (NEVER plaintext) so returning players can log in
+ * seamlessly even after Render free-tier restarts. Never sent to any browser/admin API response.
+ */
+function serializeSlotProfileForSheet(
+  profile: SlotPlayerProfile
+): SlotPlayerProfile & { pinHash: string } {
+  const safe = sanitizeSlotProfileForClient(profile);
+  return {
+    ...safe,
+    pinHash:
+      typeof profile.passwordHash === "string" && VALID_SCRYPT_HASH_RE.test(profile.passwordHash)
+        ? profile.passwordHash
+        : "",
+  };
+}
+
 function parseCookieHeader(header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
@@ -354,10 +374,10 @@ async function forwardToGoogleSheetWebhook(
   try {
     const response = await fetch(webhookUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(payload),
       redirect: "follow",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) {
       return { ok: false, error: `Google Sheet responded with HTTP ${response.status}` };
@@ -382,6 +402,8 @@ async function forwardToGoogleSheetWebhook(
 
 const SHEET_SYNC_INTERVAL_MS = 20_000;
 const DEFAULT_LINKED_SHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
+const DEFAULT_SHEET_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbzcal0_2cj6NcKVjAQIQPUooZcKoEbIcMA9UspPIaoe5SrpKGYBmqCfxfPPn0xgtULsjw/exec";
 
 const sheetSyncState = {
   inFlight: false,
@@ -397,6 +419,7 @@ function getEffectiveSheetWebhookUrl(db: StoredPortalDatabase): string {
   if (configured && isValidAppsScriptWebhookUrl(configured)) return configured;
   const envUrl = String(process.env.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
   if (envUrl && isValidAppsScriptWebhookUrl(envUrl)) return envUrl;
+  if (isValidAppsScriptWebhookUrl(DEFAULT_SHEET_WEBHOOK_URL)) return DEFAULT_SHEET_WEBHOOK_URL;
   return "";
 }
 
@@ -688,6 +711,9 @@ function applyPulledSheetState(
       );
 
       // Restore permanent profiles from Google Sheet (critical after Render free-tier cold starts!)
+      const rawPinHash = String(rawProf.pinHash || rawProf.passwordHash || "").trim();
+      const validSheetPinHash = VALID_SCRYPT_HASH_RE.test(rawPinHash) ? rawPinHash : undefined;
+
       if (!profile) {
         const restoredName = String(rawProf.name || "").trim().slice(0, 48) || `Player ${poppoId}`;
         const restoredPhone = String(rawProf.phone || "").trim().slice(0, 24);
@@ -708,6 +734,7 @@ function applyPulledSheetState(
           name: restoredName,
           phone: restoredPhone,
           dp: restoredDp,
+          ...(validSheetPinHash ? { passwordHash: validSheetPinHash } : {}),
           credits: restoredCredits,
           poppoCoins: restoredCoins,
           totalSpins: Math.max(0, Math.round(Number(rawProf.totalSpins || 0) || 0)),
@@ -731,6 +758,11 @@ function applyPulledSheetState(
 
       let profileChanged = false;
       let identityChanged = false;
+
+      if (!profile.passwordHash && validSheetPinHash) {
+        profile.passwordHash = validSheetPinHash;
+        profileChanged = true;
+      }
 
       // Wallet Credits & Poppo Coins: apply ONLY when edited away from last-synced baseline
       if (base) {
@@ -865,7 +897,7 @@ async function runBidirectionalSheetSync(): Promise<{
       settings: buildExportablePortalSettings(db),
       nocPolicy: db.nocPolicy,
       nocRequests: db.nocRequests,
-      profiles: slotData.profiles.map(sanitizeSlotProfileForClient),
+      profiles: slotData.profiles.map(serializeSlotProfileForSheet),
       rankingHistory: slotData.rankingHistory,
       dailyTop3Archive: slotData.dailyTop3Archive || [],
       redemptions: slotData.redemptions,
@@ -2339,15 +2371,22 @@ async function startServer(): Promise<void> {
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(created),
-      }).then((sheetRes) => {
-        if (sheetRes.ok) {
-          created.sheetSynced = true;
-          saveDatabase(db);
-        }
+        profile: serializeSlotProfileForSheet(created),
       });
+      if (sheetRes.ok) {
+        created.sheetSynced = true;
+        if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+        slotData.sheetProfileBaselines[created.poppoId] = {
+          name: created.name,
+          credits: created.credits,
+          poppoCoins: created.poppoCoins,
+          dpLabel: getProfileDpSheetLabel(created.dp),
+          syncedAtIso: created.updatedAtIso,
+        };
+        saveDatabase(db);
+      }
     }
 
     const safeProfile = sanitizeSlotProfileForClient(created);
@@ -2398,9 +2437,14 @@ async function startServer(): Promise<void> {
     let slotData = getSlotSlice(db);
     let profile = findMatchingProfile(slotData.profiles);
 
-    // If Render cold-started before the first 20s Sheet pull, sync once before returning not-found
-    if (!profile && getEffectiveSheetWebhookUrl(db) && sheetSyncState.syncCount === 0) {
-      await runBidirectionalSheetSync();
+    // If profile isn't in memory yet (e.g., Render cold start or newly added in Sheet), pull directly from Sheet
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (!profile && webhookUrl) {
+      const pullRes = await pullFromGoogleSheetWebhook(webhookUrl);
+      if (pullRes.ok && pullRes.data) {
+        applyPulledSheetState(db, pullRes.data);
+        saveDatabase(db);
+      }
       slotData = getSlotSlice(db);
       profile = findMatchingProfile(slotData.profiles);
     }
@@ -2422,7 +2466,7 @@ async function startServer(): Promise<void> {
         return;
       }
     } else {
-      // Legacy or Sheet-restored profile: verify ownership via registered phone number once, then lock with salted password
+      // Legacy Sheet-restored profile without a saved PIN Hash: verify ownership via phone once, then save hashed PIN to Sheet
       if (!profile.phone) {
         res.status(403).json({
           success: false,
@@ -2435,7 +2479,7 @@ async function startServer(): Promise<void> {
           success: false,
           needsPasswordSetup: true,
           message:
-            "Existing profile found! Confirm your registered Phone Number to set this password and unlock your wallet.",
+            "Existing profile found! Confirm your registered Phone Number once to save your PIN and unlock your wallet.",
         });
         return;
       }
@@ -2450,13 +2494,23 @@ async function startServer(): Promise<void> {
       if (password.length > 64) {
         res.status(400).json({
           success: false,
-          message: "Password must be 4–64 characters.",
+          message: "Password / PIN must be 4–64 characters.",
         });
         return;
       }
       profile.passwordHash = hashPassword(password);
       profile.updatedAtIso = new Date().toISOString();
       saveDatabase(db);
+      if (webhookUrl) {
+        const pinSyncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile: serializeSlotProfileForSheet(profile),
+        });
+        if (pinSyncRes.ok) {
+          profile.sheetSynced = true;
+          saveDatabase(db);
+        }
+      }
     }
 
     const { token } = signPlayerSessionToken(profile.poppoId);
@@ -2543,7 +2597,7 @@ async function startServer(): Promise<void> {
     if (webhookUrl) {
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(profile),
+        profile: serializeSlotProfileForSheet(profile),
       }).then((sheetRes) => {
         if (sheetRes.ok) {
           profile.sheetSynced = true;
@@ -2577,16 +2631,19 @@ async function startServer(): Promise<void> {
     const slotData = getSlotSlice(db);
     const profile = auth.profile;
 
-    const DAY_MS = 24 * 60 * 60 * 1000;
-    const lastMs = Date.parse(profile.lastDailyClaimIso || "");
     const nowMs = Date.now();
-    if (!Number.isNaN(lastMs) && nowMs - lastMs < DAY_MS) {
-      const remainingMs = DAY_MS - (nowMs - lastMs);
+    const todayIstKey = getIstDateKey(nowMs);
+    const lastMs = Date.parse(profile.lastDailyClaimIso || "");
+    const lastClaimIstKey = !Number.isNaN(lastMs) ? getIstDateKey(lastMs) : "";
+    const nextMidnightIso = getNextIstMidnightIso(nowMs);
+
+    if (lastClaimIstKey && lastClaimIstKey === todayIstKey) {
+      const remainingMs = Math.max(0, Date.parse(nextMidnightIso) - nowMs);
       const hrs = Math.floor(remainingMs / 3600000);
       const mins = Math.ceil((remainingMs % 3600000) / 60000);
       res.status(400).json({
         success: false,
-        message: `Daily 1 Lakh reward already claimed. Next free reset in ${hrs}h ${mins}m.`,
+        message: `Today's 1 Lakh Gift is already claimed. Next free 1 Lakh unlocks at 12:00 AM IST (in ${hrs}h ${mins}m).`,
       });
       return;
     }
@@ -2599,15 +2656,22 @@ async function startServer(): Promise<void> {
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(profile),
-      }).then((sheetRes) => {
-        if (sheetRes.ok) {
-          profile.sheetSynced = true;
-          saveDatabase(db);
-        }
+        profile: serializeSlotProfileForSheet(profile),
       });
+      if (sheetRes.ok) {
+        profile.sheetSynced = true;
+        if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+        slotData.sheetProfileBaselines[profile.poppoId] = {
+          name: profile.name,
+          credits: profile.credits,
+          poppoCoins: profile.poppoCoins,
+          dpLabel: getProfileDpSheetLabel(profile.dp),
+          syncedAtIso: profile.updatedAtIso,
+        };
+        saveDatabase(db);
+      }
     }
 
     const leaderboard = buildDailyIstLeaderboard(
@@ -2619,7 +2683,8 @@ async function startServer(): Promise<void> {
     res.json({
       success: true,
       grantedCredits: grant,
-      message: `+${grant.toLocaleString("en-IN")} Free Fun Credits claimed! Next reset in 24 hours.`,
+      nextResetIso: nextMidnightIso,
+      message: `+${grant.toLocaleString("en-IN")} Free Fun Credits claimed! Next 1 Lakh gift unlocks at 12:00 AM IST.`,
       profile: sanitizeSlotProfileForClient(profile),
       leaderboard,
     });
@@ -2688,7 +2753,7 @@ async function startServer(): Promise<void> {
     if (webhookUrl) {
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(profile),
+        profile: serializeSlotProfileForSheet(profile),
       });
     }
 
@@ -2815,7 +2880,7 @@ async function startServer(): Promise<void> {
       });
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(profile),
+        profile: serializeSlotProfileForSheet(profile),
       });
     }
 
@@ -2980,7 +3045,7 @@ async function startServer(): Promise<void> {
     if (webhookUrl) {
       void forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(profile),
+        profile: serializeSlotProfileForSheet(profile),
       }).then((sheetRes) => {
         if (sheetRes.ok) {
           profile.sheetSynced = true;
@@ -3095,8 +3160,8 @@ async function startServer(): Promise<void> {
         ? `Paid to Poppo ID ${record.targetPoppoId}. Balance auto-deducted.`
         : record.adminNote);
 
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
-    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl) {
       const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "updateSlotRedemption",
         redemptionId: record.redemptionId,
@@ -3108,7 +3173,7 @@ async function startServer(): Promise<void> {
       if (profile) {
         const profRes = await forwardToGoogleSheetWebhook(webhookUrl, {
           action: "upsertSlotProfile",
-          profile: sanitizeSlotProfileForClient(profile),
+          profile: serializeSlotProfileForSheet(profile),
         });
         profile.sheetSynced = profRes.ok;
       }
@@ -3143,7 +3208,7 @@ async function startServer(): Promise<void> {
 
     const nowIso = new Date().toISOString();
     let totalAwarded = 0;
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
 
     for (const row of eligible) {
       const profile = slotData.profiles.find((p) => p.poppoId === row.poppoId);
@@ -3152,10 +3217,10 @@ async function startServer(): Promise<void> {
       profile.updatedAtIso = nowIso;
       totalAwarded += row.rewardCoins;
 
-      if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      if (webhookUrl) {
         const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
           action: "upsertSlotProfile",
-          profile: sanitizeSlotProfileForClient(profile),
+          profile: serializeSlotProfileForSheet(profile),
         });
         profile.sheetSynced = syncRes.ok;
       }
@@ -3265,7 +3330,7 @@ async function startServer(): Promise<void> {
     if (webhookUrl) {
       const syncRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(profile),
+        profile: serializeSlotProfileForSheet(profile),
       });
       profile.sheetSynced = syncRes.ok;
       if (syncRes.ok) {
@@ -3367,7 +3432,7 @@ async function startServer(): Promise<void> {
         if (webhookUrl) {
           const pSync = await forwardToGoogleSheetWebhook(webhookUrl, {
             action: "upsertSlotProfile",
-            profile: sanitizeSlotProfileForClient(profile),
+            profile: serializeSlotProfileForSheet(profile),
           });
           profile.sheetSynced = pSync.ok;
           if (pSync.ok && slotData.sheetProfileBaselines) {
@@ -3408,7 +3473,7 @@ async function startServer(): Promise<void> {
     const db = ensureDatabase();
     const slotData = getSlotSlice(db);
     const requestedUrl = String((req.body as { webhookUrl?: string })?.webhookUrl || "").trim();
-    const webhookUrl = requestedUrl || String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    const webhookUrl = requestedUrl || getEffectiveSheetWebhookUrl(db);
 
     if (!webhookUrl) {
       res.status(400).json({
@@ -3440,7 +3505,7 @@ async function startServer(): Promise<void> {
     for (const p of slotData.profiles) {
       const r = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "upsertSlotProfile",
-        profile: sanitizeSlotProfileForClient(p),
+        profile: serializeSlotProfileForSheet(p),
       });
       if (r.ok) {
         p.sheetSynced = true;
@@ -3691,13 +3756,13 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`TEAM UDAN Live Creator Studio running on http://0.0.0.0:${PORT}`);
 
-    // Start 24/7 Server-Side 20-Second Bidirectional Google Sheet Sync Loop
+    // Start 24/7 Server-Side 20-Second Bidirectional Google Sheet Sync Loop (fast initial hydration)
     setTimeout(() => {
       const bootDb = ensureDatabase();
       if (getEffectiveSheetWebhookUrl(bootDb)) {
         void runBidirectionalSheetSync();
       }
-    }, 2500);
+    }, 800);
 
     setInterval(() => {
       const tickDb = ensureDatabase();

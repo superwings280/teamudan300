@@ -470,7 +470,11 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     if (!profile?.lastDailyClaimIso) return 0;
     const lastTs = Date.parse(profile.lastDailyClaimIso);
     if (Number.isNaN(lastTs)) return 0;
-    return Math.max(0, lastTs + 24 * 60 * 60 * 1000 - nowMs);
+    const claimedTodayIst = getIstDateKey(lastTs) === getIstDateKey(nowMs);
+    if (!claimedTodayIst) return 0;
+    const midnightTarget = Date.parse(getNextIstMidnightIso(nowMs));
+    if (Number.isNaN(midnightTarget)) return 0;
+    return Math.max(0, midnightTarget - nowMs);
   }, [profile?.lastDailyClaimIso, nowMs]);
 
   const luckyDropCooldownMs = useMemo(() => {
@@ -727,7 +731,13 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       openOverlayAndPause("profile");
       return;
     }
-    if (!canClaimDaily || claimingDaily) return;
+    if (!canClaimDaily) {
+      onToast(
+        `Daily 1 Lakh Gift unlocks at 12:00 AM IST (${formatCountdown(dailyCooldownMs)} left).`
+      );
+      return;
+    }
+    if (claimingDaily) return;
 
     setClaimingDaily(true);
     try {
@@ -737,10 +747,10 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       if (Array.isArray(res.leaderboard)) {
         setLeaderboard(res.leaderboard);
       }
-      playCoinRewardSound(muted);
+      playLuckyDropSound(muted);
       onToast(res.message);
     } catch (error) {
-      handleSessionExpiredError(error, "Daily reward is on 24h cooldown");
+      handleSessionExpiredError(error, "Daily 1 Lakh gift unlocks at 12:00 AM IST");
     } finally {
       setClaimingDaily(false);
     }
@@ -1157,21 +1167,34 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
 
               <button
                 type="button"
-                disabled={Boolean(profile) && (!canClaimDaily || claimingDaily)}
+                disabled={claimingDaily}
                 onClick={() => void handleClaimDaily()}
                 title={
                   canClaimDaily || !profile
-                    ? `Claim ${formatIndianCredits(config.dailyRewardCredits)} Daily Free Credits`
-                    : `Next 1L Free Reset: ${formatCountdown(dailyCooldownMs)}`
+                    ? `Claim ${formatIndianCredits(config.dailyRewardCredits)} Daily Free Credits (12:00 AM IST Reset)`
+                    : `Next 1,00,000 Free Gift at 12:00 AM IST (${formatCountdown(dailyCooldownMs)})`
                 }
-                aria-label="Daily 1 Lakh Free Credits"
-                className={`flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors sm:w-10 ${
+                aria-label="Daily 1 Lakh Free Credits (12 AM IST)"
+                className={`relative flex h-10 shrink-0 flex-col items-center justify-center rounded-xl border px-2 transition-all sm:min-w-[42px] ${
                   !profile || canClaimDaily
-                    ? "border-[#FDE047]/80 bg-gradient-to-b from-[#F59E0B] to-[#B45309] text-white shadow-sm hover:brightness-110"
-                    : "cursor-not-allowed border-white/15 bg-white/5 text-cyan-100/35"
+                    ? "border-[#FEF08A]/90 bg-gradient-to-b from-[#FBBF24] via-[#F59E0B] to-[#B45309] text-white shadow-[0_0_16px_rgba(251,191,36,0.5),inset_0_1.5px_0_rgba(255,255,255,0.55)] hover:brightness-110"
+                    : "border-cyan-300/25 bg-[#0A1D3D]/85 text-cyan-100/70 hover:border-amber-300/45 hover:text-amber-200"
                 }`}
               >
-                <Gift className="h-4 w-4" />
+                {(!profile || canClaimDaily) && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 flex h-3.5 items-center rounded-full border border-[#FEF08A] bg-[#061830] px-1 text-[8px] leading-none font-black text-[#FEF08A]"
+                  >
+                    1L
+                  </span>
+                )}
+                <Gift className={`h-3.5 w-3.5 ${!profile || canClaimDaily ? "animate-bounce" : ""}`} />
+                {profile && !canClaimDaily && (
+                  <span className="font-mono-tabular mt-0.5 text-[8px] leading-none font-bold text-amber-200/85">
+                    {formatCountdown(dailyCooldownMs).slice(0, 5)}
+                  </span>
+                )}
               </button>
 
               <button
@@ -1504,16 +1527,44 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
               </button>
             </div>
 
-            {/* Right: Sculpted 3D Gold-Cyan SPIN Orb Button */}
+            {/* Right: Glossy Sculpted 3D Aqua-Gold Jewel SPIN Orb Button */}
             <motion.button
-              whileHover={!isSpinning && !isGamePaused ? { scale: 1.04 } : undefined}
-              whileTap={!isSpinning && !isGamePaused ? { scale: 0.94 } : undefined}
+              whileHover={!isSpinning && !isGamePaused ? { scale: 1.06 } : undefined}
+              whileTap={!isSpinning && !isGamePaused ? { scale: 0.92 } : undefined}
               type="button"
               disabled={isSpinning || isGamePaused}
               onClick={() => void triggerSpin()}
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-[3px] border-[#FDE047] bg-gradient-to-b from-[#22D3EE] via-[#0284C7] to-[#0B3B6E] text-xs font-black tracking-wider text-white uppercase shadow-[0_0_26px_rgba(34,211,238,0.6),inset_0_3px_6px_rgba(255,255,255,0.45)] transition-all hover:brightness-110 disabled:opacity-55 sm:h-16 sm:w-16 sm:text-sm"
+              aria-label="Spin Reels"
+              className="group relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#A5F3FC_0%,#22D3EE_28%,#0284C7_62%,#072A57_100%)] text-xs font-black tracking-wider text-white uppercase shadow-[0_0_28px_rgba(34,211,238,0.72),0_8px_20px_-4px_rgba(0,0,0,0.72),inset_0_4px_8px_rgba(255,255,255,0.78),inset_0_-6px_12px_rgba(4,20,54,0.75)] ring-2 ring-[#F59E0B]/60 transition-all hover:brightness-110 disabled:opacity-55 sm:h-16 sm:w-16 sm:text-sm"
             >
-              {isSpinning ? "..." : "SPIN"}
+              {/* Curved Top-Glass Specular Dome Highlight */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1 left-1/2 h-[44%] w-[78%] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/85 via-white/35 to-transparent"
+              />
+              {/* Bottom Rim Bioluminescent Bounce Reflection */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1 left-1/2 h-[20%] w-[58%] -translate-x-1/2 rounded-full bg-gradient-to-t from-[#67E8F9]/65 to-transparent blur-[1px]"
+              />
+              {/* Animated Diagonal Glass Specular Sheen */}
+              {!isSpinning && !isGamePaused && (
+                <motion.span
+                  aria-hidden="true"
+                  initial={{ x: "-140%" }}
+                  animate={{ x: "180%" }}
+                  transition={{
+                    duration: 2.3,
+                    repeat: Infinity,
+                    repeatDelay: 1.6,
+                    ease: "easeInOut",
+                  }}
+                  className="pointer-events-none absolute inset-y-0 w-7 -skew-x-24 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                />
+              )}
+              <span className="relative z-10 drop-shadow-[0_2px_4px_rgba(3,18,46,0.92)]">
+                {isSpinning ? "..." : "SPIN"}
+              </span>
             </motion.button>
           </div>
         </div>

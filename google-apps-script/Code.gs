@@ -79,7 +79,8 @@ var SLOT_PROFILE_HEADERS = [
   "Biggest Win",
   "Last Daily Claim ISO",
   "Created At ISO",
-  "Updated At ISO"
+  "Updated At ISO",
+  "PIN Hash"
 ];
 
 var SLOT_RANKING_HEADERS = [
@@ -214,7 +215,17 @@ function getOrCreateNocRequestsSheet_() {
 }
 
 function getOrCreateSlotProfilesSheet_() {
-  return getOrCreateSheet_(SLOT_PROFILES_SHEET_NAME, SLOT_PROFILE_HEADERS, "#FAF2E4", "#6B4E16");
+  var sheet = getOrCreateSheet_(SLOT_PROFILES_SHEET_NAME, SLOT_PROFILE_HEADERS, "#FAF2E4", "#6B4E16");
+  // Auto-upgrade legacy 12-column SlotProfiles sheet to include column 13 ("PIN Hash")
+  if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < SLOT_PROFILE_HEADERS.length) {
+    var headerCell = sheet.getRange(1, SLOT_PROFILE_HEADERS.length);
+    headerCell
+      .setValue("PIN Hash")
+      .setFontWeight("bold")
+      .setBackground("#FAF2E4")
+      .setFontColor("#6B4E16");
+  }
+  return sheet;
 }
 
 function getOrCreateSlotRankingsSheet_() {
@@ -374,7 +385,8 @@ function readFullState_() {
       biggestWin: Number(r[8] || 0),
       lastDailyClaimIso: String(r[9] || ""),
       createdAtIso: String(r[10] || ""),
-      updatedAtIso: String(r[11] || "")
+      updatedAtIso: String(r[11] || ""),
+      pinHash: String(r[12] || "")
     });
   }
 
@@ -584,13 +596,23 @@ function doPost(e) {
         replaceSheetRows_(getOrCreateNocRequestsSheet_(), NOC_REQUEST_HEADERS, nrRows);
       }
 
-      // 4. SlotProfiles (permanent + Phone Number)
+      // 4. SlotProfiles (permanent + Phone Number + Salted PIN Hash)
       if (Array.isArray(payload.profiles)) {
+        var profSheetSync = getOrCreateSlotProfilesSheet_();
+        var existingProfData = profSheetSync.getDataRange().getValues();
+        var existingPinMap = {};
+        for (var ep = 1; ep < existingProfData.length; ep++) {
+          var epId = String(existingProfData[ep][0] || "");
+          var epHash = String(existingProfData[ep][12] || "");
+          if (epId && epHash) existingPinMap[epId] = epHash;
+        }
         var pRows = [];
         for (var pi = 0; pi < payload.profiles.length; pi++) {
           var prof = payload.profiles[pi];
           var dpVal = String(prof.dp || "");
           if (dpVal.indexOf("data:image/") === 0) dpVal = "Custom Uploaded DP";
+          var profIdStr = String(prof.poppoId || "");
+          var pinHashVal = String(prof.pinHash || existingPinMap[profIdStr] || "");
           pRows.push([
             safeSheetCell_(prof.poppoId),
             safeSheetCell_(prof.name),
@@ -603,10 +625,11 @@ function doPost(e) {
             Number(prof.biggestWin || 0),
             safeSheetCell_(prof.lastDailyClaimIso || ""),
             safeSheetCell_(prof.createdAtIso || ""),
-            safeSheetCell_(prof.updatedAtIso || "")
+            safeSheetCell_(prof.updatedAtIso || ""),
+            safeSheetCell_(pinHashVal)
           ]);
         }
-        replaceSheetRows_(getOrCreateSlotProfilesSheet_(), SLOT_PROFILE_HEADERS, pRows);
+        replaceSheetRows_(profSheetSync, SLOT_PROFILE_HEADERS, pRows);
       }
 
       // 5. SlotRankingHistory (today IST only)
@@ -786,6 +809,17 @@ function doPost(e) {
         dpLabel = "Custom Uploaded DP";
       }
 
+      var pRowsUp = pSheet.getDataRange().getValues();
+      var existingPinHash = "";
+      var existingRowIndex = -1;
+      for (var k = 1; k < pRowsUp.length; k++) {
+        if (String(pRowsUp[k][0]) === String(poppoId)) {
+          existingRowIndex = k;
+          existingPinHash = String(pRowsUp[k][12] || "");
+          break;
+        }
+      }
+
       var rowValues = [
         poppoId,
         safeSheetCell_(prof.name || ""),
@@ -798,15 +832,13 @@ function doPost(e) {
         Number(prof.biggestWin || 0),
         safeSheetCell_(prof.lastDailyClaimIso || ""),
         safeSheetCell_(prof.createdAtIso || new Date().toISOString()),
-        safeSheetCell_(prof.updatedAtIso || new Date().toISOString())
+        safeSheetCell_(prof.updatedAtIso || new Date().toISOString()),
+        safeSheetCell_(String(prof.pinHash || existingPinHash || ""))
       ];
 
-      var pRowsUp = pSheet.getDataRange().getValues();
-      for (var k = 1; k < pRowsUp.length; k++) {
-        if (String(pRowsUp[k][0]) === String(poppoId)) {
-          pSheet.getRange(k + 1, 1, 1, rowValues.length).setValues([rowValues]);
-          return jsonOut_({ success: true, poppoId: poppoId, updated: true });
-        }
+      if (existingRowIndex >= 1) {
+        pSheet.getRange(existingRowIndex + 1, 1, 1, rowValues.length).setValues([rowValues]);
+        return jsonOut_({ success: true, poppoId: poppoId, updated: true });
       }
       pSheet.appendRow(rowValues);
       return jsonOut_({ success: true, poppoId: poppoId, created: true });

@@ -27,6 +27,7 @@ interface RainCoin {
   spinSpeed: number;
   tilt: number;
   depth: number;
+  isPearl?: boolean;
 }
 
 interface SwimmingKoi {
@@ -49,6 +50,100 @@ interface PearlBubble {
   vy: number;
   vx: number;
   alpha: number;
+  strokeColor: string;
+}
+
+interface SplashRipple {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  alpha: number;
+  color: string;
+}
+
+interface TierVisualTheme {
+  title: string;
+  subtitle: string;
+  eyebrow: string;
+  cardBorder: string;
+  cardBg: string;
+  cardGlow: string;
+  crestBorder: string;
+  crestGlow: string;
+  titleGradient: string;
+  counterBorder: string;
+  counterBg: string;
+  counterText: string;
+  ctaClass: string;
+  backdropBg: string;
+  symbol: "crown" | "diamond" | "mic";
+}
+
+function getTierTheme(tier: SlotWinTier): TierVisualTheme {
+  if (tier === "JACKPOT") {
+    return {
+      title: "TREASURE KING",
+      subtitle: "ROYAL JACKPOT ERUPTION",
+      eyebrow: "LEGENDARY OCEAN CROWN",
+      cardBorder: "border-[#FEF08A]",
+      cardBg: "from-[#2B1703]/96 via-[#1B0E03]/98 to-[#090603]/98",
+      cardGlow:
+        "shadow-[0_0_95px_rgba(251,191,36,0.52),0_0_45px_rgba(254,240,138,0.42),0_28px_70px_-14px_rgba(0,0,0,0.88)]",
+      crestBorder: "border-[#FEF08A]",
+      crestGlow: "shadow-[0_0_42px_rgba(251,191,36,0.75),0_0_24px_rgba(255,255,255,0.4)]",
+      titleGradient: "from-[#FFFFFF] via-[#FEF08A] to-[#F59E0B]",
+      counterBorder: "border-[#FBBF24]",
+      counterBg: "from-[#451A03] via-[#2A1002] to-[#130701]",
+      counterText: "text-[#FEF08A]",
+      ctaClass:
+        "border-[#FEF08A] bg-gradient-to-b from-[#FDE047] via-[#F59E0B] to-[#B45309] text-[#1C0F02] shadow-[0_12px_30px_-6px_rgba(251,191,36,0.75),inset_0_2px_0_rgba(255,255,255,0.65)]",
+      backdropBg: "bg-[#120801]/84",
+      symbol: "crown",
+    };
+  }
+
+  if (tier === "MEGA") {
+    return {
+      title: "TSUNAMI MEGA",
+      subtitle: "TIDAL WAVE SURGE",
+      eyebrow: "BIOLUMINESCENT MEGA HIT",
+      cardBorder: "border-[#38BDF8]",
+      cardBg: "from-[#06284F]/96 via-[#041937]/98 to-[#020B1C]/98",
+      cardGlow:
+        "shadow-[0_0_88px_rgba(0,200,255,0.52),0_0_40px_rgba(253,224,71,0.32),0_28px_70px_-14px_rgba(0,0,0,0.85)]",
+      crestBorder: "border-[#67E8F9]",
+      crestGlow: "shadow-[0_0_38px_rgba(0,200,255,0.72),0_0_22px_rgba(253,224,71,0.35)]",
+      titleGradient: "from-[#E0F9FF] via-[#38BDF8] to-[#FDE047]",
+      counterBorder: "border-[#38BDF8]/90",
+      counterBg: "from-[#0A3566] via-[#062045] to-[#031026]",
+      counterText: "text-[#BAE6FD]",
+      ctaClass:
+        "border-[#7DD3FC] bg-gradient-to-b from-[#22D3EE] via-[#0284C7] to-[#073B6B] text-white shadow-[0_12px_30px_-6px_rgba(0,200,255,0.72),inset_0_2px_0_rgba(255,255,255,0.55)]",
+      backdropBg: "bg-[#020C1F]/84",
+      symbol: "diamond",
+    };
+  }
+
+  return {
+    title: "BIG CATCH",
+    subtitle: "GOLDEN REEF HAUL",
+    eyebrow: "LUCKY FISHING STRIKE",
+    cardBorder: "border-[#34D399]",
+    cardBg: "from-[#063638]/96 via-[#05232A]/98 to-[#031219]/98",
+    cardGlow:
+      "shadow-[0_0_75px_rgba(0,229,196,0.42),0_0_35px_rgba(255,213,79,0.3),0_28px_70px_-16px_rgba(0,0,0,0.82)]",
+    crestBorder: "border-[#FFD54F]",
+    crestGlow: "shadow-[0_0_34px_rgba(0,229,196,0.6),0_0_22px_rgba(255,213,79,0.45)]",
+    titleGradient: "from-[#ECFEFF] via-[#5EEAD4] to-[#FFD54F]",
+    counterBorder: "border-[#2DD4BF]/90",
+    counterBg: "from-[#0A3E42] via-[#06272E] to-[#03141B]",
+    counterText: "text-[#FFE787]",
+    ctaClass:
+      "border-[#FDE047] bg-gradient-to-b from-[#10B981] via-[#0D9488] to-[#0F514C] text-white shadow-[0_10px_28px_-6px_rgba(16,185,129,0.65),inset_0_2px_0_rgba(255,255,255,0.5)]",
+    backdropBg: "bg-[#021216]/82",
+    symbol: "mic",
+  };
 }
 
 export function BigWinCelebration({
@@ -62,6 +157,8 @@ export function BigWinCelebration({
   const prefersReducedMotion = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [displayAmount, setDisplayAmount] = useState(0);
+
+  const theme = getTierTheme(tier);
 
   // Sync Howler coin cascade with the roll-up climax & stop cleanly on dismiss
   useEffect(() => {
@@ -89,7 +186,7 @@ export function BigWinCelebration({
       return;
     }
     const start = performance.now();
-    const duration = 1150;
+    const duration = tier === "JACKPOT" ? 1450 : tier === "MEGA" ? 1300 : 1120;
     let frameId = 0;
 
     const tick = (now: number) => {
@@ -103,11 +200,12 @@ export function BigWinCelebration({
 
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [visible, amount, prefersReducedMotion]);
+  }, [visible, amount, tier, prefersReducedMotion]);
 
-  // Dual High-End 2D Canvas Effects:
-  // 1) Raining 3D Spinning Gold Coins
-  // 2) Swimming Golden Koi Celebration Wave with luminous water ripples & pearl bubbles
+  // Distinct Tier-Specific 2D Canvas Visual Effects:
+  // - BIG CATCH: Emerald ocean splash ripples + leaping golden marlin/koi + gold coin shower
+  // - TSUNAMI MEGA: Multi-layered crashing cyan tidal wave surge + fast koi school + bubble foam + dual bursts
+  // - TREASURE KING JACKPOT: Rotating radiant sunburst beams + glowing treasure eruption + gold coins & luminous pearls
   useEffect(() => {
     if (!visible || prefersReducedMotion) return;
     const canvas = canvasRef.current;
@@ -130,61 +228,88 @@ export function BigWinCelebration({
     resize();
     window.addEventListener("resize", resize);
 
-    // Effect 1: Raining 3D Gold Coins
-    const coinCount = tier === "JACKPOT" ? 78 : tier === "MEGA" ? 60 : 46;
-    const coins: RainCoin[] = Array.from({ length: coinCount }, () => {
-      const depth = 0.65 + Math.random() * 0.7;
+    const coinCount = tier === "JACKPOT" ? 96 : tier === "MEGA" ? 72 : 48;
+    const coins: RainCoin[] = Array.from({ length: coinCount }, (_, idx) => {
+      const depth = 0.62 + Math.random() * 0.72;
+      const isBurst = tier !== "BIG" && idx < coinCount * 0.35;
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.45;
+      const burstSpeed = 6 + Math.random() * 6.5;
       return {
-        x: Math.random() * width,
-        y: -Math.random() * height * 1.15 - 20,
-        vx: (Math.random() - 0.5) * 1.3,
-        vy: (3.0 + Math.random() * 3.8) * depth,
-        radius: (9 + Math.random() * 7) * depth,
+        x: isBurst ? width * 0.5 + (Math.random() - 0.5) * 60 : Math.random() * width,
+        y: isBurst ? height * 0.52 : -Math.random() * height * 1.15 - 20,
+        vx: isBurst ? Math.cos(angle) * burstSpeed : (Math.random() - 0.5) * 1.45,
+        vy: isBurst ? Math.sin(angle) * burstSpeed - 1.5 : (3.1 + Math.random() * 3.8) * depth,
+        radius: (8.5 + Math.random() * 7) * depth,
         spinPhase: Math.random() * Math.PI * 2,
-        spinSpeed: 0.09 + Math.random() * 0.13,
+        spinSpeed: 0.09 + Math.random() * 0.14,
         tilt: (Math.random() - 0.5) * 0.55,
         depth,
+        isPearl: tier === "JACKPOT" && idx % 5 === 0,
       };
     });
 
-    // Effect 2: Swimming Golden Koi Celebration Wave
-    const koiCount = tier === "JACKPOT" ? 7 : tier === "MEGA" ? 5 : 4;
+    const koiCount = tier === "JACKPOT" ? 7 : tier === "MEGA" ? 6 : 4;
     const kois: SwimmingKoi[] = Array.from({ length: koiCount }, (_, i) => {
       const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const lane = (i + 0.7) / (koiCount + 0.4);
+      const lane = (i + 0.65) / (koiCount + 0.35);
+      const bodyPalette =
+        tier === "MEGA"
+          ? ["#38BDF8", "#00E5C4", "#FDE047"]
+          : tier === "JACKPOT"
+            ? ["#FDE047", "#F59E0B", "#FFF7C2"]
+            : ["#00E5C4", "#FFD54F", "#FB923C"];
       return {
-        x: dir === 1 ? -90 - i * 110 : width + 90 + i * 110,
+        x: dir === 1 ? -90 - i * 95 : width + 90 + i * 95,
         baseY: height * (0.14 + lane * 0.72),
-        speed: 2.5 + (i % 3) * 0.65,
+        speed: (tier === "MEGA" ? 3.8 : 2.7) + (i % 3) * 0.7,
         direction: dir,
-        scale: 0.9 + (i % 3) * 0.22,
-        waveAmp: 22 + (i % 3) * 10,
+        scale: 0.88 + (i % 3) * 0.22,
+        waveAmp: (tier === "MEGA" ? 30 : 22) + (i % 3) * 10,
         waveFreq: 0.011 + (i % 2) * 0.004,
-        phase: i * 1.4,
-        bodyColor: i % 3 === 0 ? "#FBBF24" : i % 3 === 1 ? "#F59E0B" : "#FB7185",
-        accentColor: i % 2 === 0 ? "#E11D74" : "#FFF7D6",
+        phase: i * 1.35,
+        bodyColor: bodyPalette[i % bodyPalette.length],
+        accentColor: i % 2 === 0 ? "#FFFBEB" : "#0EA5E9",
       };
     });
 
     const bubbles: PearlBubble[] = [];
+    const ripples: SplashRipple[] = [];
+
+    // Seed initial dramatic ripples
+    for (let r = 0; r < 3; r++) {
+      ripples.push({
+        x: width * 0.5,
+        y: height * 0.5,
+        radius: 36 + r * 55,
+        maxRadius: Math.max(width, height) * 0.65,
+        alpha: 0.52 - r * 0.12,
+        color:
+          tier === "JACKPOT"
+            ? "#FDE047"
+            : tier === "MEGA"
+              ? "#00C8FF"
+              : "#00E5C4",
+      });
+    }
 
     let time = 0;
     let rafId = 0;
 
     const drawSwimmingKoi = (koi: SwimmingKoi, t: number) => {
-      const y = koi.baseY + Math.sin(t * 0.045 + koi.phase + koi.x * koi.waveFreq) * koi.waveAmp;
-      const dy = Math.cos(t * 0.045 + koi.phase + koi.x * koi.waveFreq) * koi.waveAmp * koi.waveFreq;
+      const y = koi.baseY + Math.sin(t * 0.05 + koi.phase + koi.x * koi.waveFreq) * koi.waveAmp;
+      const dy = Math.cos(t * 0.05 + koi.phase + koi.x * koi.waveFreq) * koi.waveAmp * koi.waveFreq;
       const angle = Math.atan2(dy * koi.direction, 1);
-      const wag = Math.sin(t * 0.22 + koi.phase) * 0.34;
+      const wag = Math.sin(t * 0.24 + koi.phase) * 0.36;
 
-      if (Math.random() < 0.24 && bubbles.length < 75) {
+      if (Math.random() < (tier === "MEGA" ? 0.36 : 0.24) && bubbles.length < 110) {
         bubbles.push({
           x: koi.x - koi.direction * 24 * koi.scale,
-          y: y + (Math.random() - 0.5) * 12,
-          r: 2 + Math.random() * 3.5,
-          vy: -0.7 - Math.random() * 0.9,
-          vx: (Math.random() - 0.5) * 0.5,
-          alpha: 0.8,
+          y: y + (Math.random() - 0.5) * 14,
+          r: 2 + Math.random() * 4,
+          vy: -0.9 - Math.random() * 1.2,
+          vx: (Math.random() - 0.5) * 0.7,
+          alpha: 0.85,
+          strokeColor: tier === "JACKPOT" ? "#FDE047" : "#67E8F9",
         });
       }
 
@@ -193,13 +318,18 @@ export function BigWinCelebration({
       ctx.scale(koi.direction * koi.scale, koi.scale);
       ctx.rotate(angle);
 
-      ctx.strokeStyle = "rgba(250, 204, 21, 0.26)";
+      ctx.strokeStyle =
+        tier === "MEGA"
+          ? "rgba(56, 189, 248, 0.36)"
+          : tier === "JACKPOT"
+            ? "rgba(253, 224, 71, 0.34)"
+            : "rgba(0, 229, 196, 0.32)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(-18, -14);
-      ctx.quadraticCurveTo(-48, -18 + wag * 14, -74, -8);
+      ctx.quadraticCurveTo(-48, -18 + wag * 14, -76, -8);
       ctx.moveTo(-18, 14);
-      ctx.quadraticCurveTo(-48, 18 + wag * 14, -74, 8);
+      ctx.quadraticCurveTo(-48, 18 + wag * 14, -76, 8);
       ctx.stroke();
 
       ctx.save();
@@ -207,7 +337,7 @@ export function BigWinCelebration({
       ctx.rotate(wag);
       const tailGrad = ctx.createLinearGradient(0, 0, -28, 0);
       tailGrad.addColorStop(0, koi.bodyColor);
-      tailGrad.addColorStop(1, "rgba(255, 248, 220, 0.85)");
+      tailGrad.addColorStop(1, "rgba(255, 251, 235, 0.88)");
       ctx.fillStyle = tailGrad;
       ctx.beginPath();
       ctx.moveTo(0, 0);
@@ -217,7 +347,7 @@ export function BigWinCelebration({
       ctx.fill();
       ctx.restore();
 
-      ctx.fillStyle = "rgba(254, 240, 184, 0.88)";
+      ctx.fillStyle = "rgba(255, 250, 220, 0.88)";
       ctx.beginPath();
       ctx.ellipse(2, -13, 12, 5.5, -0.55 + wag * 0.35, 0, Math.PI * 2);
       ctx.fill();
@@ -226,9 +356,9 @@ export function BigWinCelebration({
       ctx.fill();
 
       const bodyGrad = ctx.createLinearGradient(-26, -12, 26, 12);
-      bodyGrad.addColorStop(0, "#FFF7C2");
+      bodyGrad.addColorStop(0, "#FFFBEB");
       bodyGrad.addColorStop(0.45, koi.bodyColor);
-      bodyGrad.addColorStop(1, "#9A3412");
+      bodyGrad.addColorStop(1, tier === "MEGA" ? "#0369A1" : "#9A3412");
       ctx.fillStyle = bodyGrad;
       ctx.beginPath();
       ctx.moveTo(27, 0);
@@ -238,25 +368,47 @@ export function BigWinCelebration({
       ctx.fill();
 
       ctx.fillStyle = koi.accentColor;
-      ctx.globalAlpha = 0.82;
+      ctx.globalAlpha = 0.78;
       ctx.beginPath();
       ctx.ellipse(3, 0, 10, 5.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
 
-      ctx.fillStyle = "#1C1917";
+      ctx.fillStyle = "#0F172A";
       ctx.beginPath();
       ctx.arc(17, -4.5, 2.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#FFFFFF";
       ctx.beginPath();
-      ctx.arc(17.7, -5.1, 0.8, 0, Math.PI * 2);
+      ctx.arc(17.7, -5.1, 0.85, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
     };
 
-    const draw3DGoldCoin = (coin: RainCoin) => {
+    const drawCoinOrPearl = (coin: RainCoin) => {
+      if (coin.isPearl) {
+        ctx.save();
+        ctx.translate(coin.x, coin.y);
+        const pearlGrad = ctx.createRadialGradient(
+          -coin.radius * 0.3,
+          -coin.radius * 0.3,
+          1,
+          0,
+          0,
+          coin.radius
+        );
+        pearlGrad.addColorStop(0, "#FFFFFF");
+        pearlGrad.addColorStop(0.55, "#E0F2FE");
+        pearlGrad.addColorStop(1, "#FDE047");
+        ctx.fillStyle = pearlGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, coin.radius * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
       const cosSpin = Math.cos(coin.spinPhase);
       const scaleX = Math.max(0.16, Math.abs(cosSpin));
       const edgeThickness = (1 - scaleX) * 4.5 * coin.depth;
@@ -293,7 +445,7 @@ export function BigWinCelebration({
       ctx.stroke();
 
       if (scaleX > 0.35) {
-        ctx.strokeStyle = "rgba(255, 251, 235, 0.8)";
+        ctx.strokeStyle = "rgba(255, 251, 235, 0.82)";
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.ellipse(0, 0, coin.radius * scaleX * 0.7, coin.radius * 0.7, 0, 0, Math.PI * 2);
@@ -303,40 +455,151 @@ export function BigWinCelebration({
       ctx.restore();
     };
 
+    const drawJackpotSunburst = (t: number) => {
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const maxLen = Math.hypot(width, height) * 0.75;
+      const rayCount = 16;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 0.008);
+      for (let i = 0; i < rayCount; i++) {
+        const a0 = (i / rayCount) * Math.PI * 2;
+        const a1 = a0 + (Math.PI / rayCount) * 0.75;
+        const grad = ctx.createRadialGradient(0, 0, 20, 0, 0, maxLen);
+        grad.addColorStop(0, "rgba(254, 240, 138, 0.28)");
+        grad.addColorStop(0.5, "rgba(245, 158, 11, 0.11)");
+        grad.addColorStop(1, "rgba(245, 158, 11, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, maxLen, a0, a1);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const drawTsunamiWaves = (t: number) => {
+      const layers = [
+        { base: 0.76, amp: 24, speed: 0.075, fill: "rgba(0, 200, 255, 0.16)", stroke: "rgba(186, 230, 253, 0.45)" },
+        { base: 0.84, amp: 32, speed: 0.105, fill: "rgba(14, 165, 233, 0.22)", stroke: "rgba(125, 211, 252, 0.55)" },
+        { base: 0.91, amp: 20, speed: 0.135, fill: "rgba(2, 132, 199, 0.28)", stroke: "rgba(253, 224, 71, 0.45)" },
+      ];
+      for (let l = 0; l < layers.length; l++) {
+        const layer = layers[l];
+        ctx.save();
+        ctx.beginPath();
+        const baseY = height * layer.base;
+        ctx.moveTo(0, height);
+        for (let x = 0; x <= width + 24; x += 24) {
+          const y =
+            baseY +
+            Math.sin(x * 0.011 + t * layer.speed + l * 1.9) * layer.amp +
+            Math.cos(x * 0.023 - t * (layer.speed * 0.7)) * (layer.amp * 0.35);
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(width, height);
+        ctx.closePath();
+        ctx.fillStyle = layer.fill;
+        ctx.fill();
+        ctx.strokeStyle = layer.stroke;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+
     const render = () => {
       time += 1;
       ctx.clearRect(0, 0, width, height);
 
-      // Sunburst golden-violet ocean waves across backdrop
-      ctx.save();
-      ctx.strokeStyle = "rgba(250, 204, 21, 0.22)";
-      ctx.lineWidth = 2;
-      for (let w = 0; w < 3; w++) {
-        ctx.beginPath();
-        const baseY = height * (0.25 + w * 0.25);
-        for (let x = 0; x <= width; x += 28) {
-          const y = baseY + Math.sin(x * 0.012 + time * 0.05 + w * 2) * 16;
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
+      // Tier-distinct backdrop layer
+      if (tier === "JACKPOT") {
+        drawJackpotSunburst(time);
+      } else if (tier === "MEGA") {
+        drawTsunamiWaves(time);
+      } else {
+        // BIG CATCH: Gentle sunlit emerald reef wave ribbons
+        ctx.save();
+        ctx.strokeStyle = "rgba(0, 229, 196, 0.24)";
+        ctx.lineWidth = 2.2;
+        for (let w = 0; w < 3; w++) {
+          ctx.beginPath();
+          const baseY = height * (0.24 + w * 0.26);
+          for (let x = 0; x <= width; x += 26) {
+            const y = baseY + Math.sin(x * 0.012 + time * 0.055 + w * 2) * 16;
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
+
+      // Periodically spawn expanding ocean splash / golden shockwave ripples
+      if (time % (tier === "BIG" ? 36 : 24) === 0 && ripples.length < 7) {
+        ripples.push({
+          x: width * 0.5 + (Math.random() - 0.5) * 80,
+          y: height * 0.5 + (Math.random() - 0.5) * 60,
+          radius: 26,
+          maxRadius: Math.max(width, height) * 0.62,
+          alpha: 0.45,
+          color:
+            tier === "JACKPOT"
+              ? "#FEF08A"
+              : tier === "MEGA"
+                ? "#38BDF8"
+                : "#00E5C4",
+        });
+      }
+
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        rp.radius += tier === "MEGA" ? 6.4 : 4.5;
+        rp.alpha *= 0.968;
+        if (rp.alpha <= 0.02 || rp.radius >= rp.maxRadius) {
+          ripples.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = rp.alpha;
+        ctx.strokeStyle = rp.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, rp.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Rising underwater bubbles
+      if (tier === "MEGA" && Math.random() < 0.45 && bubbles.length < 110) {
+        bubbles.push({
+          x: Math.random() * width,
+          y: height + 10,
+          r: 2.5 + Math.random() * 5.5,
+          vy: -2.2 - Math.random() * 2.4,
+          vx: (Math.random() - 0.5) * 1.1,
+          alpha: 0.78,
+          strokeColor: "#7DD3FC",
+        });
+      }
 
       for (let i = bubbles.length - 1; i >= 0; i--) {
         const b = bubbles[i];
         b.x += b.vx;
         b.y += b.vy;
-        b.alpha -= 0.012;
-        if (b.alpha <= 0) {
+        b.alpha -= 0.011;
+        if (b.alpha <= 0 || b.y < -20) {
           bubbles.splice(i, 1);
           continue;
         }
         ctx.save();
         ctx.globalAlpha = b.alpha;
-        ctx.fillStyle = "rgba(255,255,255,0.65)";
-        ctx.strokeStyle = "#FDE047";
-        ctx.lineWidth = 1;
+        ctx.fillStyle = "rgba(255,255,255,0.55)";
+        ctx.strokeStyle = b.strokeColor;
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
         ctx.fill();
@@ -357,12 +620,17 @@ export function BigWinCelebration({
       for (const coin of coins) {
         coin.x += coin.vx;
         coin.y += coin.vy;
+        if (tier !== "BIG") {
+          coin.vy = Math.min(8.5, coin.vy + 0.14);
+        }
         coin.spinPhase += coin.spinSpeed;
-        if (coin.y > height + 30) {
+        if (coin.y > height + 36) {
           coin.y = -24 - Math.random() * 80;
           coin.x = Math.random() * width;
+          coin.vx = (Math.random() - 0.5) * 1.45;
+          coin.vy = (3.1 + Math.random() * 3.8) * coin.depth;
         }
-        draw3DGoldCoin(coin);
+        drawCoinOrPearl(coin);
       }
 
       rafId = requestAnimationFrame(render);
@@ -375,13 +643,6 @@ export function BigWinCelebration({
     };
   }, [visible, tier, prefersReducedMotion]);
 
-  const title =
-    tier === "JACKPOT"
-      ? "JACKPOT"
-      : tier === "MEGA"
-        ? "MEGA WIN"
-        : "BIG WIN";
-
   return (
     <AnimatePresence>
       {visible && (
@@ -390,65 +651,87 @@ export function BigWinCelebration({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={onDismiss}
-          className="fixed inset-0 z-[135] flex items-center justify-center overflow-hidden bg-[#040B1B]/82 backdrop-blur-xs"
+          className={`fixed inset-0 z-[135] flex items-center justify-center overflow-hidden ${theme.backdropBg} backdrop-blur-xs`}
         >
-          {/* Full-Viewport Dual Canvas: Raining 3D Gold Coins + Swimming Golden Koi Wave */}
+          {/* Full-Viewport Tier-Specific Aquatic Celebration Canvas */}
           <canvas
             ref={canvasRef}
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
 
           <motion.div
-            initial={{ scale: 0.82, y: 18 }}
+            initial={{ scale: 0.8, y: 20 }}
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.9, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 300, damping: 21 }}
+            transition={{ type: "spring", stiffness: 310, damping: 20 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 mx-4 flex w-full max-w-sm flex-col items-center rounded-3xl border-2 border-[#F5C451] bg-gradient-to-b from-[#0E244D]/96 via-[#081533]/98 to-[#040B1D]/98 px-6 pt-6 pb-6 text-center shadow-[0_0_70px_rgba(34,211,238,0.35),0_0_40px_rgba(250,204,21,0.3),0_28px_70px_-16px_rgba(0,0,0,0.8)]"
+            className={`relative z-10 mx-4 flex w-full max-w-sm flex-col items-center rounded-3xl border-2 bg-gradient-to-b px-6 pt-6 pb-6 text-center ${theme.cardBorder} ${theme.cardBg} ${theme.cardGlow}`}
           >
-            {/* Glowing Treasure Crest + 3D Golden Koi Emblem */}
-            <div className="relative mb-2 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-[#FDE047] bg-[#06122A] p-1.5 shadow-[0_0_32px_rgba(34,211,238,0.5),0_0_24px_rgba(250,204,21,0.45)]">
+            {/* Subtle top glass reflection bar */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-8 top-1.5 h-3 rounded-full bg-gradient-to-b from-white/25 to-transparent"
+            />
+
+            {/* Eyebrow badge */}
+            <p className="mb-2 text-[10px] font-black tracking-[0.22em] text-amber-200/90 uppercase">
+              {theme.eyebrow}
+            </p>
+
+            {/* Glowing Treasure Crest Emblem */}
+            <motion.div
+              animate={prefersReducedMotion ? undefined : { scale: [1, 1.05, 1] }}
+              transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+              className={`relative mb-2.5 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 bg-[#06122A] p-1.5 ${theme.crestBorder} ${theme.crestGlow}`}
+            >
               <div className="h-full w-full overflow-hidden rounded-full">
-                <SlotSymbolGraphic
-                  symbol={tier === "JACKPOT" ? "crown" : tier === "MEGA" ? "diamond" : "mic"}
-                  isWinning
-                  size="fill"
-                />
+                <SlotSymbolGraphic symbol={theme.symbol} isWinning size="fill" />
               </div>
-            </div>
+            </motion.div>
 
             {jackpotBonus > 0 && (
-              <p className="mb-1 rounded-full border border-[#67E8F9]/75 bg-cyan-500/20 px-3 py-0.5 text-[10px] font-black tracking-[0.16em] text-[#67E8F9] uppercase">
-                Progressive Reef Jackpot Won (+{formatIndianCredits(jackpotBonus)})
+              <p className="mb-1.5 rounded-full border border-[#FEF08A]/80 bg-amber-500/20 px-3 py-0.5 text-[10px] font-black tracking-[0.14em] text-[#FEF08A] uppercase">
+                Reef Jackpot Pool +{formatIndianCredits(jackpotBonus)}
               </p>
             )}
 
-            {/* Sculpted Metallic Gold BIG WIN Headline */}
+            {/* Grand Tiered Headline: BIG CATCH | TSUNAMI MEGA | TREASURE KING */}
             <h3
-              className="font-display bg-gradient-to-b from-[#FFF7C2] via-[#FACC15] to-[#D97706] bg-clip-text text-4xl font-black tracking-wider text-transparent drop-shadow-[0_4px_12px_rgba(0,0,0,0.75)] sm:text-5xl"
+              className={`font-display bg-gradient-to-b ${theme.titleGradient} bg-clip-text text-4xl leading-none font-black tracking-wider text-transparent drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] sm:text-[42px]`}
             >
-              {title}
+              {theme.title}
             </h3>
+            <p className="mt-1 text-[11px] font-extrabold tracking-[0.2em] text-cyan-100/90 uppercase">
+              {theme.subtitle}
+            </p>
 
-            {/* Deep-Abyssal Gold Rolling Counter Bar */}
-            <div className="mt-3 w-full rounded-2xl border-2 border-[#F5C451]/90 bg-gradient-to-b from-[#102B5C] via-[#0A1B3D] to-[#050E24] px-5 py-3 shadow-[inset_0_2px_12px_rgba(0,0,0,0.6)]">
-              <p className="font-mono-tabular text-3xl font-black tracking-tight text-[#FFE787] sm:text-4xl">
-                {formatIndianCredits(displayAmount)}
+            {/* Tabular Rolling Payout Counter */}
+            <div
+              className={`mt-3.5 w-full rounded-2xl border-2 bg-gradient-to-b px-5 py-3 shadow-[inset_0_2px_14px_rgba(0,0,0,0.65)] ${theme.counterBorder} ${theme.counterBg}`}
+            >
+              <p
+                className={`font-mono-tabular text-3xl font-black tracking-tight sm:text-4xl ${theme.counterText}`}
+              >
+                +{formatIndianCredits(displayAmount)}
               </p>
-              <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-cyan-200/85">
+              <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-cyan-100/80">
                 Fun Credits Added to Wallet
               </p>
             </div>
 
-            {/* Glossy Gold-Cyan COLLECT Pill CTA */}
+            {/* Glossy Sculpted COLLECT CTA */}
             <motion.button
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.96 }}
               type="button"
               onClick={onDismiss}
-              className="mt-5 inline-flex h-12 min-w-[200px] items-center justify-center rounded-full border-2 border-[#FDE047] bg-gradient-to-b from-[#22D3EE] via-[#0284C7] to-[#0B3B6E] px-8 text-base font-black tracking-widest text-white uppercase shadow-[0_10px_28px_-6px_rgba(34,211,238,0.65),inset_0_2px_0_rgba(255,255,255,0.45)] transition-all hover:brightness-110"
+              className={`relative mt-5 inline-flex h-12 min-w-[210px] items-center justify-center overflow-hidden rounded-full border-2 px-8 text-base font-black tracking-widest uppercase transition-all hover:brightness-110 ${theme.ctaClass}`}
             >
-              COLLECT
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-4 top-1 h-2.5 rounded-full bg-white/35"
+              />
+              <span className="relative z-10">COLLECT</span>
             </motion.button>
           </motion.div>
         </motion.div>
