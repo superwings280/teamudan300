@@ -518,6 +518,7 @@ export async function adjustAdminSlotPlayer(
     setName?: string;
     resetName?: boolean;
     removeDp?: boolean;
+    setDp?: string;
   }
 ): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
   return apiRequest(

@@ -38,6 +38,7 @@ import {
   saveSlotProfile,
   spinSlotReels,
 } from "../lib/api";
+import { compressDpImageFile } from "../lib/dpImage";
 import {
   playAnticipationSound,
   playCoinRewardSound,
@@ -144,35 +145,6 @@ function formatShortTimer(ms: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-async function resizeImageToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read selected image"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Invalid image file"));
-      img.onload = () => {
-        const size = 120;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          reject(new Error("Canvas unavailable"));
-          return;
-        }
-        const minSide = Math.min(img.width, img.height);
-        const sx = (img.width - minSide) / 2;
-        const sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        resolve(canvas.toDataURL("image/jpeg", 0.74));
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   // Player auth token kept strictly in JS/React memory (HttpOnly cookie restores returning sessions across reloads)
   const playerTokenRef = useRef<string>("");
@@ -253,6 +225,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   const [loginVerifyPhone, setLoginVerifyPhone] = useState("");
   const [needsPasswordSetup, setNeedsPasswordSetup] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingDp, setSavingDp] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [claimingDaily, setClaimingDaily] = useState(false);
   const [claimingLuckyDrop, setClaimingLuckyDrop] = useState(false);
@@ -708,17 +681,60 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     }
   };
 
+  const autoSaveLoggedInDp = async (nextDp: string) => {
+    if (!profile) return;
+    const safeName = profileName.trim().length >= 2 ? profileName.trim() : profile.name;
+    setSavingDp(true);
+    try {
+      const res = await saveSlotProfile(
+        {
+          name: safeName,
+          dp: nextDp,
+        },
+        playerTokenRef.current || undefined
+      );
+      if (!mountedRef.current) return;
+      setProfile(res.profile);
+      setProfileName(res.profile.name);
+      setProfileDp(res.profile.dp || nextDp);
+      if (res.overview) {
+        setConfig(res.overview.config);
+        setLeaderboard(res.overview.leaderboard);
+        setRedemptions(res.overview.redemptions);
+      }
+      onToast(res.message);
+    } catch (error) {
+      handleSessionExpiredError(error, "Could not save DP to Google Sheet");
+    } finally {
+      if (mountedRef.current) {
+        setSavingDp(false);
+      }
+    }
+  };
+
+  const handleSelectLoggedInPresetDp = (presetId: string) => {
+    setProfileDp(presetId);
+    if (profile && !savingDp) {
+      void autoSaveLoggedInDp(presetId);
+    }
+  };
+
   const handleDpFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       onToast("Please choose a valid image file (PNG, JPG, WebP)");
+      e.target.value = "";
       return;
     }
     try {
-      const dataUrl = await resizeImageToDataUrl(file);
+      const dataUrl = await compressDpImageFile(file);
       setProfileDp(dataUrl);
-      onToast("DP selected — click Update Profile & DP to save permanently");
+      if (profile) {
+        await autoSaveLoggedInDp(dataUrl);
+      } else {
+        onToast("Photo ready — click Create Permanent Profile to save!");
+      }
     } catch (error) {
       onToast(
         error instanceof Error ? error.message : "Could not process image"
@@ -2233,18 +2249,25 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                       size="lg"
                     />
                     <div className="flex-1">
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7]">
+                      <label
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7] ${
+                          savingDp ? "pointer-events-none opacity-65" : ""
+                        }`}
+                      >
                         <Upload className="h-3.5 w-3.5" />
-                        <span>Upload Custom DP</span>
+                        <span>{savingDp ? "Saving DP to Sheet..." : "Upload Custom DP"}</span>
                         <input
                           type="file"
                           accept="image/*"
+                          disabled={savingDp}
                           onChange={(e) => void handleDpFileUpload(e)}
                           className="hidden"
                         />
                       </label>
                       <p className="mt-1 text-[11px] text-stone-500">
-                        Or pick a reef emblem below
+                        {savingDp
+                          ? "Syncing photo permanently to Google Sheet..."
+                          : "Auto-saves to Google Sheet on upload or avatar pick"}
                       </p>
                     </div>
                   </div>
@@ -2256,9 +2279,10 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                         <button
                           key={preset.id}
                           type="button"
-                          onClick={() => setProfileDp(preset.id)}
+                          disabled={savingDp}
+                          onClick={() => handleSelectLoggedInPresetDp(preset.id)}
                           title={preset.label}
-                          className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all ${
+                          className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all disabled:opacity-60 ${
                             selected
                               ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
                               : "border-stone-200 bg-white hover:border-[#D4A85B]"

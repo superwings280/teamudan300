@@ -1123,11 +1123,17 @@ function applyPulledSheetState(
         profileChanged = true;
       }
 
+      // Skip overwriting locally modified Name/DP while a fresh local update is still awaiting Sheet confirmation
+      const hasPendingLocalSync = profile.sheetSynced === false;
+
       // Nickname moderation: custom replacement or explicit REMOVE / RESET / blank
       const isNameClearCommand =
         sheetNameRaw === "" ||
         /^(REMOVE|RESET|CLEAR|DELETE)$/i.test(sheetNameRaw);
-      if (isInitialSheetHydration || (base ? sheetNameRaw !== base.name : isNameClearCommand)) {
+      if (
+        !hasPendingLocalSync &&
+        (isInitialSheetHydration || (base ? sheetNameRaw !== base.name : isNameClearCommand))
+      ) {
         const nextName = isNameClearCommand
           ? `Player ${profile.poppoId}`
           : sheetNameRaw.slice(0, 48);
@@ -1139,12 +1145,16 @@ function applyPulledSheetState(
       }
 
       // DP moderation: clearing cell or typing REMOVE / RESET / DEFAULT strips custom DP to default emblem.
-      // Never let a legacy "Custom Uploaded DP" placeholder overwrite a real locally stored photo.
+      // Never let a legacy "Custom Uploaded DP" placeholder or a stale pre-sync Sheet cell overwrite a freshly saved local photo.
       const isDpClearCommand =
         sheetDpRaw === "" ||
         /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
       const isLegacyPlaceholder = sheetDpRaw === "Custom Uploaded DP";
-      if (!isLegacyPlaceholder && (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand)) {
+      if (
+        !hasPendingLocalSync &&
+        !isLegacyPlaceholder &&
+        (isInitialSheetHydration || (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand))
+      ) {
         if (isDpClearCommand) {
           if (profile.dp !== "avatar:champagne-crown") {
             profile.dp = "avatar:champagne-crown";
@@ -2822,14 +2832,6 @@ async function startServer(): Promise<void> {
 
     clearAdminDeletionTombstone(db, "profiles", created.poppoId);
     slotData.profiles.unshift(created);
-    if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-    slotData.sheetProfileBaselines[created.poppoId] = {
-      name: created.name,
-      credits: created.credits,
-      poppoCoins: created.poppoCoins,
-      dpLabel: getProfileDpSheetLabel(created.dp),
-      syncedAtIso: created.updatedAtIso,
-    };
     saveDatabase(db);
 
     const { token } = signPlayerSessionToken(created.poppoId);
@@ -2844,6 +2846,14 @@ async function startServer(): Promise<void> {
         });
         if (sheetRes.ok) {
           created.sheetSynced = true;
+          if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+          slotData.sheetProfileBaselines[created.poppoId] = {
+            name: created.name,
+            credits: created.credits,
+            poppoCoins: created.poppoCoins,
+            dpLabel: getProfileDpSheetLabel(created.dp),
+            syncedAtIso: created.updatedAtIso,
+          };
           const snap = ensureSheetSyncSnapshot(db);
           if (!snap.profileIds.some((id) => normalizePoppoIdKey(id) === normalizePoppoIdKey(created.poppoId))) {
             snap.profileIds.push(created.poppoId);
@@ -3054,15 +3064,8 @@ async function startServer(): Promise<void> {
     profile.name = name;
     profile.dp = dp;
     profile.updatedAtIso = nowIso;
+    profile.sheetSynced = false;
     syncPlayerIdentityAcrossRecords(slotData, profile);
-    if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-    slotData.sheetProfileBaselines[profile.poppoId] = {
-      name: profile.name,
-      credits: profile.credits,
-      poppoCoins: profile.poppoCoins,
-      dpLabel: getProfileDpSheetLabel(profile.dp),
-      syncedAtIso: nowIso,
-    };
     saveDatabase(db);
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
@@ -3074,6 +3077,14 @@ async function startServer(): Promise<void> {
         });
         if (sheetRes.ok) {
           profile.sheetSynced = true;
+          if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+          slotData.sheetProfileBaselines[profile.poppoId] = {
+            name: profile.name,
+            credits: profile.credits,
+            poppoCoins: profile.poppoCoins,
+            dpLabel: getProfileDpSheetLabel(profile.dp),
+            syncedAtIso: nowIso,
+          };
           saveDatabase(db);
         }
       });
@@ -3083,7 +3094,10 @@ async function startServer(): Promise<void> {
     res.json({
       success: true,
       isNew: false,
-      message: `Profile updated permanently for ${safeProfile.name}.`,
+      sheetSynced: Boolean(profile.sheetSynced),
+      message: profile.sheetSynced
+        ? `DP & profile saved permanently to Google Sheet for ${safeProfile.name}!`
+        : `DP & profile saved for ${safeProfile.name} (syncing to Google Sheet...).`,
       profile: safeProfile,
       overview: buildSlotOverviewPayload(slotData, profile, auth.token),
     });
@@ -3733,6 +3747,7 @@ async function startServer(): Promise<void> {
       setName?: string;
       resetName?: boolean;
       removeDp?: boolean;
+      setDp?: string;
     };
 
     const poppoId = String(body.poppoId || "").trim();
@@ -3778,11 +3793,26 @@ async function startServer(): Promise<void> {
       }
     }
 
-    // Remove/Reset DP back to default emblem
+    // Set custom/preset DP OR Remove/Reset DP back to default emblem
     if (body.removeDp === true) {
       profile.dp = "avatar:champagne-crown";
       identityChanged = true;
       actionsTaken.push("DP reset to default emblem");
+    } else if (typeof body.setDp === "string" && body.setDp.trim()) {
+      const rawDp = body.setDp.trim();
+      const validatedDp = sanitizeSlotDp(rawDp);
+      const isValidPreset = rawDp.startsWith("avatar:") && validatedDp === rawDp;
+      const isValidImage = rawDp.startsWith("data:image/") && validatedDp.startsWith("data:image/");
+      if (!isValidPreset && !isValidImage) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid DP format. Upload a PNG/JPEG/WebP image or choose a preset avatar.",
+        });
+        return;
+      }
+      profile.dp = validatedDp;
+      identityChanged = true;
+      actionsTaken.push(isValidImage ? "Custom DP uploaded" : "Preset DP updated");
     }
 
     if (identityChanged) {
@@ -3790,14 +3820,15 @@ async function startServer(): Promise<void> {
     }
 
     profile.updatedAtIso = new Date().toISOString();
+    profile.sheetSynced = false;
 
     saveDatabase(db);
-    await pushFullStateToSheetNow(db);
+    const syncRes = await pushFullStateToSheetNow(db);
     res.json({
       success: true,
       message:
         actionsTaken.length > 0
-          ? `Updated ${profile.name} (${profile.poppoId}): ${actionsTaken.join(" · ")} — synced to Sheet.`
+          ? `Updated ${profile.name} (${profile.poppoId}): ${actionsTaken.join(" · ")}${syncRes.ok ? " — synced to Sheet." : " (Sheet sync queued)."}`
           : `Saved ${profile.name} (${profile.poppoId}) profile live.`,
       adminData: buildAdminDashboardData(db),
     });
@@ -3897,14 +3928,6 @@ async function startServer(): Promise<void> {
 
     clearAdminDeletionTombstone(db, "profiles", created.poppoId);
     slotData.profiles.unshift(created);
-    if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-    slotData.sheetProfileBaselines[created.poppoId] = {
-      name: created.name,
-      credits: created.credits,
-      poppoCoins: created.poppoCoins,
-      dpLabel: getProfileDpSheetLabel(created.dp),
-      syncedAtIso: nowIso,
-    };
     saveDatabase(db);
     broadcastPortalUpdate(db);
     const syncRes = await pushFullStateToSheetNow(db);

@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Trophy,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -41,6 +42,7 @@ import {
   triggerAdminSheetSyncNow,
   updateAdminSlotRedemption,
 } from "../lib/api";
+import { compressDpImageFile } from "../lib/dpImage";
 import {
   buildDailyIstLeaderboard,
   formatIndianCredits,
@@ -53,7 +55,11 @@ import type {
   SlotPlayerProfile,
   SlotRedemptionStatus,
 } from "../types/slot";
-import { LeaderboardCrownGraphic, PlayerDpAvatar } from "./SlotArtwork";
+import {
+  LeaderboardCrownGraphic,
+  PlayerDpAvatar,
+  SLOT_PRESET_AVATARS,
+} from "./SlotArtwork";
 
 const DEFAULT_SPREADSHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
 
@@ -322,6 +328,7 @@ export function AdminSlotManagerTab({
       setName?: string;
       resetName?: boolean;
       removeDp?: boolean;
+      setDp?: string;
     }
   ) => {
     setBusyPlayerId(poppoId);
@@ -344,6 +351,22 @@ export function AdminSlotManagerTab({
       onToast(error instanceof Error ? error.message : "Could not update player profile");
     } finally {
       setBusyPlayerId(null);
+    }
+  };
+
+  const handleAdminUploadPlayerDp = async (
+    poppoId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressDpImageFile(file);
+      await handleAdjustPlayer(poppoId, { setDp: dataUrl });
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "Could not process player DP image");
+    } finally {
+      e.target.value = "";
     }
   };
 
@@ -1425,30 +1448,73 @@ export function AdminSlotManagerTab({
                           </div>
                         </div>
 
-                        {/* DP Avatar Moderation */}
-                        <div className="space-y-1.5">
+                        {/* DP Avatar Upload, Presets & Moderation */}
+                        <div className="space-y-2">
                           <label className="block text-[11px] font-bold text-stone-700">
-                            DP Avatar Moderation
+                            DP Avatar Control (Saves Permanently to Google Sheet)
                           </label>
-                          <div className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-[#FDFBF7] px-2.5 py-1.5">
-                            <span className="text-[11px] text-stone-600">
-                              {hasCustomDp
-                                ? "Custom Uploaded Photo"
-                                : isDefaultDp
-                                  ? "Default Emblem (Active)"
-                                  : `Preset (${p.dp})`}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={busy || isDefaultDp}
-                              onClick={() =>
-                                void handleAdjustPlayer(p.poppoId, { removeDp: true })
-                              }
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-45"
-                            >
-                              <ImageOff className="h-3 w-3" />
-                              <span>Remove / Reset DP</span>
-                            </button>
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-[#FDFBF7] px-2.5 py-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <PlayerDpAvatar dp={p.dp} name={p.name} size="sm" />
+                              <span className="truncate text-[11px] font-medium text-stone-700">
+                                {hasCustomDp
+                                  ? "Custom Photo (Synced)"
+                                  : isDefaultDp
+                                    ? "Default Emblem"
+                                    : `Preset (${p.dp.replace("avatar:", "")})`}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <label
+                                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0F766E] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#0B5B55] ${
+                                  busy ? "pointer-events-none opacity-50" : ""
+                                }`}
+                              >
+                                <Upload className="h-3 w-3" />
+                                <span>{busy ? "Saving..." : "Upload DP"}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={busy}
+                                  onChange={(e) => void handleAdminUploadPlayerDp(p.poppoId, e)}
+                                  className="hidden"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                disabled={busy || isDefaultDp}
+                                onClick={() =>
+                                  void handleAdjustPlayer(p.poppoId, { removeDp: true })
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-45"
+                              >
+                                <ImageOff className="h-3 w-3" />
+                                <span>Reset DP</span>
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {SLOT_PRESET_AVATARS.map((preset) => {
+                              const activePreset = p.dp === preset.id;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  disabled={busy}
+                                  title={`Set ${preset.label} preset`}
+                                  onClick={() =>
+                                    void handleAdjustPlayer(p.poppoId, { setDp: preset.id })
+                                  }
+                                  className={`rounded-full p-0.5 transition-all disabled:opacity-50 ${
+                                    activePreset
+                                      ? "ring-2 ring-[#0F766E] ring-offset-1"
+                                      : "opacity-80 hover:opacity-100"
+                                  }`}
+                                >
+                                  <PlayerDpAvatar dp={preset.id} name={p.name} size="sm" />
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       </div>

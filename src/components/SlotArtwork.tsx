@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import type { SlotSymbolId } from "../types/slot";
 import bgReefCavernImg from "../assets/images/bg_bioluminescent_reef_1796123189168.jpg";
@@ -406,6 +406,10 @@ export function PlayerDpAvatar({
   size?: "sm" | "md" | "lg";
 }) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [dp]);
   const dim =
     size === "sm"
       ? "h-8 w-8 text-xs"

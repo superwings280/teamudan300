@@ -343,81 +343,6 @@
     },
     "profiles": [
       {
-        "poppoId": "49201844",
-        "name": "Meera Nair",
-        "dp": "avatar:champagne-crown",
-        "credits": 248500,
-        "poppoCoins": 5000,
-        "totalSpins": 42,
-        "totalWonCredits": 312000,
-        "biggestWin": 55000,
-        "lastDailyClaimIso": "2026-11-30T08:15:35.424Z",
-        "createdAtIso": "2026-11-25T14:15:35.424Z",
-        "updatedAtIso": "2026-12-04T08:27:09.594Z",
-        "sheetSynced": true,
-        "phone": "+91 98765 41021"
-      },
-      {
-        "poppoId": "52881019",
-        "name": "Kavya Joshi",
-        "dp": "avatar:garnet-studio",
-        "credits": 186000,
-        "poppoCoins": 3800,
-        "totalSpins": 35,
-        "totalWonCredits": 244500,
-        "biggestWin": 38000,
-        "lastDailyClaimIso": "2026-11-30T05:15:35.424Z",
-        "createdAtIso": "2026-11-26T14:15:35.424Z",
-        "updatedAtIso": "2026-11-30T09:15:35.424Z",
-        "sheetSynced": true,
-        "phone": "+91 98204 51982"
-      },
-      {
-        "poppoId": "48291034",
-        "name": "Aanya Sharma",
-        "dp": "avatar:emerald-crest",
-        "credits": 154000,
-        "poppoCoins": 2100,
-        "totalSpins": 28,
-        "totalWonCredits": 189000,
-        "biggestWin": 27500,
-        "lastDailyClaimIso": "2026-11-30T00:15:35.424Z",
-        "createdAtIso": "2026-11-27T02:15:35.424Z",
-        "updatedAtIso": "2026-11-30T06:15:35.424Z",
-        "sheetSynced": true,
-        "phone": "+91 98765 41209"
-      },
-      {
-        "poppoId": "51904412",
-        "name": "Rohan Verma",
-        "dp": "avatar:sapphire-mic",
-        "credits": 118500,
-        "poppoCoins": 900,
-        "totalSpins": 19,
-        "totalWonCredits": 121000,
-        "biggestWin": 19000,
-        "lastDailyClaimIso": "2026-11-29T20:15:35.424Z",
-        "createdAtIso": "2026-11-28T02:15:35.424Z",
-        "updatedAtIso": "2026-11-30T03:15:35.424Z",
-        "sheetSynced": true,
-        "phone": "+91 98112 30944"
-      },
-      {
-        "poppoId": "2932185",
-        "name": "rj delhi",
-        "phone": "9097548916",
-        "dp": "avatar:champagne-crown",
-        "credits": 13232,
-        "poppoCoins": 0,
-        "totalSpins": 32,
-        "totalWonCredits": 452565,
-        "biggestWin": 66667,
-        "lastDailyClaimIso": "2026-12-03T15:02:42.133Z",
-        "createdAtIso": "2026-12-03T15:02:42.133Z",
-        "updatedAtIso": "2026-12-03T15:05:07.204Z",
-        "sheetSynced": true
-      },
-      {
         "poppoId": "2931185",
         "name": "RJ_DELHI",
         "phone": "6548725435",
@@ -429,8 +354,9 @@
         "biggestWin": 0,
         "lastDailyClaimIso": "2026-12-04T07:10:06.310Z",
         "createdAtIso": "2026-12-04T07:10:06.310Z",
-        "updatedAtIso": "2026-12-04T07:24:24.176Z",
-        "sheetSynced": true
+        "updatedAtIso": "2026-12-05T05:15:02.560Z",
+        "sheetSynced": true,
+        "passwordHash": "scrypt$29533b29d135061fca86a6aaee42e2c4$54354819f9875ae204cd5352dcd4858c620fbcc700c5968a2460bde6b280199dbe91a345323b44c99c42f6b6b9a59793618640cb2fc9645b7f73440f86fa61a7"
       },
       {
         "poppoId": "3132122",
@@ -446,37 +372,42 @@
         "createdAtIso": "2026-12-04T11:36:18.072Z",
         "updatedAtIso": "2026-12-04T11:46:21.949Z",
         "sheetSynced": true
-      }
-    ],
-    "rankingHistory": [],
-    "redemptions": [
+      },
       {
-        "redemptionId": "RDM-84102",
-        "poppoId": "49201844",
-        "playerName": "Meera Nair",
-        "targetPoppoId": "49201844",
-        "coins": 1500,
-        "status": "PAID",
-        "requestedAt": "29 Nov 2026, 02:15 pm",
-        "requestedAtIso": "2026-11-29T16:15:35.424Z",
-        "processedAt": "Fri Dec 04 2026 07:18:00 GMT+0530 (インド標準時)",
-        "adminNote": "Weekly Top-1 Poppo Coin reward withdrawal request.",
+        "poppoId": "3058995",
+        "name": "Shafi ❤️bella",
+        "phone": "7012437081",
+        "dp": "avatar:champagne-crown",
+        "passwordHash": "scrypt$e0db4b06c0745a854900f93296336bf0$a9ae14d7354632eb995d3f042d58e292aac963cf93af1a88e175022374d8b2db20edba3017a5c245879101117cef7104e20b95dd27ae55e86154bd58b4ce271d",
+        "credits": 48,
+        "poppoCoins": 0,
+        "totalSpins": 146,
+        "totalWonCredits": 299981,
+        "biggestWin": 25000,
+        "lastDailyClaimIso": "2026-12-04T17:17:46.099Z",
+        "createdAtIso": "2026-12-04T17:17:46.099Z",
+        "updatedAtIso": "2026-12-04T17:26:36.299Z",
         "sheetSynced": true
       },
       {
-        "redemptionId": "RDM-84019",
-        "poppoId": "52881019",
-        "playerName": "Kavya Joshi",
-        "targetPoppoId": "52881019",
-        "coins": 1000,
-        "status": "PAID",
-        "requestedAt": "27 Nov 2026, 02:15 pm",
-        "requestedAtIso": "2026-11-27T14:15:35.424Z",
-        "processedAt": "28 Nov 2026, 02:15 pm",
-        "adminNote": "Transferred to Poppo Live ID 52881019.",
+        "poppoId": "3149627",
+        "name": "chubby girl",
+        "phone": "8730825796",
+        "dp": "avatar:champagne-crown",
+        "passwordHash": "scrypt$8520e2df40e50c9d70b4c085e6b8cb2b$c877442a80beff362452cf919bc096e438a41e9d88b87896e205ad4bc5441cd267b32dcd263aceca683165b02bc2bae3af1767bbac210abcc8bd0c59449e9d68",
+        "credits": 933,
+        "poppoCoins": 0,
+        "totalSpins": 62,
+        "totalWonCredits": 235333,
+        "biggestWin": 36667,
+        "lastDailyClaimIso": "2026-12-04T15:36:53.849Z",
+        "createdAtIso": "2026-12-04T15:36:53.849Z",
+        "updatedAtIso": "2026-12-04T15:41:42.463Z",
         "sheetSynced": true
       }
     ],
+    "rankingHistory": [],
+    "redemptions": [],
     "dailyTop3Archive": [],
     "sheetProfileBaselines": {
       "2931185": {
@@ -484,56 +415,35 @@
         "credits": 492898,
         "poppoCoins": 10000,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
+        "syncedAtIso": "2026-12-05T05:25:25.602Z"
       },
-      "2932185": {
-        "name": "rj delhi",
-        "credits": 13232,
+      "3058995": {
+        "name": "Shafi ❤️bella",
+        "credits": 48,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
+        "syncedAtIso": "2026-12-05T05:25:25.602Z"
       },
       "3132122": {
         "name": "Rock",
         "credits": 266659,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
+        "syncedAtIso": "2026-12-05T05:25:25.602Z"
       },
-      "48291034": {
-        "name": "Aanya Sharma",
-        "credits": 154000,
-        "poppoCoins": 2100,
-        "dpLabel": "avatar:emerald-crest",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
-      },
-      "49201844": {
-        "name": "Meera Nair",
-        "credits": 248500,
-        "poppoCoins": 5000,
+      "3149627": {
+        "name": "chubby girl",
+        "credits": 933,
+        "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
-      },
-      "51904412": {
-        "name": "Rohan Verma",
-        "credits": 118500,
-        "poppoCoins": 900,
-        "dpLabel": "avatar:sapphire-mic",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
-      },
-      "52881019": {
-        "name": "Kavya Joshi",
-        "credits": 186000,
-        "poppoCoins": 3800,
-        "dpLabel": "avatar:garnet-studio",
-        "syncedAtIso": "2026-12-04T11:56:25.969Z"
+        "syncedAtIso": "2026-12-05T05:25:25.602Z"
       }
     },
     "progressiveJackpotCredits": 250000
   },
   "sheetSyncSnapshot": {
     "initialized": true,
-    "syncedAtIso": "2026-12-04T11:56:25.968Z",
+    "syncedAtIso": "2026-12-05T05:25:25.601Z",
     "settings": {
       "APP_NAME": "TEAM UDAN | Live Creator Studio",
       "AGENCY_NAME": "TEAM UDAN",
@@ -553,22 +463,16 @@
     },
     "nocPolicyJson": "[{\"tier_id\":\"TIER_1\",\"level_range\":\"Level 5 – 10\",\"fee_usd\":\"$300\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_2\",\"level_range\":\"Level 10 – 15\",\"fee_usd\":\"$600\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_3\",\"level_range\":\"Level 15 – 20\",\"fee_usd\":\"$800\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_4\",\"level_range\":\"Level 20+\",\"fee_usd\":\"$1,200\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"}]",
     "profileIds": [
-      "49201844",
-      "52881019",
-      "48291034",
-      "51904412",
-      "2932185",
       "2931185",
-      "3132122"
+      "3132122",
+      "3058995",
+      "3149627"
     ],
     "nocRequestIds": [],
     "feedbackIds": [
       "FB-904419"
     ],
-    "redemptionIds": [
-      "RDM-84102",
-      "RDM-84019"
-    ],
+    "redemptionIds": [],
     "archiveIds": [],
     "nocRequestBaselines": {},
     "feedbackBaselines": {
@@ -577,16 +481,7 @@
         "admin_note": "Shared Host Training Center lighting guide."
       }
     },
-    "redemptionBaselines": {
-      "RDM-84102": {
-        "status": "PAID",
-        "adminNote": "Weekly Top-1 Poppo Coin reward withdrawal request."
-      },
-      "RDM-84019": {
-        "status": "PAID",
-        "adminNote": "Transferred to Poppo Live ID 52881019."
-      }
-    },
+    "redemptionBaselines": {},
     "deletedTombstones": {
       "profiles": {},
       "nocRequests": {},
