@@ -1094,8 +1094,11 @@ function applyPulledSheetState(
         profileChanged = true;
       }
 
+      // Skip overwriting locally modified wallet/Name/DP while a fresh local claim or edit awaits Sheet confirmation
+      const hasPendingLocalSync = profile.sheetSynced === false;
+
       // Wallet Credits & Poppo Coins: apply when edited away from last-synced baseline (or on initial cold-start pull)
-      if (isInitialSheetHydration || base) {
+      if (!hasPendingLocalSync && (isInitialSheetHydration || base)) {
         if (Number.isFinite(sheetCreditsRaw)) {
           const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
           if (
@@ -1122,9 +1125,6 @@ function applyPulledSheetState(
         profile.phone = sheetPhoneRaw;
         profileChanged = true;
       }
-
-      // Skip overwriting locally modified Name/DP while a fresh local update is still awaiting Sheet confirmation
-      const hasPendingLocalSync = profile.sheetSynced === false;
 
       // Nickname moderation: custom replacement or explicit REMOVE / RESET / blank
       const isNameClearCommand =
@@ -3139,26 +3139,29 @@ async function startServer(): Promise<void> {
     profile.credits += grant;
     profile.lastDailyClaimIso = new Date(nowMs).toISOString();
     profile.updatedAtIso = profile.lastDailyClaimIso;
+    profile.sheetSynced = false;
     saveDatabase(db);
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(profile),
+      await enqueueSheetSync(async () => {
+        const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile: serializeSlotProfileForSheet(profile),
+        });
+        if (sheetRes.ok) {
+          profile.sheetSynced = true;
+          if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+          slotData.sheetProfileBaselines[profile.poppoId] = {
+            name: profile.name,
+            credits: profile.credits,
+            poppoCoins: profile.poppoCoins,
+            dpLabel: getProfileDpSheetLabel(profile.dp),
+            syncedAtIso: profile.updatedAtIso,
+          };
+          saveDatabase(db);
+        }
       });
-      if (sheetRes.ok) {
-        profile.sheetSynced = true;
-        if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-        slotData.sheetProfileBaselines[profile.poppoId] = {
-          name: profile.name,
-          credits: profile.credits,
-          poppoCoins: profile.poppoCoins,
-          dpLabel: getProfileDpSheetLabel(profile.dp),
-          syncedAtIso: profile.updatedAtIso,
-        };
-        saveDatabase(db);
-      }
     }
 
     const leaderboard = buildDailyIstLeaderboard(
@@ -3171,96 +3174,19 @@ async function startServer(): Promise<void> {
       success: true,
       grantedCredits: grant,
       nextResetIso: nextMidnightIso,
+      sheetSynced: Boolean(profile.sheetSynced),
       message: `+${grant.toLocaleString("en-IN")} Free Fun Credits claimed! Next 1 Lakh gift unlocks at 12:00 AM IST.`,
       profile: sanitizeSlotProfileForClient(profile),
       leaderboard,
     });
   });
 
-  app.post("/api/slot/lucky-drop", async (req, res) => {
-    const db = ensureDatabase();
-    const auth = resolveAuthenticatedPlayer(req, db, true);
-    if (!auth) {
-      res.status(401).json({
-        success: false,
-        authRequired: true,
-        message: "Please login or create your player profile to claim Lucky Drops.",
-      });
-      return;
-    }
-
-    const slotData = getSlotSlice(db);
-    const profile = auth.profile;
-
-    const nowMs = Date.now();
-    const lastMs = Date.parse(profile.lastLuckyDropIso || "");
-    if (!Number.isNaN(lastMs) && nowMs - lastMs < LUCKY_DROP_COOLDOWN_MS) {
-      const remainingSec = Math.ceil((LUCKY_DROP_COOLDOWN_MS - (nowMs - lastMs)) / 1000);
-      res.status(400).json({
-        success: false,
-        message: `Next Reef Lucky Drop unlocks in ${remainingSec}s.`,
-      });
-      return;
-    }
-
-    // Award a thrilling randomized bonus between 15,000 and 50,000 Fun Credits (2,500 increments)
-    const grantedCredits = 15000 + crypto.randomInt(0, 15) * 2500;
-    const nowIso = new Date(nowMs).toISOString();
-    const todayIstKey = getIstDateKey(nowMs);
-
-    profile.credits += grantedCredits;
-    profile.lastLuckyDropIso = nowIso;
-    profile.updatedAtIso = nowIso;
-
-    // Ensure player is registered as active today so their boosted Fun Credit balance shows live on the Daily Leaderboard
-    const hasEntryToday = slotData.rankingHistory.some((e) => {
-      const key =
-        e.istDayKey ||
-        (!Number.isNaN(Date.parse(e.createdAtIso)) ? getIstDateKey(Date.parse(e.createdAtIso)) : "");
-      return key === todayIstKey && e.poppoId === profile.poppoId;
-    });
-    if (!hasEntryToday) {
-      slotData.rankingHistory.unshift({
-        entryId: `DRP-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`,
-        poppoId: profile.poppoId,
-        name: profile.name,
-        dp: profile.dp,
-        scoreDelta: profile.credits,
-        winCredits: grantedCredits,
-        betCredits: 0,
-        winTier: "NORMAL",
-        istDayKey: todayIstKey,
-        createdAtIso: nowIso,
-      });
-    }
-
-    saveDatabase(db);
-
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(profile),
-      });
-    }
-
-    const leaderboard = buildDailyIstLeaderboard(
-      slotData.profiles,
-      slotData.rankingHistory,
-      slotData.config,
-      nowMs
-    );
-
-    res.json({
-      success: true,
-      grantedCredits,
-      message: `Lucky Reef Chest! +${grantedCredits.toLocaleString("en-IN")} Fun Credits added to your wallet!`,
-      profile: sanitizeSlotProfileForClient(profile),
-      leaderboard,
-      nextLuckyDropIso: new Date(nowMs + LUCKY_DROP_COOLDOWN_MS).toISOString(),
-      progressiveJackpotCredits: Math.round(
-        slotData.progressiveJackpotCredits || PROGRESSIVE_JACKPOT_SEED
-      ),
+  // 3-minute Lucky Drop credit faucet disabled — only Daily 1 Lakh Gift (12:00 AM IST) refills free Fun Credits
+  app.post("/api/slot/lucky-drop", (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message:
+        "3-minute Lucky Drop is disabled. Claim your free 1,00,000 Daily Gift (resets every day at 12:00 AM IST).",
     });
   });
 
@@ -3289,7 +3215,7 @@ async function startServer(): Promise<void> {
     if (profile.credits < betCredits) {
       res.status(400).json({
         success: false,
-        message: "Not enough fun credits for this stake. Lower your stake, convert coins, or claim your Lucky Drop / 24h free refill.",
+        message: "Not enough fun credits for this stake. Lower your stake, convert Poppo Coins, or claim your Daily 1 Lakh Free Gift (12:00 AM IST).",
       });
       return;
     }

@@ -28,7 +28,6 @@ import {
 import {
   ApiError,
   claimSlotDailyReward,
-  claimSlotLuckyDrop,
   convertSlotCoinsToCredits,
   fetchSlotOverview,
   loginSlotProfile,
@@ -42,7 +41,6 @@ import { compressDpImageFile } from "../lib/dpImage";
 import {
   playAnticipationSound,
   playCoinRewardSound,
-  playLuckyDropSound,
   playReelLockSound,
   playSlotWinSound,
   playSpinLaunchSound,
@@ -86,7 +84,7 @@ interface SlotArcadeViewProps {
   onToast: (message: string) => void;
 }
 
-type ActiveOverlay = "none" | "ranking" | "wallet" | "profile" | "paytable";
+type ActiveOverlay = "none" | "ranking" | "wallet" | "profile" | "paytable" | "dailyGift";
 type Grid5x3 = [
   [SlotSymbolId, SlotSymbolId, SlotSymbolId],
   [SlotSymbolId, SlotSymbolId, SlotSymbolId],
@@ -138,13 +136,6 @@ function formatCountdown(ms: number): string {
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function formatShortTimer(ms: number): string {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
 export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   // Player auth token kept strictly in JS/React memory (HttpOnly cookie restores returning sessions across reloads)
   const playerTokenRef = useRef<string>("");
@@ -186,7 +177,6 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   const [progressiveJackpot, setProgressiveJackpot] = useState<number>(
     PROGRESSIVE_JACKPOT_SEED
   );
-  const [luckyDropCooldownSec, setLuckyDropCooldownSec] = useState<number>(180);
   const [istDayKey, setIstDayKey] = useState<string>(() => getIstDateKey());
   const [nextResetIso, setNextResetIso] = useState<string>(() =>
     getNextIstMidnightIso()
@@ -228,7 +218,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
   const [savingDp, setSavingDp] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [claimingDaily, setClaimingDaily] = useState(false);
-  const [claimingLuckyDrop, setClaimingLuckyDrop] = useState(false);
+  const initialEmptyGiftPromptedRef = useRef(false);
 
   // Wallet form state
   const [redeemTargetId, setRedeemTargetId] = useState("");
@@ -321,7 +311,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     }
   }, [assetsLoadedCount, overviewHydrated, showSplashLoader]);
 
-  // 1-second clock for 24h daily refill, 3-min Lucky Drop, & 12:00 AM IST reset
+  // 1-second clock for Daily 1 Lakh Gift & 12:00 AM IST midnight reset
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
@@ -361,11 +351,6 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
           ? res.progressiveJackpotCredits
           : PROGRESSIVE_JACKPOT_SEED
       );
-      setLuckyDropCooldownSec(
-        typeof res.luckyDropCooldownSec === "number"
-          ? res.luckyDropCooldownSec
-          : 180
-      );
       setIstDayKey(res.istDayKey || getIstDateKey());
       setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
       if (res.profile) {
@@ -374,6 +359,13 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
         setProfilePhone(res.profile.phone || "");
         setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
         setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
+        if (
+          !initialEmptyGiftPromptedRef.current &&
+          res.profile.credits < SLOT_BET_OPTIONS[0]
+        ) {
+          initialEmptyGiftPromptedRef.current = true;
+          setActiveOverlay("dailyGift");
+        }
       }
     } catch (error) {
       onToast(
@@ -450,21 +442,15 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     return Math.max(0, midnightTarget - nowMs);
   }, [profile?.lastDailyClaimIso, nowMs]);
 
-  const luckyDropCooldownMs = useMemo(() => {
-    if (!profile?.lastLuckyDropIso) return 0;
-    const lastTs = Date.parse(profile.lastLuckyDropIso);
-    if (Number.isNaN(lastTs)) return 0;
-    return Math.max(0, lastTs + luckyDropCooldownSec * 1000 - nowMs);
-  }, [profile?.lastLuckyDropIso, luckyDropCooldownSec, nowMs]);
-
   const istResetCountdownMs = useMemo(() => {
     const target = Date.parse(nextResetIso);
     if (Number.isNaN(target)) return 0;
     return Math.max(0, target - nowMs);
   }, [nextResetIso, nowMs]);
 
+  const minBetCredits = SLOT_BET_OPTIONS[0];
+  const isWalletEmpty = Boolean(profile) && (profile?.credits || 0) < minBetCredits;
   const canClaimDaily = Boolean(profile) && dailyCooldownMs === 0;
-  const canClaimLuckyDrop = Boolean(profile) && luckyDropCooldownMs === 0;
 
   const pendingCoins = useMemo(
     () =>
@@ -744,14 +730,24 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     }
   };
 
+  const openDailyGiftOverlay = () => {
+    if (!profile) {
+      openOverlayAndPause("profile");
+      onToast("Login or create your free profile to claim 1,00,000 Daily Free Credits!");
+      return;
+    }
+    openOverlayAndPause("dailyGift");
+  };
+
   const handleClaimDaily = async () => {
     if (!profile) {
       openOverlayAndPause("profile");
       return;
     }
     if (!canClaimDaily) {
+      openOverlayAndPause("dailyGift");
       onToast(
-        `Daily 1 Lakh Gift unlocks at 12:00 AM IST (${formatCountdown(dailyCooldownMs)} left).`
+        `Today's 1 Lakh Gift is already claimed. Next unlocks at 12:00 AM IST (${formatCountdown(dailyCooldownMs)} left).`
       );
       return;
     }
@@ -765,36 +761,13 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       if (Array.isArray(res.leaderboard)) {
         setLeaderboard(res.leaderboard);
       }
-      playLuckyDropSound(muted);
+      playCoinRewardSound(muted);
+      setActiveOverlay("none");
       onToast(res.message);
     } catch (error) {
       handleSessionExpiredError(error, "Daily 1 Lakh gift unlocks at 12:00 AM IST");
     } finally {
       setClaimingDaily(false);
-    }
-  };
-
-  const handleClaimLuckyDrop = async () => {
-    if (!profile) {
-      openOverlayAndPause("profile");
-      onToast("Login or create your free profile to unlock Lucky Drop chests");
-      return;
-    }
-    if (!canClaimLuckyDrop || claimingLuckyDrop || isSpinning) return;
-
-    setClaimingLuckyDrop(true);
-    try {
-      unlockSlotAudio();
-      const res = await claimSlotLuckyDrop(playerTokenRef.current || undefined);
-      setProfile(res.profile);
-      setLeaderboard(res.leaderboard);
-      setProgressiveJackpot(res.progressiveJackpotCredits);
-      playLuckyDropSound(muted);
-      onToast(res.message);
-    } catch (error) {
-      handleSessionExpiredError(error, "Lucky Drop is recharging");
-    } finally {
-      setClaimingLuckyDrop(false);
     }
   };
 
@@ -807,10 +780,15 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
       );
       return;
     }
+    if (profile.credits < SLOT_BET_OPTIONS[0]) {
+      setAutoSpinsLeft(0);
+      openOverlayAndPause("dailyGift");
+      return;
+    }
     if (profile.credits < betCredits) {
       setAutoSpinsLeft(0);
       onToast(
-        "Not enough credits for this bet — lower bet, open Lucky Drop, or claim 24h refill"
+        "Not enough credits for this stake — lower your bet or tap the Gift icon for your Daily 1 Lakh refill."
       );
       return;
     }
@@ -928,6 +906,16 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                   setShowBigWin(true);
                   setAutoSpinsLeft(0);
                 }
+              }
+
+              // Automatically open Daily 1 Lakh Gift popup whenever wallet drops empty (< min bet 500)
+              if (response.profile.credits < SLOT_BET_OPTIONS[0]) {
+                setAutoSpinsLeft(0);
+                const emptyPopupTimer = window.setTimeout(() => {
+                  if (!mountedRef.current) return;
+                  openOverlayAndPause("dailyGift");
+                }, 420);
+                timersRef.current.push(emptyPopupTimer);
               }
             }
           }, settleDuration);
@@ -1128,12 +1116,16 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                 <button
                   type="button"
                   onClick={() =>
-                    canClaimDaily
-                      ? void handleClaimDaily()
+                    canClaimDaily || isWalletEmpty
+                      ? openDailyGiftOverlay()
                       : openOverlayAndPause("wallet")
                   }
-                  aria-label="Open Wallet or Claim Free Credits"
-                  title="Claim 24h Credits or Open Wallet"
+                  aria-label="Open Daily 1 Lakh Gift or Wallet"
+                  title={
+                    canClaimDaily || isWalletEmpty
+                      ? "Claim Daily 1,00,000 Free Gift (12:00 AM IST)"
+                      : "Open Poppo Coin Wallet"
+                  }
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-[#22D3EE] to-[#0284C7] text-[#041126] shadow-xs transition-colors hover:brightness-110"
                 >
                   <Plus className="h-3.5 w-3.5 stroke-[2.8]" />
@@ -1186,7 +1178,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
               <button
                 type="button"
                 disabled={claimingDaily}
-                onClick={() => void handleClaimDaily()}
+                onClick={openDailyGiftOverlay}
                 title={
                   canClaimDaily || !profile
                     ? `Claim ${formatIndianCredits(config.dailyRewardCredits)} Daily Free Credits (12:00 AM IST Reset)`
@@ -1444,47 +1436,10 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
             </p>
           </div>
 
-          {/* Balanced Console Controls: Lucky Drop | Turbo/Auto | - TOTAL BET + | SPIN */}
+          {/* Balanced Console Controls: Turbo/Auto | - TOTAL BET + | SPIN */}
           <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
-            {/* Left Cluster: Timed Lucky Drop Chest + Turbo/Auto Orb */}
+            {/* Left Cluster: Electric Cyan-Sapphire Lightning Turbo / Auto Orb */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                disabled={
-                  isSpinning ||
-                  isGamePaused ||
-                  claimingLuckyDrop ||
-                  (Boolean(profile) && !canClaimLuckyDrop)
-                }
-                onClick={() => void handleClaimLuckyDrop()}
-                title={
-                  !profile || canClaimLuckyDrop
-                    ? "Open Lucky Drop Chest (+15,000 to 50,000 Fun Credits)"
-                    : `Next Lucky Drop unlocks in ${formatShortTimer(luckyDropCooldownMs)}`
-                }
-                aria-label="Lucky Drop Treasure Chest"
-                className={`relative flex h-12 min-w-[66px] flex-col items-center justify-center rounded-2xl border-2 px-2 transition-all active:scale-95 sm:h-14 sm:min-w-[82px] ${
-                  !profile || canClaimLuckyDrop
-                    ? "border-[#FDE047] bg-gradient-to-b from-[#06B6D4] via-[#0284C7] to-[#0C4A6E] text-white shadow-[0_0_20px_rgba(34,211,238,0.55)] hover:brightness-110"
-                    : "cursor-not-allowed border-cyan-300/20 bg-[#081736] text-cyan-100/60"
-                }`}
-              >
-                <Sparkles
-                  className={`h-4 w-4 ${
-                    !profile || canClaimLuckyDrop
-                      ? "text-[#FDE047]"
-                      : "text-cyan-300/50"
-                  }`}
-                />
-                <span className="font-mono-tabular mt-0.5 text-[10px] font-black tracking-wide uppercase">
-                  {claimingLuckyDrop
-                    ? "..."
-                    : !profile || canClaimLuckyDrop
-                      ? "DROP"
-                      : formatShortTimer(luckyDropCooldownMs)}
-                </span>
-              </button>
-
               {/* Electric Cyan-Sapphire Lightning Turbo / Auto Orb */}
               <button
                 type="button"
@@ -2366,6 +2321,144 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
         )}
       </AnimatePresence>
 
+      {/* 3B. DAILY 1 LAKH FREE GIFT POPUP (12:00 AM IST RESET & EMPTY-WALLET PROMPT) */}
+      <AnimatePresence>
+        {activeOverlay === "dailyGift" && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveOverlay("none")}
+            className="fixed inset-0 z-[135] flex items-center justify-center bg-[#020A1A]/75 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.94, y: 14 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-md overflow-hidden rounded-3xl border-2 border-[#F5C451]/85 bg-gradient-to-b from-[#0A1F44] via-[#071633] to-[#040D21] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
+            >
+              <button
+                type="button"
+                onClick={() => setActiveOverlay("none")}
+                aria-label="Close Daily 1 Lakh Gift popup"
+                className="absolute top-4 right-4 rounded-lg p-1.5 text-cyan-200/75 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+
+              <div className="flex flex-col items-center text-center">
+                <div
+                  className={`flex h-16 w-16 items-center justify-center rounded-2xl border-2 shadow-[0_0_28px_rgba(251,191,36,0.45)] ${
+                    canClaimDaily
+                      ? "border-[#FEF08A] bg-gradient-to-b from-[#FBBF24] via-[#F59E0B] to-[#B45309] text-white"
+                      : "border-cyan-300/40 bg-[#0D254E] text-[#FDE047]"
+                  }`}
+                >
+                  {canClaimDaily ? (
+                    <Gift className="h-8 w-8 animate-bounce" />
+                  ) : (
+                    <Clock className="h-8 w-8" />
+                  )}
+                </div>
+
+                <p className="mt-3 text-[11px] font-extrabold tracking-widest text-[#FDE047] uppercase">
+                  {isWalletEmpty
+                    ? "Wallet Empty · Free Daily Refill"
+                    : "Daily 12:00 AM IST Bonus"}
+                </p>
+
+                <h3 className="font-display mt-1 text-2xl font-extrabold text-white">
+                  {canClaimDaily
+                    ? `+${formatIndianCredits(config.dailyRewardCredits)} Free Credits`
+                    : "Today's 1,00,000 Gift Claimed"}
+                </h3>
+
+                <div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-cyan-300/25 bg-[#051026]/85 px-3.5 py-2 text-xs">
+                  <span className="font-semibold text-cyan-200/80">
+                    Current Credits:
+                  </span>
+                  <span className="font-mono-tabular font-black text-[#FFE57F]">
+                    {formatIndianCredits(profile?.credits || 0)}
+                  </span>
+                </div>
+
+                {canClaimDaily ? (
+                  <>
+                    <p className="mt-3 max-w-xs text-xs leading-relaxed text-cyan-100/85">
+                      Claim your daily{" "}
+                      <strong className="text-[#FFE57F]">
+                        {formatIndianCredits(config.dailyRewardCredits)} Fun Credits
+                      </strong>{" "}
+                      refill right now. Resets automatically every night at{" "}
+                      <strong className="text-white">12:00 AM IST</strong>.
+                    </p>
+
+                    <button
+                      type="button"
+                      disabled={claimingDaily}
+                      onClick={() => void handleClaimDaily()}
+                      className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-[#FEF08A] bg-gradient-to-b from-[#FACC15] via-[#F59E0B] to-[#B45309] px-5 py-3.5 text-sm font-black tracking-wide text-[#071426] shadow-[0_10px_28px_rgba(245,158,11,0.45),inset_0_2px_0_rgba(255,255,255,0.6)] transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span>
+                        {claimingDaily
+                          ? "Crediting 1,00,000..."
+                          : `Claim ${formatIndianCredits(config.dailyRewardCredits)} Free Credits Now`}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="mt-4 w-full rounded-2xl border border-[#F5C451]/40 bg-[#051026]/90 px-4 py-3.5">
+                      <p className="text-[10px] font-bold tracking-wider text-amber-200/85 uppercase">
+                        Next 1,00,000 Free Gift Unlocks In
+                      </p>
+                      <p className="font-mono-tabular mt-1 text-2xl font-black tracking-widest text-[#FFE57F]">
+                        {formatCountdown(dailyCooldownMs)}
+                      </p>
+                      <p className="mt-1 text-[11px] text-cyan-200/75">
+                        Auto-resets daily at 12:00 AM IST
+                      </p>
+                    </div>
+
+                    {isWalletEmpty && (
+                      <p className="mt-3 text-xs leading-relaxed text-amber-100/85">
+                        Your Fun Credits are below the {formatIndianCredits(minBetCredits)} minimum spin bet. Wait until 12:00 AM IST for your next free 1,00,000 refill
+                        {availableCoins > 0
+                          ? " or convert your Poppo Coins right now."
+                          : "."}
+                      </p>
+                    )}
+
+                    {availableCoins > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveOverlay("wallet")}
+                        className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-cyan-300/60 bg-gradient-to-b from-[#06B6D4] to-[#0E7490] px-4 py-3 text-xs font-extrabold text-white shadow-md transition-all hover:brightness-110"
+                      >
+                        <ArrowRightLeft className="h-4 w-4" />
+                        <span>
+                          Convert Poppo Coins ({formatIndianCredits(availableCoins)}) to Credits
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveOverlay("none")}
+                      className="mt-3 inline-flex w-full items-center justify-center rounded-xl border border-white/15 bg-white/5 py-2.5 text-xs font-bold text-cyan-100 transition-colors hover:bg-white/10"
+                    >
+                      Back to Reels
+                    </button>
+                  </>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* 4. 5x3 FISH PAYTABLE, PROGRESSIVE JACKPOT & 12 PAYLINES MODAL */}
       <AnimatePresence>
         {activeOverlay === "paytable" && (
@@ -2402,7 +2495,7 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
                 </button>
               </div>
 
-              {/* Progressive Reef Jackpot & Lucky Drop Info */}
+              {/* Progressive Reef Jackpot & Daily 1 Lakh Gift Info */}
               <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
                 <div className="rounded-2xl border border-[#D4A85B]/55 bg-gradient-to-br from-[#FFF9EB] to-[#FAF0DC] p-3">
                   <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#8A5D1B]">
@@ -2419,14 +2512,14 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
 
                 <div className="rounded-2xl border border-[#0F766E]/35 bg-[#F2FAF9] p-3">
                   <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F766E]">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>3-Minute Lucky Drop Chest</span>
+                    <Gift className="h-3.5 w-3.5" />
+                    <span>Daily 1 Lakh Free Gift</span>
                   </p>
                   <p className="font-mono-tabular mt-1 text-base font-black text-stone-950">
-                    +15,000 – 50,000 Credits
+                    +{formatIndianCredits(config.dailyRewardCredits)} Credits
                   </p>
                   <p className="mt-0.5 text-[11px] text-stone-600">
-                    Unlocks every 3 minutes on the bottom console to boost your Fun Credit wallet &amp; daily rank.
+                    Claim once every day after 12:00 AM IST via the glowing Gift icon or empty-wallet prompt.
                   </p>
                 </div>
               </div>
