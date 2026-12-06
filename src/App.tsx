@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AnimatePresence, motion, useMotionValueEvent, useReducedMotion, useScroll } from "motion/react";
 import {
@@ -56,7 +56,9 @@ import {
   adminLoginRequest,
   adminLogoutRequest,
   fetchAdminAuthStatus,
+  fetchAdminDashboard,
   fetchPublicPortalData,
+  fetchSlotOverview,
   setupAdminCredentials,
 } from "./lib/api";
 import { classifyPortalLink } from "./lib/url";
@@ -256,6 +258,14 @@ export default function App() {
   const [adminToken, setAdminToken] = useState("");
   const [adminData, setAdminData] = useState<AdminDashboardData | null>(null);
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [adminUpdateVersion, setAdminUpdateVersion] = useState(0);
+  const [balanceRefreshVersion, setBalanceRefreshVersion] = useState(0);
+  const initialHydratedRef = useRef(false);
+  const adminTokenRef = useRef("");
+
+  useEffect(() => {
+    adminTokenRef.current = adminToken;
+  }, [adminToken]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -286,31 +296,68 @@ export default function App() {
     setLogoImgFailed(false);
   }, [portalData.config.LOGO_URL]);
 
-  // Load persisted portal data from Express backend with crisp splash loader transition
+  // Load persisted portal data on mount AND immediately force-refresh all portalData & user balances from Google Sheet on every Admin update action
   useEffect(() => {
     let active = true;
+    const isAdminTriggeredRefresh = adminUpdateVersion > 0 && initialHydratedRef.current;
+
+    const persistCustomLinks = (data: PublicPortalData) => {
+      try {
+        localStorage.setItem(
+          "UDAN_CUSTOM_LINKS",
+          JSON.stringify({
+            DOWNLOAD_URL: data.config.DOWNLOAD_URL || "",
+            SUPPORT_URL: data.config.SUPPORT_URL || "",
+            GALLERY_URL: data.config.GALLERY_URL || "",
+          })
+        );
+      } catch {
+        // Ignore storage error
+      }
+    };
+
+    if (isAdminTriggeredRefresh) {
+      const activeToken = adminTokenRef.current;
+      Promise.allSettled([
+        fetchPublicPortalData(true),
+        fetchSlotOverview(undefined, true),
+        activeToken ? fetchAdminDashboard(activeToken, true) : Promise.resolve(null),
+      ]).then(([portalResult, _slotResult, adminResult]) => {
+        if (!active) return;
+        if (portalResult.status === "fulfilled" && portalResult.value) {
+          setPortalData(portalResult.value);
+          persistCustomLinks(portalResult.value);
+        }
+        if (
+          adminResult.status === "fulfilled" &&
+          adminResult.value &&
+          adminResult.value.adminData
+        ) {
+          setAdminData(adminResult.value.adminData);
+          if (adminResult.value.adminData.publicData) {
+            setPortalData(adminResult.value.adminData.publicData);
+            persistCustomLinks(adminResult.value.adminData.publicData);
+          }
+        }
+        setBalanceRefreshVersion((prev) => prev + 1);
+      });
+
+      return () => {
+        active = false;
+      };
+    }
+
     const startedAt = Date.now();
     const minSplashMs = prefersReducedMotion ? 0 : 520;
     const failsafeTimer = window.setTimeout(() => {
       if (active) setInitialLoading(false);
     }, 1800);
 
-    fetchPublicPortalData()
+    fetchPublicPortalData(false)
       .then((data) => {
         if (!active) return;
         setPortalData(data);
-        try {
-          localStorage.setItem(
-            "UDAN_CUSTOM_LINKS",
-            JSON.stringify({
-              DOWNLOAD_URL: data.config.DOWNLOAD_URL || "",
-              SUPPORT_URL: data.config.SUPPORT_URL || "",
-              GALLERY_URL: data.config.GALLERY_URL || "",
-            })
-          );
-        } catch {
-          // Ignore storage error
-        }
+        persistCustomLinks(data);
         if (data.faqs.length > 0) {
           setOpenFaqId(data.faqs[0].id);
         }
@@ -319,6 +366,7 @@ export default function App() {
         // Keep seeded fallback data cleanly if backend is restarting
       })
       .finally(() => {
+        initialHydratedRef.current = true;
         if (!active) return;
         const elapsed = Date.now() - startedAt;
         const remaining = Math.max(0, minSplashMs - elapsed);
@@ -331,9 +379,9 @@ export default function App() {
       active = false;
       window.clearTimeout(failsafeTimer);
     };
-  }, [prefersReducedMotion]);
+  }, [prefersReducedMotion, adminUpdateVersion]);
 
-  // Subscribe to real-time SSE portal updates so every Admin edit reflects live across open tabs
+  // Subscribe to real-time SSE portal & balance updates so every Admin edit reflects live across open tabs
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const source = new EventSource("/api/portal/stream");
@@ -347,9 +395,14 @@ export default function App() {
         // Ignore malformed event frame
       }
     };
+    const onBalanceRefresh = () => {
+      setBalanceRefreshVersion((prev) => prev + 1);
+    };
     source.addEventListener("portal-update", onPortalUpdate as EventListener);
+    source.addEventListener("balance-refresh", onBalanceRefresh as EventListener);
     return () => {
       source.removeEventListener("portal-update", onPortalUpdate as EventListener);
+      source.removeEventListener("balance-refresh", onBalanceRefresh as EventListener);
       source.close();
     };
   }, []);
@@ -1602,9 +1655,13 @@ export default function App() {
         onClose={() => setAdminPanelOpen(false)}
         onSignOut={(openLoginAfter) => void handleAdminSignOut(openLoginAfter)}
         onTokenChange={(nextToken) => setAdminToken(nextToken)}
-        onAdminDataUpdate={(nextAdmin, nextPublic) => {
+        onAdminDataUpdate={(nextAdmin, nextPublic, isUpdateAction = true) => {
           setAdminData(nextAdmin);
           setPortalData(nextPublic);
+          setBalanceRefreshVersion((prev) => prev + 1);
+          if (isUpdateAction) {
+            setAdminUpdateVersion((prev) => prev + 1);
+          }
         }}
         onViewCertificate={(rec) => setActiveCertificate(rec)}
         onToast={showToast}
@@ -1621,6 +1678,7 @@ export default function App() {
         {arcadeOpen && (
           <SlotArcadeView
             agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+            refreshSignal={balanceRefreshVersion}
             onClose={() => setArcadeOpen(false)}
             onToast={showToast}
           />

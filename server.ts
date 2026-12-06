@@ -1247,6 +1247,14 @@ let activeSheetSyncPromise: Promise<{
   error?: string;
 }> | null = null;
 
+let activeForcedSheetPullPromise: Promise<{
+  ok: boolean;
+  pulledChanges: number;
+  cached?: boolean;
+  error?: string;
+}> | null = null;
+let lastForcedSheetPullAtMs = 0;
+
 // Single serialized mutex queue so push, pull, and single-profile upserts NEVER overlap
 let sheetSyncQueue: Promise<unknown> = Promise.resolve();
 
@@ -1301,6 +1309,8 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
       // Keep active deletion tombstones until TTL expires so delayed Sheet reads never resurrect deleted rows
       recordSheetSyncSnapshot(db, false);
       saveDatabase(db);
+      lastForcedSheetPullAtMs = 0;
+      broadcastPortalUpdate(db);
 
       const nowMs = Date.now();
       sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
@@ -1401,6 +1411,71 @@ async function runBidirectionalSheetSync(): Promise<{
 
   activeSheetSyncPromise = runPromise;
   return runPromise;
+}
+
+async function refreshStateFromGoogleSheetNow(minCooldownMs = 2500): Promise<{
+  ok: boolean;
+  pulledChanges: number;
+  cached?: boolean;
+  error?: string;
+}> {
+  if (activeForcedSheetPullPromise) {
+    return activeForcedSheetPullPromise;
+  }
+
+  const dbCheck = ensureDatabase();
+  if (!getEffectiveSheetWebhookUrl(dbCheck)) {
+    return { ok: false, pulledChanges: 0, error: "Apps Script Web App URL not configured yet." };
+  }
+
+  if (minCooldownMs > 0 && Date.now() - lastForcedSheetPullAtMs < minCooldownMs) {
+    return { ok: true, pulledChanges: 0, cached: true };
+  }
+
+  const pullPromise = enqueueSheetSync(async () => {
+    const db = ensureDatabase();
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (!webhookUrl) {
+      return { ok: false, pulledChanges: 0, error: "Apps Script Web App URL not configured yet." };
+    }
+
+    sheetSyncState.inFlight = true;
+    try {
+      const slotData = getSlotSlice(db);
+      pruneSlotRankingHistoryInPlace(slotData);
+
+      const pullRes = await pullFromGoogleSheetWebhook(webhookUrl);
+      if (!pullRes.ok || !pullRes.data) {
+        return { ok: false, pulledChanges: 0, error: pullRes.error || "Sheet pull failed" };
+      }
+
+      const pulledChanges = applyPulledSheetState(db, pullRes.data);
+      const nowMs = Date.now();
+      lastForcedSheetPullAtMs = nowMs;
+      sheetSyncState.lastSyncAtIso = new Date(nowMs).toISOString();
+      sheetSyncState.lastPulledChanges = pulledChanges;
+      sheetSyncState.lastError = "";
+
+      if (pulledChanges > 0) {
+        saveDatabase(db);
+        broadcastPortalUpdate(db);
+      }
+
+      return { ok: true, pulledChanges };
+    } catch (err) {
+      return {
+        ok: false,
+        pulledChanges: 0,
+        error: err instanceof Error ? err.message : "Sheet pull failed",
+      };
+    } finally {
+      sheetSyncState.inFlight = false;
+      activeForcedSheetPullPromise = null;
+    }
+  });
+
+  activeForcedSheetPullPromise = pullPromise;
+  return pullPromise;
 }
 
 function saveDatabase(db: StoredPortalDatabase): void {
@@ -1832,9 +1907,11 @@ function buildAdminDashboardData(db: StoredPortalDatabase): AdminDashboardData {
 function broadcastPortalUpdate(db: StoredPortalDatabase): void {
   if (liveClients.size === 0) return;
   const payload = JSON.stringify(buildPublicPortalData(db));
+  const balancePayload = JSON.stringify({ updatedAt: Date.now() });
   for (const client of liveClients) {
     try {
       client.write(`event: portal-update\ndata: ${payload}\n\n`);
+      client.write(`event: balance-refresh\ndata: ${balancePayload}\n\n`);
     } catch {
       liveClients.delete(client);
     }
@@ -1901,7 +1978,11 @@ async function startServer(): Promise<void> {
   });
 
   // PUBLIC ROUTES
-  app.get("/api/portal", (_req, res) => {
+  app.get("/api/portal", async (req, res) => {
+    const forceRefresh = String(req.query.refresh || "") === "1";
+    if (forceRefresh) {
+      await refreshStateFromGoogleSheetNow(2500);
+    }
     const db = ensureDatabase();
     res.json({ success: true, data: buildPublicPortalData(db) });
   });
@@ -2263,8 +2344,14 @@ async function startServer(): Promise<void> {
   app.get("/api/admin/dashboard", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const skipSync = String(req.query.skipSync || "") === "1";
+    const forceRefresh = String(req.query.refresh || "") === "1";
     if (!skipSync && getEffectiveSheetWebhookUrl(db)) {
-      await runBidirectionalSheetSync();
+      if (forceRefresh) {
+        lastForcedSheetPullAtMs = 0;
+        await refreshStateFromGoogleSheetNow(0);
+      } else {
+        await runBidirectionalSheetSync();
+      }
     }
     res.json({ success: true, adminData: buildAdminDashboardData(ensureDatabase()) });
   });
@@ -2708,7 +2795,11 @@ async function startServer(): Promise<void> {
     };
   }
 
-  app.get("/api/slot/overview", (req, res) => {
+  app.get("/api/slot/overview", async (req, res) => {
+    const forceRefresh = String(req.query.refresh || "") === "1";
+    if (forceRefresh) {
+      await refreshStateFromGoogleSheetNow(2500);
+    }
     const db = ensureDatabase();
     const slotData = getSlotSlice(db);
     const prunedCount = pruneSlotRankingHistoryInPlace(slotData);

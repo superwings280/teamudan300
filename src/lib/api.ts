@@ -76,8 +76,9 @@ async function apiRequest<T>(url: string, options: RequestInit = {}, token?: str
   return data;
 }
 
-export async function fetchPublicPortalData(): Promise<PublicPortalData> {
-  const res = await apiRequest<{ success: boolean; data: PublicPortalData }>("/api/portal");
+export async function fetchPublicPortalData(forceSheetRefresh = false): Promise<PublicPortalData> {
+  const url = forceSheetRefresh ? "/api/portal?refresh=1" : "/api/portal";
+  const res = await apiRequest<{ success: boolean; data: PublicPortalData }>(url);
   return res.data;
 }
 
@@ -164,9 +165,11 @@ export async function updateAdminCredentials(
 }
 
 export async function fetchAdminDashboard(
-  token: string
+  token: string,
+  forceSheetRefresh = false
 ): Promise<{ success: boolean; adminData: AdminDashboardData }> {
-  return apiRequest("/api/admin/dashboard", { method: "GET" }, token);
+  const url = forceSheetRefresh ? "/api/admin/dashboard?refresh=1" : "/api/admin/dashboard";
+  return apiRequest(url, { method: "GET" }, token);
 }
 
 export async function updateFeedbackAdmin(
@@ -307,8 +310,12 @@ export async function resetPortalDefaultsAdmin(
 
 /* ======================== 3D SLOT ARCADE PLAYER API ======================== */
 
-export async function fetchSlotOverview(playerToken?: string): Promise<SlotOverviewResponse> {
-  return apiRequest<SlotOverviewResponse>("/api/slot/overview", { method: "GET" }, playerToken);
+export async function fetchSlotOverview(
+  playerToken?: string,
+  forceSheetRefresh = false
+): Promise<SlotOverviewResponse> {
+  const url = forceSheetRefresh ? "/api/slot/overview?refresh=1" : "/api/slot/overview";
+  return apiRequest<SlotOverviewResponse>(url, { method: "GET" }, playerToken);
 }
 
 export async function registerSlotProfile(payload: {

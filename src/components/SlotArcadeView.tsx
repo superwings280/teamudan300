@@ -80,6 +80,7 @@ import { UnderwaterAtmosphere } from "./UnderwaterAtmosphere";
 
 interface SlotArcadeViewProps {
   agencyName: string;
+  refreshSignal?: number;
   onClose: () => void;
   onToast: (message: string) => void;
 }
@@ -136,7 +137,11 @@ function formatCountdown(ms: number): string {
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
+export function SlotArcadeView({
+  refreshSignal = 0,
+  onClose,
+  onToast,
+}: SlotArcadeViewProps) {
   // Player auth token kept strictly in JS/React memory (HttpOnly cookie restores returning sessions across reloads)
   const playerTokenRef = useRef<string>("");
 
@@ -335,60 +340,72 @@ export function SlotArcadeView({ onClose, onToast }: SlotArcadeViewProps) {
     };
   }, []);
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const res = await fetchSlotOverview(playerTokenRef.current || undefined);
-      if (!mountedRef.current) return;
-      setConfig(res.config);
-      setProfile(res.profile);
-      if (res.sessionToken) {
-        updatePlayerToken(res.sessionToken);
-      }
-      setLeaderboard(res.leaderboard);
-      setRedemptions(res.redemptions);
-      setProgressiveJackpot(
-        typeof res.progressiveJackpotCredits === "number"
-          ? res.progressiveJackpotCredits
-          : PROGRESSIVE_JACKPOT_SEED
-      );
-      setIstDayKey(res.istDayKey || getIstDateKey());
-      setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
-      if (res.profile) {
-        setProfileName(res.profile.name);
-        setProfilePoppoId(res.profile.poppoId);
-        setProfilePhone(res.profile.phone || "");
-        setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
-        setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
-        if (
-          !initialEmptyGiftPromptedRef.current &&
-          res.profile.credits < SLOT_BET_OPTIONS[0]
-        ) {
-          initialEmptyGiftPromptedRef.current = true;
-          setActiveOverlay("dailyGift");
+  const loadOverview = useCallback(
+    async (forceSheetRefresh = false) => {
+      try {
+        const res = await fetchSlotOverview(
+          playerTokenRef.current || undefined,
+          forceSheetRefresh
+        );
+        if (!mountedRef.current) return;
+        setConfig(res.config);
+        setProfile(res.profile);
+        if (res.sessionToken) {
+          updatePlayerToken(res.sessionToken);
+        }
+        setLeaderboard(res.leaderboard);
+        setRedemptions(res.redemptions);
+        setProgressiveJackpot(
+          typeof res.progressiveJackpotCredits === "number"
+            ? res.progressiveJackpotCredits
+            : PROGRESSIVE_JACKPOT_SEED
+        );
+        setIstDayKey(res.istDayKey || getIstDateKey());
+        setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
+        if (res.profile) {
+          setProfileName(res.profile.name);
+          setProfilePoppoId(res.profile.poppoId);
+          setProfilePhone(res.profile.phone || "");
+          setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
+          setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
+          if (
+            !initialEmptyGiftPromptedRef.current &&
+            res.profile.credits < SLOT_BET_OPTIONS[0]
+          ) {
+            initialEmptyGiftPromptedRef.current = true;
+            setActiveOverlay("dailyGift");
+          }
+        }
+      } catch (error) {
+        onToast(
+          error instanceof Error ? error.message : "Unable to load Reef Treasures"
+        );
+      } finally {
+        if (mountedRef.current) {
+          setLoading(false);
+          setOverviewHydrated(true);
         }
       }
-    } catch (error) {
-      onToast(
-        error instanceof Error ? error.message : "Unable to load Reef Treasures"
-      );
-    } finally {
-      if (mountedRef.current) {
-        setLoading(false);
-        setOverviewHydrated(true);
-      }
-    }
-  }, [onToast, updatePlayerToken]);
+    },
+    [onToast, updatePlayerToken]
+  );
 
   useEffect(() => {
-    void loadOverview();
+    void loadOverview(false);
   }, [loadOverview]);
+
+  // Immediately refresh user balances & leaderboard from Google Sheet whenever an Admin performs an update action
+  useEffect(() => {
+    if (!refreshSignal) return;
+    void loadOverview(true);
+  }, [refreshSignal, loadOverview]);
 
   // Auto-refresh Daily Leaderboard right at 12:00 AM IST midnight for every user
   useEffect(() => {
     const currentIstKey = getIstDateKey(nowMs);
     if (currentIstKey !== lastMidnightRefreshKeyRef.current) {
       lastMidnightRefreshKeyRef.current = currentIstKey;
-      void loadOverview();
+      void loadOverview(false);
     }
   }, [nowMs, loadOverview]);
 

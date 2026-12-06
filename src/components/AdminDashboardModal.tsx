@@ -86,7 +86,11 @@ interface AdminDashboardModalProps {
   onClose: () => void;
   onSignOut: (openLoginAfter?: boolean) => void;
   onTokenChange: (nextToken: string) => void;
-  onAdminDataUpdate: (nextAdmin: AdminDashboardData, nextPublic: PublicPortalData) => void;
+  onAdminDataUpdate: (
+    nextAdmin: AdminDashboardData,
+    nextPublic: PublicPortalData,
+    isUpdateAction?: boolean
+  ) => void;
   onViewCertificate: (record: NocRequestRecord) => void;
   onToast: (message: string) => void;
   onSessionExpired: () => void;
@@ -236,9 +240,9 @@ export function AdminDashboardModal({
   const handleSync = async () => {
     setBusy(true);
     try {
-      const res = await fetchAdminDashboard(token);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
-      onToast("Portal data synced");
+      const res = await fetchAdminDashboard(token, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
+      onToast("Portal data & user balances synced from Google Sheet");
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -254,7 +258,7 @@ export function AdminDashboardModal({
         status,
         admin_note: noteDrafts[requestId] || "",
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -268,7 +272,7 @@ export function AdminDashboardModal({
     try {
       const res = await deleteNocRequestAdmin(token, requestId);
       setConfirmDeleteId(null);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -285,7 +289,7 @@ export function AdminDashboardModal({
         status,
         admin_note: fbNoteDrafts[feedbackId] || "",
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -299,7 +303,7 @@ export function AdminDashboardModal({
     try {
       const res = await deleteFeedbackAdmin(token, feedbackId);
       setConfirmDeleteFbId(null);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -312,7 +316,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await syncFeedbackSheetAdmin(token, sheetUrlDraft.trim());
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -356,7 +360,7 @@ export function AdminDashboardModal({
       } catch {
         // Ignore storage restrictions
       }
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast("Download, Support & Gallery links saved & live across portal");
     } catch (err) {
       handleApiError(err);
@@ -369,7 +373,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminSettings(token, settingsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -410,7 +414,7 @@ export function AdminDashboardModal({
         newPassword: newPassword.trim() || undefined,
       });
       onTokenChange(res.token);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -432,7 +436,7 @@ export function AdminDashboardModal({
     try {
       const res = await resetPortalDefaultsAdmin(token);
       setConfirmReset(false);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -445,7 +449,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminNocPolicy(token, policyDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -458,7 +462,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminNews(token, newsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -471,7 +475,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminButtons(token, buttonsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -484,7 +488,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminFaqs(token, faqsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -614,7 +618,9 @@ export function AdminDashboardModal({
               <AdminSlotManagerTab
                 token={token}
                 adminData={adminData}
-                onSyncAdminData={(nextAdmin) => onAdminDataUpdate(nextAdmin, nextAdmin.publicData)}
+                onSyncAdminData={(nextAdmin, isUpdateAction = true) =>
+                  onAdminDataUpdate(nextAdmin, nextAdmin.publicData, isUpdateAction)
+                }
                 onToast={onToast}
               />
             )}

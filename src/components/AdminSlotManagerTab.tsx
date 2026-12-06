@@ -91,7 +91,7 @@ function buildSpreadsheetUrl(spreadsheetId: string): string {
 interface AdminSlotManagerTabProps {
   token: string;
   adminData: AdminDashboardData;
-  onSyncAdminData: (data: AdminDashboardData) => void;
+  onSyncAdminData: (data: AdminDashboardData, isUpdateAction?: boolean) => void;
   onToast: (message: string) => void;
 }
 

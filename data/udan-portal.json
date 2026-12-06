@@ -343,22 +343,6 @@
     },
     "profiles": [
       {
-        "poppoId": "2931185",
-        "name": "RJ_DELHI",
-        "phone": "6548725435",
-        "dp": "avatar:champagne-crown",
-        "credits": 492898,
-        "poppoCoins": 10000,
-        "totalSpins": 0,
-        "totalWonCredits": 0,
-        "biggestWin": 0,
-        "lastDailyClaimIso": "2026-12-04T07:10:06.310Z",
-        "createdAtIso": "2026-12-04T07:10:06.310Z",
-        "updatedAtIso": "2026-12-05T05:15:02.560Z",
-        "sheetSynced": true,
-        "passwordHash": "scrypt$29533b29d135061fca86a6aaee42e2c4$54354819f9875ae204cd5352dcd4858c620fbcc700c5968a2460bde6b280199dbe91a345323b44c99c42f6b6b9a59793618640cb2fc9645b7f73440f86fa61a7"
-      },
-      {
         "poppoId": "3132122",
         "name": "Rock",
         "phone": "8585588556",
@@ -404,46 +388,85 @@
         "createdAtIso": "2026-12-04T15:36:53.849Z",
         "updatedAtIso": "2026-12-04T15:41:42.463Z",
         "sheetSynced": true
+      },
+      {
+        "poppoId": "10045913",
+        "name": "Sameer agency",
+        "phone": "+9172756 06340",
+        "dp": "data:image/jpeg;base64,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",
+        "passwordHash": "scrypt$abf564ae314ebb1dec8a1a084832b6c9$b70b735d0c9dea2bc1ab56310dd2d77b480cae454e1b8e7eb825df61a50e61b5312e45eed55465ea05ba69a5b004ac96d12f2ee157982b4fdcee72ec7d20e092",
+        "credits": 664,
+        "poppoCoins": 0,
+        "totalSpins": 0,
+        "totalWonCredits": 0,
+        "biggestWin": 0,
+        "lastDailyClaimIso": "2026-12-05T09:02:26.785Z",
+        "createdAtIso": "2026-12-05T09:02:26.785Z",
+        "updatedAtIso": "2026-12-05T14:23:28.431Z",
+        "sheetSynced": true
+      },
+      {
+        "poppoId": "71298514",
+        "name": "Poco m7 5G",
+        "phone": "9919438071",
+        "dp": "avatar:champagne-crown",
+        "passwordHash": "scrypt$36ea623558d970c36c60ac5a3610afc1$5cb38109475dc5824bcfa115f83c520ba8e8a95db89f511e2bce7557ab180091f544c14de3929976d1b2068a635420f9b47f1d6f6bf29b55af9066f83c02bb79",
+        "credits": 165,
+        "poppoCoins": 0,
+        "totalSpins": 2,
+        "totalWonCredits": 9000,
+        "biggestWin": 9000,
+        "lastDailyClaimIso": "2026-12-05T09:30:38.511Z",
+        "createdAtIso": "2026-12-05T09:30:38.511Z",
+        "updatedAtIso": "2026-12-05T09:32:31.818Z",
+        "sheetSynced": true
       }
     ],
     "rankingHistory": [],
     "redemptions": [],
     "dailyTop3Archive": [],
     "sheetProfileBaselines": {
-      "2931185": {
-        "name": "RJ_DELHI",
-        "credits": 492898,
-        "poppoCoins": 10000,
-        "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-05T05:25:25.602Z"
-      },
       "3058995": {
         "name": "Shafi ❤️bella",
         "credits": 48,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-05T05:25:25.602Z"
+        "syncedAtIso": "2026-12-05T14:31:21.409Z"
       },
       "3132122": {
         "name": "Rock",
         "credits": 266659,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-05T05:25:25.602Z"
+        "syncedAtIso": "2026-12-05T14:31:21.409Z"
       },
       "3149627": {
         "name": "chubby girl",
         "credits": 933,
         "poppoCoins": 0,
         "dpLabel": "avatar:champagne-crown",
-        "syncedAtIso": "2026-12-05T05:25:25.602Z"
+        "syncedAtIso": "2026-12-05T14:31:21.409Z"
+      },
+      "10045913": {
+        "name": "Sameer agency",
+        "credits": 664,
+        "poppoCoins": 0,
+        "dpLabel": "dpimg:jpeg;base64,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",
+        "syncedAtIso": "2026-12-05T14:31:21.409Z"
+      },
+      "71298514": {
+        "name": "Poco m7 5G",
+        "credits": 165,
+        "poppoCoins": 0,
+        "dpLabel": "avatar:champagne-crown",
+        "syncedAtIso": "2026-12-05T14:31:21.409Z"
       }
     },
     "progressiveJackpotCredits": 250000
   },
   "sheetSyncSnapshot": {
     "initialized": true,
-    "syncedAtIso": "2026-12-05T05:25:25.601Z",
+    "syncedAtIso": "2026-12-05T14:31:21.409Z",
     "settings": {
       "APP_NAME": "TEAM UDAN | Live Creator Studio",
       "AGENCY_NAME": "TEAM UDAN",
@@ -463,10 +486,11 @@
     },
     "nocPolicyJson": "[{\"tier_id\":\"TIER_1\",\"level_range\":\"Level 5 – 10\",\"fee_usd\":\"$300\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_2\",\"level_range\":\"Level 10 – 15\",\"fee_usd\":\"$600\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_3\",\"level_range\":\"Level 15 – 20\",\"fee_usd\":\"$800\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"},{\"tier_id\":\"TIER_4\",\"level_range\":\"Level 20+\",\"fee_usd\":\"$1,200\",\"guarantee_en\":\"Guaranteed Leave · Zero Objection\",\"guarantee_hi\":\"गारंटीड लीव · बिना किसी आपत्ति के\",\"guarantee_hinglish\":\"Guaranteed Leave · Bina Objection\",\"active\":\"YES\"}]",
     "profileIds": [
-      "2931185",
       "3132122",
       "3058995",
-      "3149627"
+      "3149627",
+      "10045913",
+      "71298514"
     ],
     "nocRequestIds": [],
     "feedbackIds": [
