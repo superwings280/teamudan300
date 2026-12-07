@@ -79,6 +79,7 @@ export interface SlotRankingEntry {
   scoreDelta: number;
   winCredits: number;
   betCredits: number;
+  spinsCount?: number;
   winTier: SlotWinTier;
   istDayKey?: string; // YYYY-MM-DD in Asia/Kolkata (IST) for exact 12:00 AM IST reset
   createdAtIso: string;
@@ -165,12 +166,27 @@ export interface SlotSpinResponse {
   nextResetIso: string;
 }
 
+export interface SlotPublicTop3WinnerRecord {
+  archiveId: string;
+  istDayKey: string;
+  rank: 1 | 2 | 3;
+  poppoId: string;
+  name: string;
+  dp: string;
+  walletCredits: number;
+  bestWinToday: number;
+  rewardCoins: number;
+  payoutStatus: SlotDailyTop3PayoutStatus;
+  paidAtIso: string;
+}
+
 export interface SlotOverviewResponse {
   success: boolean;
   config: SlotGameConfig;
   profile: SlotPlayerProfile | null;
   sessionToken?: string;
   leaderboard: SlotLeaderboardRow[];
+  recentTop3Winners?: SlotPublicTop3WinnerRecord[];
   redemptions: SlotRedemptionRecord[];
   activePlayersCount: number;
   progressiveJackpotCredits: number;

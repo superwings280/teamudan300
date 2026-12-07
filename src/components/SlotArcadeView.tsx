@@ -62,6 +62,7 @@ import type {
   SlotLeaderboardRow,
   SlotMatchedPayline,
   SlotPlayerProfile,
+  SlotPublicTop3WinnerRecord,
   SlotRedemptionRecord,
   SlotSymbolId,
   SlotWinTier,
@@ -178,6 +179,8 @@ export function SlotArcadeView({
   });
   const [profile, setProfile] = useState<SlotPlayerProfile | null>(null);
   const [leaderboard, setLeaderboard] = useState<SlotLeaderboardRow[]>([]);
+  const [recentTop3Winners, setRecentTop3Winners] = useState<SlotPublicTop3WinnerRecord[]>([]);
+  const [rankingTab, setRankingTab] = useState<"today" | "top3">("today");
   const [redemptions, setRedemptions] = useState<SlotRedemptionRecord[]>([]);
   const [progressiveJackpot, setProgressiveJackpot] = useState<number>(
     PROGRESSIVE_JACKPOT_SEED
@@ -354,6 +357,9 @@ export function SlotArcadeView({
           updatePlayerToken(res.sessionToken);
         }
         setLeaderboard(res.leaderboard);
+        if (Array.isArray(res.recentTop3Winners)) {
+          setRecentTop3Winners(res.recentTop3Winners);
+        }
         setRedemptions(res.redemptions);
         setProgressiveJackpot(
           typeof res.progressiveJackpotCredits === "number"
@@ -405,19 +411,43 @@ export function SlotArcadeView({
     const currentIstKey = getIstDateKey(nowMs);
     if (currentIstKey !== lastMidnightRefreshKeyRef.current) {
       lastMidnightRefreshKeyRef.current = currentIstKey;
-      void loadOverview(false);
+      void loadOverview(true);
     }
   }, [nowMs, loadOverview]);
+
+  // Keep Today's 24h Ranking live while the Ranking popup is open
+  useEffect(() => {
+    if (activeOverlay !== "ranking") return;
+    const timer = window.setInterval(() => {
+      void loadOverview(true);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [activeOverlay, loadOverview]);
 
   const openOverlayAndPause = useCallback(
     (overlay: ActiveOverlay) => {
       setActiveOverlay(overlay);
       if (overlay === "ranking") {
-        void loadOverview();
+        void loadOverview(true);
       }
     },
     [loadOverview]
   );
+
+  const groupedRecentTop3 = useMemo(() => {
+    const map = new Map<string, SlotPublicTop3WinnerRecord[]>();
+    for (const rec of recentTop3Winners) {
+      const list = map.get(rec.istDayKey) || [];
+      list.push(rec);
+      map.set(rec.istDayKey, list);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([dayKey, rows]) => ({
+        istDayKey: dayKey,
+        rows: [...rows].sort((a, b) => a.rank - b.rank),
+      }));
+  }, [recentTop3Winners]);
 
   const handleSessionExpiredError = useCallback(
     (error: unknown, fallbackMessage: string) => {
@@ -1605,9 +1635,9 @@ export function SlotArcadeView({
               </div>
 
               <div className="mt-3 rounded-2xl border border-[#D4A85B]/45 bg-gradient-to-r from-[#FFF9EB] via-[#FAF0DC] to-[#EEF8F7] p-3">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
                   <span className="text-[#8A5D1B] uppercase">
-                    Daily Poppo Coin Rewards
+                    Auto-Paid Daily Top 3 Rewards
                   </span>
                   <span className="font-mono-tabular inline-flex items-center gap-1 text-[#0F766E]">
                     <Clock className="h-3.5 w-3.5" />
@@ -1651,70 +1681,187 @@ export function SlotArcadeView({
                 </div>
               </div>
 
+              {/* 2-Tab Switcher: Today's Live 24h Board | Yesterday & Past Top 3 Winners */}
+              <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-stone-200/90 bg-stone-100/80 p-1">
+                <button
+                  type="button"
+                  onClick={() => setRankingTab("today")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-all ${
+                    rankingTab === "today"
+                      ? "bg-white text-stone-950 shadow-xs"
+                      : "text-stone-600 hover:text-stone-900"
+                  }`}
+                >
+                  <Trophy className="h-3.5 w-3.5 text-[#C58A28]" />
+                  <span>Today Live ({leaderboard.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRankingTab("top3")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-all ${
+                    rankingTab === "top3"
+                      ? "bg-white text-stone-950 shadow-xs"
+                      : "text-stone-600 hover:text-stone-900"
+                  }`}
+                >
+                  <Crown className="h-3.5 w-3.5 text-[#9D2B48]" />
+                  <span>Past Top 3 ({groupedRecentTop3.length})</span>
+                </button>
+              </div>
+
               <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-                {leaderboard.length === 0 ? (
-                  <p className="rounded-2xl border border-stone-200 bg-[#FDFBF7] py-8 text-center text-xs font-medium text-stone-500">
-                    New IST day started at 12:00 AM! Spin now to claim #1 with your Fun Credit wallet.
-                  </p>
+                {rankingTab === "today" ? (
+                  leaderboard.length === 0 ? (
+                    <div className="rounded-2xl border border-stone-200 bg-[#FDFBF7] px-4 py-8 text-center">
+                      <p className="text-xs font-bold text-stone-700">
+                        New 24-hour IST race started at 12:00 AM!
+                      </p>
+                      <p className="mt-1 text-[11px] text-stone-500">
+                        Spin once to join Today&apos;s live board. Every active player stays listed all day until 12:00 AM IST.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {leaderboard.map((row) => {
+                        const isSelf = profile && row.poppoId === profile.poppoId;
+                        const walletBalance = row.currentCredits ?? row.totalScore;
+                        return (
+                          <div
+                            key={row.poppoId}
+                            className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
+                              isSelf
+                                ? "border-[#9D2B48] bg-[#FCF2F5]"
+                                : row.rank === 1
+                                  ? "border-[#D4A85B] bg-gradient-to-r from-[#FFFDF7] to-[#FAF0DC]"
+                                  : "border-stone-200/80 bg-white"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <div className="flex w-8 shrink-0 items-center justify-center">
+                                {row.rank <= 3 ? (
+                                  <LeaderboardCrownGraphic
+                                    rank={row.rank as 1 | 2 | 3}
+                                  />
+                                ) : (
+                                  <span className="font-mono-tabular text-xs font-extrabold text-stone-500">
+                                    #{row.rank}
+                                  </span>
+                                )}
+                              </div>
+                              <PlayerDpAvatar dp={row.dp} name={row.name} size="sm" />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-stone-950">
+                                  {row.name}{" "}
+                                  {isSelf && (
+                                    <span className="text-[10px] font-extrabold text-[#9D2B48]">
+                                      (You)
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="font-mono-tabular text-[11px] font-semibold text-[#0F766E]">
+                                  Wallet: {formatIndianCredits(walletBalance)} Credits
+                                </p>
+                                <p className="font-mono-tabular text-[10px] text-stone-500">
+                                  ID {row.poppoId}
+                                  {row.bestWinToday > 0
+                                    ? ` · Best Win ${formatIndianCredits(row.bestWinToday)}`
+                                    : ""}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
+                                +{formatIndianCredits(row.rewardCoins)}
+                              </p>
+                              <p className="text-[10px] font-semibold text-stone-500">
+                                Coins
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <p className="pt-1 text-center text-[10px] font-medium text-stone-500">
+                        Top 3 winners are archived permanently &amp; Poppo Coins auto-credit at 12:00 AM IST.
+                      </p>
+                    </>
+                  )
+                ) : groupedRecentTop3.length === 0 ? (
+                  <div className="rounded-2xl border border-stone-200 bg-[#FDFBF7] px-4 py-8 text-center">
+                    <p className="text-xs font-bold text-stone-700">
+                      No completed daily Top 3 archive yet
+                    </p>
+                    <p className="mt-1 text-[11px] text-stone-500">
+                      Tonight&apos;s Top 3 wallet leaders will automatically lock here and receive their Poppo Coins at 12:00 AM IST.
+                    </p>
+                  </div>
                 ) : (
-                  leaderboard.map((row) => {
-                    const isSelf = profile && row.poppoId === profile.poppoId;
-                    const walletBalance = row.currentCredits ?? row.totalScore;
-                    return (
-                      <div
-                        key={row.poppoId}
-                        className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
-                          isSelf
-                            ? "border-[#9D2B48] bg-[#FCF2F5]"
-                            : row.rank === 1
-                              ? "border-[#D4A85B] bg-gradient-to-r from-[#FFFDF7] to-[#FAF0DC]"
-                              : "border-stone-200/80 bg-white"
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex w-8 shrink-0 items-center justify-center">
-                            {row.rank <= 3 ? (
-                              <LeaderboardCrownGraphic
-                                rank={row.rank as 1 | 2 | 3}
-                              />
-                            ) : (
-                              <span className="font-mono-tabular text-xs font-extrabold text-stone-500">
-                                #{row.rank}
-                              </span>
-                            )}
-                          </div>
-                          <PlayerDpAvatar dp={row.dp} name={row.name} size="sm" />
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-bold text-stone-950">
-                              {row.name}{" "}
-                              {isSelf && (
-                                <span className="text-[10px] font-extrabold text-[#9D2B48]">
-                                  (You)
-                                </span>
-                              )}
-                            </p>
-                            <p className="font-mono-tabular text-[11px] font-semibold text-[#0F766E]">
-                              Wallet: {formatIndianCredits(walletBalance)} Credits
-                            </p>
-                            <p className="font-mono-tabular text-[10px] text-stone-500">
-                              ID {row.poppoId}
-                              {row.bestWinToday > 0
-                                ? ` · Best Win ${formatIndianCredits(row.bestWinToday)}`
-                                : ""}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
-                            +{formatIndianCredits(row.rewardCoins)}
-                          </p>
-                          <p className="text-[10px] font-semibold text-stone-500">
-                            Coins
-                          </p>
-                        </div>
+                  groupedRecentTop3.map((group) => (
+                    <div
+                      key={group.istDayKey}
+                      className="rounded-2xl border border-[#D4A85B]/45 bg-[#FFFDF8] p-3"
+                    >
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="font-mono-tabular text-[11px] font-extrabold text-[#9D2B48]">
+                          IST Date · {group.istDayKey}
+                        </span>
+                        <span className="text-[10px] font-bold text-stone-500 uppercase">
+                          Daily Top {group.rows.length} Champions
+                        </span>
                       </div>
-                    );
-                  })
+                      <div className="space-y-1.5">
+                        {group.rows.map((rec) => {
+                          const isSelf = profile && rec.poppoId === profile.poppoId;
+                          return (
+                            <div
+                              key={rec.archiveId}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${
+                                isSelf
+                                  ? "border-[#9D2B48] bg-[#FCF2F5]"
+                                  : "border-stone-200/80 bg-white"
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <LeaderboardCrownGraphic rank={rec.rank} />
+                                <PlayerDpAvatar dp={rec.dp} name={rec.name} size="sm" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-bold text-stone-950">
+                                    {rec.name}{" "}
+                                    {isSelf && (
+                                      <span className="text-[10px] font-extrabold text-[#9D2B48]">
+                                        (You)
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="font-mono-tabular text-[10px] font-semibold text-[#0F766E]">
+                                    Wallet: {formatIndianCredits(rec.walletCredits)} · ID {rec.poppoId}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="shrink-0 text-right">
+                                <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
+                                  +{formatIndianCredits(rec.rewardCoins)}
+                                </p>
+                                <span
+                                  className={`mt-0.5 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                                    rec.payoutStatus === "PAID"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-amber-100 text-amber-900"
+                                  }`}
+                                >
+                                  {rec.payoutStatus === "PAID" && (
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                  )}
+                                  <span>
+                                    {rec.payoutStatus === "PAID" ? "Auto-Paid" : "Pending"}
+                                  </span>
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
                 )}
               </div>
 

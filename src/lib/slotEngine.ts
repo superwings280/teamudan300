@@ -360,7 +360,9 @@ export function buildIstLeaderboardForDay(
     if (entryDayKey !== targetIstDayKey) continue;
 
     const currentProfile = profileById.get(entry.poppoId);
-    const liveWalletCredits = Math.max(0, Math.round(currentProfile?.credits || 0));
+    const liveWalletCredits = currentProfile
+      ? Math.max(0, Math.round(currentProfile.credits || 0))
+      : Math.max(0, Math.round(entry.scoreDelta || 0));
 
     const existing = agg.get(entry.poppoId) || {
       poppoId: entry.poppoId,
@@ -375,8 +377,12 @@ export function buildIstLeaderboardForDay(
 
     existing.currentCredits = liveWalletCredits;
     existing.totalScore = liveWalletCredits;
-    if (Number(entry.betCredits || 0) > 0) {
+    if (typeof entry.spinsCount === "number" && entry.spinsCount > 0) {
+      existing.spinsToday = Math.max(existing.spinsToday, Math.round(entry.spinsCount));
+    } else if (Number(entry.betCredits || 0) > 0) {
       existing.spinsToday += 1;
+    } else if (existing.spinsToday === 0) {
+      existing.spinsToday = 1;
     }
     existing.bestWinToday = Math.max(
       existing.bestWinToday,
@@ -396,7 +402,7 @@ export function buildIstLeaderboardForDay(
     return b.totalWonCredits - a.totalWonCredits;
   });
 
-  return sorted.slice(0, 20).map((row, idx) => ({
+  return sorted.slice(0, 50).map((row, idx) => ({
     rank: idx + 1,
     poppoId: row.poppoId,
     name: row.name,

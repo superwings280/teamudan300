@@ -41,10 +41,12 @@ import type {
   SlotDailyTop3ArchiveRecord,
   SlotDatabaseSlice,
   SlotPlayerProfile,
+  SlotPublicTop3WinnerRecord,
   SlotRankingEntry,
   SlotRedemptionRecord,
   SlotRedemptionStatus,
   SlotSymbolId,
+  SlotWinTier,
 } from "./src/types/slot.ts";
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -1029,7 +1031,6 @@ function applyPulledSheetState(
     const baselines = slotData.sheetProfileBaselines || {};
     const nowIso = new Date().toISOString();
     const pulledProfileIdKeys = new Set<string>();
-    const previouslySyncedProfileKeys = new Set(snap.profileIds.map(normalizePoppoIdKey));
 
     for (const rawProf of pulled.profiles as Array<Record<string, unknown>>) {
       const poppoId = String(rawProf.poppoId || "").trim().slice(0, 24);
@@ -1085,43 +1086,124 @@ function applyPulledSheetState(
       const sheetDpRaw = String(rawProf.dp ?? "").trim();
       const sheetCreditsRaw = Number(rawProf.credits);
       const sheetCoinsRaw = Number(rawProf.poppoCoins);
+      const sheetTotalSpinsRaw = Number(rawProf.totalSpins);
+      const sheetTotalWonRaw = Number(rawProf.totalWonCredits);
+      const sheetBiggestWinRaw = Number(rawProf.biggestWin);
+      const sheetLastDailyClaimIso = String(rawProf.lastDailyClaimIso || "").trim();
+      const sheetUpdatedAtIso = String(rawProf.updatedAtIso || "").trim();
+      const sheetUpdatedTs = Date.parse(sheetUpdatedAtIso);
+      const localUpdatedTs = Date.parse(profile.updatedAtIso || "");
+      const sheetIsNewer =
+        !Number.isNaN(sheetUpdatedTs) &&
+        (Number.isNaN(localUpdatedTs) || sheetUpdatedTs > localUpdatedTs + 500);
+      const sheetIsStrictlyOlder =
+        !Number.isNaN(sheetUpdatedTs) &&
+        !Number.isNaN(localUpdatedTs) &&
+        sheetUpdatedTs < localUpdatedTs - 2000;
+
+      // Explicit Sheet-side profile deletion command (only if Admin intentionally types DELETE_PROFILE)
+      if (/^DELETE_PROFILE$/i.test(sheetNameRaw)) {
+        markAdminDeletionTombstone(db, "profiles", profile.poppoId);
+        slotData.profiles = slotData.profiles.filter(
+          (p) => normalizePoppoIdKey(p.poppoId) !== poppoKey
+        );
+        slotData.rankingHistory = slotData.rankingHistory.filter(
+          (entry) => normalizePoppoIdKey(entry.poppoId) !== poppoKey
+        );
+        changes++;
+        continue;
+      }
 
       let profileChanged = false;
       let identityChanged = false;
+      let spunOnAnotherInstance = false;
 
       if (!profile.passwordHash && validSheetPinHash) {
         profile.passwordHash = validSheetPinHash;
         profileChanged = true;
       }
 
+      // Monotonic gameplay stats sync so players who spun on another device/instance ALWAYS appear in Today's 24h Ranking
+      if (Number.isFinite(sheetTotalSpinsRaw)) {
+        const clampedSpins = Math.max(0, Math.round(sheetTotalSpinsRaw));
+        if (clampedSpins > (profile.totalSpins || 0)) {
+          profile.totalSpins = clampedSpins;
+          profileChanged = true;
+          spunOnAnotherInstance = true;
+        }
+      }
+      if (Number.isFinite(sheetTotalWonRaw)) {
+        const clampedWon = Math.max(0, Math.round(sheetTotalWonRaw));
+        if (clampedWon > (profile.totalWonCredits || 0)) {
+          profile.totalWonCredits = clampedWon;
+          profileChanged = true;
+        }
+      }
+      if (Number.isFinite(sheetBiggestWinRaw)) {
+        const clampedBiggest = Math.max(0, Math.round(sheetBiggestWinRaw));
+        if (clampedBiggest > (profile.biggestWin || 0)) {
+          profile.biggestWin = clampedBiggest;
+          profileChanged = true;
+        }
+      }
+      if (sheetLastDailyClaimIso) {
+        const sheetClaimTs = Date.parse(sheetLastDailyClaimIso);
+        const localClaimTs = Date.parse(profile.lastDailyClaimIso || "");
+        if (
+          !Number.isNaN(sheetClaimTs) &&
+          (Number.isNaN(localClaimTs) || sheetClaimTs > localClaimTs)
+        ) {
+          profile.lastDailyClaimIso = sheetLastDailyClaimIso;
+          profileChanged = true;
+        }
+      }
+
       // Skip overwriting locally modified wallet/Name/DP while a fresh local claim or edit awaits Sheet confirmation
       const hasPendingLocalSync = profile.sheetSynced === false;
 
-      // Wallet Credits & Poppo Coins: apply when edited away from last-synced baseline (or on initial cold-start pull)
-      if (!hasPendingLocalSync && (isInitialSheetHydration || base)) {
+      // Guard newly auto-paid Top 3 Poppo Coins against being zeroed out by an older server instance's spin push
+      const hasNewerLocalTop3AutoPayout = (slotData.dailyTop3Archive || []).some((rec) => {
+        if (normalizePoppoIdKey(rec.poppoId) !== poppoKey) return false;
+        if (rec.payoutStatus !== "PAID" || rec.rewardCoins <= 0) return false;
+        const paidTs = Date.parse(rec.paidAtIso || "");
+        if (Number.isNaN(paidTs)) return false;
+        return Number.isNaN(sheetUpdatedTs) || paidTs > sheetUpdatedTs - 60_000;
+      });
+
+      // Wallet Credits & Poppo Coins: apply when newer in Sheet OR manually edited by Admin away from last-synced baseline
+      if (!hasPendingLocalSync && (isInitialSheetHydration || base || sheetIsNewer)) {
         if (Number.isFinite(sheetCreditsRaw)) {
           const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
-          if (
-            (isInitialSheetHydration || (base && clampedCredits !== base.credits)) &&
-            clampedCredits !== profile.credits
-          ) {
+          const adminOrNewerCreditsEdit =
+            isInitialSheetHydration ||
+            sheetIsNewer ||
+            (Boolean(base) && clampedCredits !== base.credits && !sheetIsStrictlyOlder);
+          if (adminOrNewerCreditsEdit && clampedCredits !== profile.credits) {
             profile.credits = clampedCredits;
             profileChanged = true;
           }
         }
         if (Number.isFinite(sheetCoinsRaw)) {
           const clampedCoins = Math.max(0, Math.round(sheetCoinsRaw));
-          if (
-            (isInitialSheetHydration || (base && clampedCoins !== base.poppoCoins)) &&
-            clampedCoins !== profile.poppoCoins
-          ) {
+          const isStaleZeroWipe =
+            clampedCoins < profile.poppoCoins &&
+            (sheetIsStrictlyOlder || (spunOnAnotherInstance && hasNewerLocalTop3AutoPayout));
+          const adminOrNewerCoinsEdit =
+            !isStaleZeroWipe &&
+            (isInitialSheetHydration ||
+              sheetIsNewer ||
+              (Boolean(base) && clampedCoins !== base.poppoCoins));
+          if (adminOrNewerCoinsEdit && clampedCoins !== profile.poppoCoins) {
             profile.poppoCoins = clampedCoins;
             profileChanged = true;
+          } else if (isStaleZeroWipe) {
+            // Re-push protected Poppo Coins back to Sheet on next sync
+            profile.sheetSynced = false;
           }
         }
       }
 
-      if (sheetPhoneRaw && sheetPhoneRaw !== profile.phone && isInitialSheetHydration) {
+      if (sheetPhoneRaw && !profile.phone) {
         profile.phone = sheetPhoneRaw;
         profileChanged = true;
       }
@@ -1132,6 +1214,7 @@ function applyPulledSheetState(
         /^(REMOVE|RESET|CLEAR|DELETE)$/i.test(sheetNameRaw);
       if (
         !hasPendingLocalSync &&
+        !sheetIsStrictlyOlder &&
         (isInitialSheetHydration || (base ? sheetNameRaw !== base.name : isNameClearCommand))
       ) {
         const nextName = isNameClearCommand
@@ -1152,6 +1235,7 @@ function applyPulledSheetState(
       const isLegacyPlaceholder = sheetDpRaw === "Custom Uploaded DP";
       if (
         !hasPendingLocalSync &&
+        !sheetIsStrictlyOlder &&
         !isLegacyPlaceholder &&
         (isInitialSheetHydration || (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand))
       ) {
@@ -1171,53 +1255,168 @@ function applyPulledSheetState(
         }
       }
 
+      if (sheetIsNewer && sheetUpdatedAtIso) {
+        profile.updatedAtIso = sheetUpdatedAtIso;
+        profileChanged = true;
+      }
+
       if (identityChanged) {
         syncPlayerIdentityAcrossRecords(slotData, profile);
       }
+
+      // Immediately reflect cross-instance spins on Today's 24h Leaderboard even if older Apps Script returned empty rankingHistory
+      if (spunOnAnotherInstance) {
+        const spinTs = !Number.isNaN(sheetUpdatedTs) ? sheetUpdatedTs : Date.now();
+        const spinIstDay = getIstDateKey(spinTs);
+        if (spinIstDay === getIstDateKey()) {
+          upsertDailyRankingEntry(slotData, profile, {
+            betCredits: 500,
+            winCredits: profile.biggestWin || 0,
+            winTier: "NORMAL",
+            istDayKey: spinIstDay,
+            nowIso: !Number.isNaN(sheetUpdatedTs) ? sheetUpdatedAtIso : nowIso,
+          });
+        }
+      }
+
       if (profileChanged) {
-        profile.updatedAtIso = nowIso;
+        if (!sheetIsNewer) {
+          profile.updatedAtIso = nowIso;
+        }
         changes++;
       }
     }
 
-    // Reconcile Sheet-side player deletions (protect unsynced brand-new local registrations!)
-    const deletedProfileKeys = new Set<string>();
-    const beforeProfilesLen = slotData.profiles.length;
-    slotData.profiles = slotData.profiles.filter((p) => {
+    // Permanent Player Profile Protection:
+    // NEVER auto-delete player profiles simply because a transient or multi-instance Sheet read omitted them.
+    // Profiles are ONLY deleted when explicitly removed by Admin (Admin Panel Delete -> tombstone, or DELETE_PROFILE command).
+    for (const p of slotData.profiles) {
       const key = normalizePoppoIdKey(p.poppoId);
-      if (pulledProfileIdKeys.has(key)) return true;
-      if (p.sheetSynced === false) return true;
-      if (isInitialSheetHydration) {
-        deletedProfileKeys.add(key);
-        return false;
+      if (!pulledProfileIdKeys.has(key) && !isTombstoned(snap, "profiles", key)) {
+        p.sheetSynced = false; // Re-push missing permanent profile safely on the next Sheet sync
       }
-      if (previouslySyncedProfileKeys.has(key)) {
-        deletedProfileKeys.add(key);
-        return false;
-      }
-      return true;
-    });
-    if (slotData.profiles.length !== beforeProfilesLen) {
-      changes += beforeProfilesLen - slotData.profiles.length;
-      slotData.rankingHistory = slotData.rankingHistory.filter(
-        (entry) => !deletedProfileKeys.has(normalizePoppoIdKey(entry.poppoId))
-      );
     }
   }
 
-  // 7. SlotDailyTop3Archive — marking a PENDING archived winner PAID in Sheet credits Poppo Coins once!
+  // 6B. SlotRankingHistory — restore & union-merge active players from Google Sheet so earlier players NEVER vanish
+  if (Array.isArray(pulled.rankingHistory)) {
+    const profileByKey = new Map<string, SlotPlayerProfile>();
+    for (const p of slotData.profiles) {
+      profileByKey.set(normalizePoppoIdKey(p.poppoId), p);
+    }
+
+    const existingByDayPlayer = new Map<string, SlotRankingEntry>();
+    for (const entry of slotData.rankingHistory) {
+      const eDay =
+        entry.istDayKey ||
+        (!Number.isNaN(Date.parse(entry.createdAtIso))
+          ? getIstDateKey(Date.parse(entry.createdAtIso))
+          : getIstDateKey());
+      existingByDayPlayer.set(`${eDay}::${normalizePoppoIdKey(entry.poppoId)}`, entry);
+    }
+
+    for (const rawRow of pulled.rankingHistory as Array<Record<string, unknown>>) {
+      const rawPoppoId = String(rawRow.poppoId || "").trim();
+      const poppoKey = normalizePoppoIdKey(rawPoppoId);
+      if (!poppoKey) continue;
+      if (isTombstoned(snap, "profiles", poppoKey)) continue;
+
+      const createdAtIso = String(rawRow.createdAtIso || "").trim() || new Date().toISOString();
+      const istDayKey =
+        String(rawRow.istDayKey || "").trim() ||
+        (!Number.isNaN(Date.parse(createdAtIso))
+          ? getIstDateKey(Date.parse(createdAtIso))
+          : getIstDateKey());
+      const prof = profileByKey.get(poppoKey);
+      const mapKey = `${istDayKey}::${poppoKey}`;
+      const existing = existingByDayPlayer.get(mapKey);
+
+      const sheetCredits = Math.max(0, Math.round(Number(rawRow.scoreDelta || 0)));
+      const sheetWin = Math.max(0, Math.round(Number(rawRow.winCredits || 0)));
+      const sheetBet = Math.max(0, Math.round(Number(rawRow.betCredits || 0)));
+      const rawTier = String(rawRow.winTier || "NORMAL").toUpperCase();
+      const sheetTier: SlotWinTier = (
+        ["NONE", "NORMAL", "BIG", "MEGA", "JACKPOT"].includes(rawTier) ? rawTier : "NORMAL"
+      ) as SlotWinTier;
+
+      if (!existing) {
+        const mergedEntry: SlotRankingEntry = {
+          entryId: `DAY-${istDayKey}-${prof?.poppoId || rawPoppoId}`,
+          poppoId: prof?.poppoId || rawPoppoId,
+          name: prof?.name || String(rawRow.name || `Player ${rawPoppoId}`).trim(),
+          dp: prof?.dp || "avatar:champagne-crown",
+          scoreDelta: prof ? prof.credits : sheetCredits,
+          winCredits: sheetWin,
+          betCredits: Math.max(500, sheetBet),
+          spinsCount: 1,
+          winTier: sheetTier,
+          istDayKey,
+          createdAtIso,
+        };
+        slotData.rankingHistory.push(mergedEntry);
+        existingByDayPlayer.set(mapKey, mergedEntry);
+        changes++;
+      } else {
+        if (sheetWin > existing.winCredits) {
+          existing.winCredits = sheetWin;
+          changes++;
+        }
+        if (sheetBet > existing.betCredits) {
+          existing.betCredits = sheetBet;
+        }
+        existing.winTier = pickHigherWinTier(existing.winTier, sheetTier);
+        if (prof) {
+          existing.name = prof.name;
+          existing.dp = prof.dp;
+          existing.scoreDelta = prof.credits;
+        }
+      }
+    }
+    compactRankingHistoryInPlace(slotData);
+  }
+
+  // 7. SlotDailyTop3Archive — restore missing permanent archives from Sheet AND honor Sheet PAID updates
   if (Array.isArray(pulled.dailyTop3Archive)) {
-    const archiveList = slotData.dailyTop3Archive || [];
+    if (!Array.isArray(slotData.dailyTop3Archive)) {
+      slotData.dailyTop3Archive = [];
+    }
+    const archiveList = slotData.dailyTop3Archive;
     const nowIso = new Date().toISOString();
 
     for (const rawArch of pulled.dailyTop3Archive as Array<Record<string, unknown>>) {
       const archiveId = String(rawArch.archiveId || "").trim();
       if (!archiveId) continue;
       const existing = archiveList.find((a) => a.archiveId === archiveId);
-      if (!existing) continue;
-
-      const sheetStatus = String(rawArch.payoutStatus || existing.payoutStatus).toUpperCase();
+      const sheetStatus = String(rawArch.payoutStatus || "PENDING").toUpperCase() === "PAID"
+        ? "PAID"
+        : "PENDING";
       const sheetNote = String(rawArch.adminNote ?? "").trim();
+
+      if (!existing) {
+        const archPoppoId = String(rawArch.poppoId || "").trim();
+        const prof = slotData.profiles.find(
+          (p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(archPoppoId)
+        );
+        const rankNum = Math.min(3, Math.max(1, Math.round(Number(rawArch.rank || 1)))) as 1 | 2 | 3;
+        archiveList.push({
+          archiveId,
+          istDayKey: String(rawArch.istDayKey || "").trim(),
+          rank: rankNum,
+          poppoId: prof?.poppoId || archPoppoId,
+          name: String(rawArch.name || prof?.name || `Player ${archPoppoId}`).trim(),
+          phone: String(rawArch.phone || prof?.phone || "").trim(),
+          dp: prof?.dp || "avatar:champagne-crown",
+          walletCredits: Math.max(0, Math.round(Number(rawArch.walletCredits || 0))),
+          bestWinToday: Math.max(0, Math.round(Number(rawArch.bestWinToday || 0))),
+          rewardCoins: Math.max(0, Math.round(Number(rawArch.rewardCoins || 0))),
+          payoutStatus: sheetStatus,
+          archivedAtIso: String(rawArch.archivedAtIso || "").trim() || nowIso,
+          paidAtIso: String(rawArch.paidAtIso || "").trim(),
+          adminNote: sheetNote,
+        });
+        changes++;
+        continue;
+      }
 
       if (existing.payoutStatus === "PENDING" && sheetStatus === "PAID") {
         const prof = slotData.profiles.find((p) => p.poppoId === existing.poppoId);
@@ -1236,7 +1435,16 @@ function applyPulledSheetState(
         changes++;
       }
     }
+
+    archiveList.sort((a, b) => {
+      if (a.istDayKey !== b.istDayKey) return b.istDayKey.localeCompare(a.istDayKey);
+      return a.rank - b.rank;
+    });
   }
+
+  // Ensure all players active today stay on Today's 24h leaderboard & roll over any completed past IST days automatically
+  changes += backfillTodayActivePlayersIntoRankingHistory(slotData, getIstDateKey());
+  changes += pruneSlotRankingHistoryInPlace(slotData);
 
   return changes;
 }
@@ -1282,6 +1490,7 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
 
     sheetSyncState.inFlight = true;
     try {
+      const snapForPush = ensureSheetSyncSnapshot(db);
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -1289,6 +1498,7 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
         nocPolicy: db.nocPolicy,
         nocRequests: db.nocRequests,
         profiles: slotData.profiles.map(serializeSlotProfileForSheet),
+        deletedProfileIds: Object.keys(snapForPush.deletedTombstones.profiles || {}),
         rankingHistory: slotData.rankingHistory,
         dailyTop3Archive: slotData.dailyTop3Archive || [],
         redemptions: slotData.redemptions,
@@ -1361,6 +1571,7 @@ async function runBidirectionalSheetSync(): Promise<{
       }
 
       // Step 2: Push reconciled 8-tab state back to Google Sheet
+      const snapForSyncPush = ensureSheetSyncSnapshot(db);
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -1368,6 +1579,7 @@ async function runBidirectionalSheetSync(): Promise<{
         nocPolicy: db.nocPolicy,
         nocRequests: db.nocRequests,
         profiles: slotData.profiles.map(serializeSlotProfileForSheet),
+        deletedProfileIds: Object.keys(snapForSyncPush.deletedTombstones.profiles || {}),
         rankingHistory: slotData.rankingHistory,
         dailyTop3Archive: slotData.dailyTop3Archive || [],
         redemptions: slotData.redemptions,
@@ -1557,7 +1769,11 @@ function ensureDatabase(): StoredPortalDatabase {
     }
 
     if (!mergedConfig.GOOGLE_SHEET_ID) {
-      mergedConfig.GOOGLE_SHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
+      mergedConfig.GOOGLE_SHEET_ID = DEFAULT_LINKED_SHEET_ID;
+      migrated = true;
+    }
+    if (!mergedConfig.GOOGLE_SHEET_WEBHOOK_URL && isValidAppsScriptWebhookUrl(DEFAULT_SHEET_WEBHOOK_URL)) {
+      mergedConfig.GOOGLE_SHEET_WEBHOOK_URL = DEFAULT_SHEET_WEBHOOK_URL;
       migrated = true;
     }
 
@@ -1584,20 +1800,27 @@ function ensureDatabase(): StoredPortalDatabase {
       redemptions: Array.isArray(rawSlot?.redemptions)
         ? rawSlot.redemptions
         : defaultSlot.redemptions,
+      dailyTop3Archive: Array.isArray(rawSlot?.dailyTop3Archive)
+        ? rawSlot.dailyTop3Archive
+        : [],
+      sheetProfileBaselines:
+        rawSlot?.sheetProfileBaselines && typeof rawSlot.sheetProfileBaselines === "object"
+          ? rawSlot.sheetProfileBaselines
+          : {},
+      progressiveJackpotCredits:
+        typeof rawSlot?.progressiveJackpotCredits === "number" &&
+        Number.isFinite(rawSlot.progressiveJackpotCredits) &&
+        rawSlot.progressiveJackpotCredits >= PROGRESSIVE_JACKPOT_SEED
+          ? rawSlot.progressiveJackpotCredits
+          : PROGRESSIVE_JACKPOT_SEED,
     };
 
-    // Enforce Daily 12:00 AM IST rollover on rankingHistory while keeping profiles permanent
+    // Compact daily per-player entries, restore active-today players, and auto-archive + auto-pay any completed past IST day before pruning
     const todayIstKey = getIstDateKey();
-    const prunedHistory = mergedSlot.rankingHistory.filter((entry) => {
-      const entryKey =
-        entry.istDayKey ||
-        (!Number.isNaN(Date.parse(entry.createdAtIso))
-          ? getIstDateKey(Date.parse(entry.createdAtIso))
-          : "");
-      return entryKey === todayIstKey;
-    });
-    if (prunedHistory.length !== mergedSlot.rankingHistory.length) {
-      mergedSlot.rankingHistory = prunedHistory;
+    const compactedCount = compactRankingHistoryInPlace(mergedSlot);
+    const backfilledCount = backfillTodayActivePlayersIntoRankingHistory(mergedSlot, todayIstKey);
+    const rolledOverCount = pruneSlotRankingHistoryInPlace(mergedSlot);
+    if (compactedCount > 0 || backfilledCount > 0 || rolledOverCount > 0) {
       migrated = true;
     }
 
@@ -1721,10 +1944,194 @@ function syncPlayerIdentityAcrossRecords(
   }
 }
 
+const WIN_TIER_PRIORITY: Record<SlotWinTier, number> = {
+  NONE: 0,
+  NORMAL: 1,
+  BIG: 2,
+  MEGA: 3,
+  JACKPOT: 4,
+};
+
+function pickHigherWinTier(a: SlotWinTier | undefined, b: SlotWinTier | undefined): SlotWinTier {
+  const safeA: SlotWinTier = a && a in WIN_TIER_PRIORITY ? a : "NONE";
+  const safeB: SlotWinTier = b && b in WIN_TIER_PRIORITY ? b : "NONE";
+  return WIN_TIER_PRIORITY[safeB] > WIN_TIER_PRIORITY[safeA] ? safeB : safeA;
+}
+
+/**
+ * Maintains 1 compact summary row per active player per IST day in SlotRankingHistory
+ * so heavy spinning never overflows the sheet or drops players who played earlier today.
+ */
+function upsertDailyRankingEntry(
+  slotData: SlotDatabaseSlice,
+  profile: SlotPlayerProfile,
+  opts: {
+    betCredits: number;
+    winCredits: number;
+    winTier: SlotWinTier;
+    istDayKey: string;
+    nowIso: string;
+  }
+): SlotRankingEntry {
+  const targetKey = normalizePoppoIdKey(profile.poppoId);
+  const existing = slotData.rankingHistory.find((entry) => {
+    const entryDay =
+      entry.istDayKey ||
+      (!Number.isNaN(Date.parse(entry.createdAtIso))
+        ? getIstDateKey(Date.parse(entry.createdAtIso))
+        : "");
+    return entryDay === opts.istDayKey && normalizePoppoIdKey(entry.poppoId) === targetKey;
+  });
+
+  if (existing) {
+    existing.entryId = `DAY-${opts.istDayKey}-${profile.poppoId}`;
+    existing.poppoId = profile.poppoId;
+    existing.name = profile.name;
+    existing.dp = profile.dp;
+    existing.scoreDelta = Math.max(0, Math.round(profile.credits));
+    existing.winCredits = Math.max(existing.winCredits || 0, Math.max(0, Math.round(opts.winCredits)));
+    existing.betCredits = Math.max(0, Math.round(existing.betCredits || 0)) + Math.max(0, Math.round(opts.betCredits));
+    existing.spinsCount = Math.max(1, Math.round(existing.spinsCount || 1)) + 1;
+    existing.winTier = pickHigherWinTier(existing.winTier, opts.winTier);
+    existing.istDayKey = opts.istDayKey;
+    existing.createdAtIso = opts.nowIso;
+    return existing;
+  }
+
+  const created: SlotRankingEntry = {
+    entryId: `DAY-${opts.istDayKey}-${profile.poppoId}`,
+    poppoId: profile.poppoId,
+    name: profile.name,
+    dp: profile.dp,
+    scoreDelta: Math.max(0, Math.round(profile.credits)),
+    winCredits: Math.max(0, Math.round(opts.winCredits)),
+    betCredits: Math.max(0, Math.round(opts.betCredits)),
+    spinsCount: 1,
+    winTier: opts.winTier,
+    istDayKey: opts.istDayKey,
+    createdAtIso: opts.nowIso,
+  };
+  slotData.rankingHistory.unshift(created);
+  return created;
+}
+
+/**
+ * Merges any legacy per-spin duplicate rows for the same (istDayKey, poppoId) into 1 compact daily row.
+ */
+function compactRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
+  const before = slotData.rankingHistory.length;
+  if (before <= 1) return 0;
+
+  const profileByKey = new Map<string, SlotPlayerProfile>();
+  for (const p of slotData.profiles) {
+    profileByKey.set(normalizePoppoIdKey(p.poppoId), p);
+  }
+
+  const map = new Map<string, SlotRankingEntry>();
+  for (const entry of slotData.rankingHistory) {
+    const poppoKey = normalizePoppoIdKey(entry.poppoId);
+    if (!poppoKey) continue;
+    const istDayKey =
+      entry.istDayKey ||
+      (!Number.isNaN(Date.parse(entry.createdAtIso))
+        ? getIstDateKey(Date.parse(entry.createdAtIso))
+        : getIstDateKey());
+    const prof = profileByKey.get(poppoKey);
+    const key = `${istDayKey}::${poppoKey}`;
+    const existing = map.get(key);
+
+    if (!existing) {
+      map.set(key, {
+        ...entry,
+        entryId: `DAY-${istDayKey}-${prof?.poppoId || entry.poppoId}`,
+        poppoId: prof?.poppoId || entry.poppoId,
+        name: prof?.name || entry.name,
+        dp: prof?.dp || entry.dp || "avatar:champagne-crown",
+        scoreDelta: prof ? prof.credits : Math.max(0, Math.round(entry.scoreDelta || 0)),
+        winCredits: Math.max(0, Math.round(entry.winCredits || 0)),
+        betCredits: Math.max(0, Math.round(entry.betCredits || 0)),
+        spinsCount:
+          typeof entry.spinsCount === "number" && entry.spinsCount > 0
+            ? Math.round(entry.spinsCount)
+            : 1,
+        winTier: entry.winTier || "NORMAL",
+        istDayKey,
+      });
+    } else {
+      existing.winCredits = Math.max(existing.winCredits, Math.max(0, Math.round(entry.winCredits || 0)));
+      existing.betCredits += Math.max(0, Math.round(entry.betCredits || 0));
+      existing.spinsCount =
+        (existing.spinsCount || 1) +
+        (typeof entry.spinsCount === "number" && entry.spinsCount > 0 ? Math.round(entry.spinsCount) : 1);
+      existing.winTier = pickHigherWinTier(existing.winTier, entry.winTier);
+      if (Date.parse(entry.createdAtIso) > Date.parse(existing.createdAtIso)) {
+        existing.createdAtIso = entry.createdAtIso;
+      }
+      if (prof) {
+        existing.name = prof.name;
+        existing.dp = prof.dp;
+        existing.scoreDelta = prof.credits;
+      }
+    }
+  }
+
+  slotData.rankingHistory = Array.from(map.values());
+  return Math.max(0, before - slotData.rankingHistory.length);
+}
+
+/**
+ * Resilience backfill: if any player in SlotProfiles spun today IST (totalSpins > 0 and updatedAtIso on todayIstKey)
+ * and is missing from today's rankingHistory (e.g., after an old sync or restart), restore them automatically.
+ */
+function backfillTodayActivePlayersIntoRankingHistory(
+  slotData: SlotDatabaseSlice,
+  todayIstKey: string
+): number {
+  const presentKeys = new Set<string>();
+  for (const entry of slotData.rankingHistory) {
+    const entryDay =
+      entry.istDayKey ||
+      (!Number.isNaN(Date.parse(entry.createdAtIso))
+        ? getIstDateKey(Date.parse(entry.createdAtIso))
+        : "");
+    if (entryDay === todayIstKey) {
+      presentKeys.add(normalizePoppoIdKey(entry.poppoId));
+    }
+  }
+
+  let added = 0;
+  for (const prof of slotData.profiles) {
+    const poppoKey = normalizePoppoIdKey(prof.poppoId);
+    if (!poppoKey || presentKeys.has(poppoKey)) continue;
+    if ((prof.totalSpins || 0) <= 0) continue;
+    const updTs = Date.parse(prof.updatedAtIso || "");
+    if (Number.isNaN(updTs)) continue;
+    if (getIstDateKey(updTs) !== todayIstKey) continue;
+
+    slotData.rankingHistory.push({
+      entryId: `DAY-${todayIstKey}-${prof.poppoId}`,
+      poppoId: prof.poppoId,
+      name: prof.name,
+      dp: prof.dp,
+      scoreDelta: Math.max(0, Math.round(prof.credits || 0)),
+      winCredits: Math.max(0, Math.round(prof.biggestWin || 0)),
+      betCredits: 500,
+      spinsCount: 1,
+      winTier: "NORMAL",
+      istDayKey: todayIstKey,
+      createdAtIso: prof.updatedAtIso,
+    });
+    presentKeys.add(poppoKey);
+    added++;
+  }
+  return added;
+}
+
 function snapshotTop3ArchiveForDay(
   slotData: SlotDatabaseSlice,
   targetIstDayKey: string,
-  allowOverwritePending = false
+  allowOverwritePending = false,
+  autoPayCoins = false
 ): number {
   if (!slotData.dailyTop3Archive) {
     slotData.dailyTop3Archive = [];
@@ -1753,9 +2160,26 @@ function snapshotTop3ArchiveForDay(
     const archiveId = `TOP3-${targetIstDayKey}-R${rankNum}`;
     const existing = slotData.dailyTop3Archive.find((a) => a.archiveId === archiveId);
     if (existing && existing.payoutStatus === "PAID") {
-      continue; // Never overwrite already-paid winner records
+      continue; // Strictly idempotent: never double-pay or overwrite already-paid winner records
     }
     const prof = slotData.profiles.find((p) => p.poppoId === row.poppoId);
+    const reward = Math.max(0, Math.round(row.rewardCoins || 0));
+
+    let payoutStatus: "PENDING" | "PAID" = "PENDING";
+    let paidAtIso = "";
+    let adminNote = existing?.adminNote || "";
+
+    if (autoPayCoins) {
+      if (prof && reward > 0) {
+        prof.poppoCoins = Math.max(0, Math.round(prof.poppoCoins || 0) + reward);
+        prof.updatedAtIso = nowIso;
+        prof.sheetSynced = false;
+      }
+      payoutStatus = "PAID";
+      paidAtIso = nowIso;
+      adminNote = `Auto-credited +${reward.toLocaleString("en-IN")} Poppo Coins at 12:00 AM IST daily reset.`;
+    }
+
     const nextRec: SlotDailyTop3ArchiveRecord = {
       archiveId,
       istDayKey: targetIstDayKey,
@@ -1766,11 +2190,11 @@ function snapshotTop3ArchiveForDay(
       dp: prof?.dp || row.dp,
       walletCredits: row.currentCredits,
       bestWinToday: row.bestWinToday,
-      rewardCoins: row.rewardCoins,
-      payoutStatus: "PENDING",
+      rewardCoins: reward,
+      payoutStatus,
       archivedAtIso: nowIso,
-      paidAtIso: "",
-      adminNote: existing?.adminNote || "",
+      paidAtIso,
+      adminNote,
     };
 
     if (existing) {
@@ -1810,13 +2234,17 @@ function getSlotSlice(db: StoredPortalDatabase): SlotDatabaseSlice {
 }
 
 /**
- * Automatically archives the completed IST day's Top 3 winners permanently (manual Coin payout)
- * right before pruning previous-day spin logs at/after 12:00 AM IST.
+ * Autonomous 12:00 AM IST Midnight Rollover Engine (zero Admin login required):
+ * 1. Detects any completed past IST day(s) in rankingHistory (or yesterday's active profiles if server slept past midnight).
+ * 2. Permanently archives the Top 3 winners AND automatically credits their Poppo Coins (strictly once per archiveId).
+ * 3. Clears ONLY previous-day rows from SlotRankingHistory so Today's 24h leaderboard starts clean at 12:00 AM IST.
  */
 function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
-  const todayIstKey = getIstDateKey();
+  const nowMs = Date.now();
+  const todayIstKey = getIstDateKey(nowMs);
+  const yesterdayIstKey = getIstDateKey(nowMs - 24 * 60 * 60 * 1000);
 
-  // Detect any previous IST day(s) present in rankingHistory & preserve their Top 3 permanently
+  // Detect any previous IST day(s) present in rankingHistory & auto-archive + auto-pay their Top 3 permanently
   const pastDayKeys = new Set<string>();
   for (const entry of slotData.rankingHistory) {
     const entryKey =
@@ -1828,9 +2256,41 @@ function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
       pastDayKeys.add(entryKey);
     }
   }
+
+  // Fallback if server slept overnight past 12:00 AM IST and yesterday had active players not yet archived
+  const hasYesterdayArchive = (slotData.dailyTop3Archive || []).some(
+    (rec) => rec.istDayKey === yesterdayIstKey
+  );
+  if (!hasYesterdayArchive && !pastDayKeys.has(yesterdayIstKey)) {
+    const yesterdayPlayers = slotData.profiles.filter((prof) => {
+      if ((prof.totalSpins || 0) <= 0) return false;
+      const ts = Date.parse(prof.updatedAtIso || "");
+      return !Number.isNaN(ts) && getIstDateKey(ts) === yesterdayIstKey;
+    });
+    if (yesterdayPlayers.length > 0) {
+      for (const prof of yesterdayPlayers) {
+        slotData.rankingHistory.push({
+          entryId: `DAY-${yesterdayIstKey}-${prof.poppoId}`,
+          poppoId: prof.poppoId,
+          name: prof.name,
+          dp: prof.dp,
+          scoreDelta: Math.max(0, Math.round(prof.credits || 0)),
+          winCredits: Math.max(0, Math.round(prof.biggestWin || 0)),
+          betCredits: 500,
+          spinsCount: 1,
+          winTier: "NORMAL",
+          istDayKey: yesterdayIstKey,
+          createdAtIso: prof.updatedAtIso,
+        });
+      }
+      pastDayKeys.add(yesterdayIstKey);
+    }
+  }
+
   const sortedPastDays = Array.from(pastDayKeys).sort();
+  let archivedCount = 0;
   for (const pastDay of sortedPastDays) {
-    snapshotTop3ArchiveForDay(slotData, pastDay, false);
+    archivedCount += snapshotTop3ArchiveForDay(slotData, pastDay, false, true);
   }
 
   const before = slotData.rankingHistory.length;
@@ -1842,7 +2302,8 @@ function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
         : "");
     return entryKey === todayIstKey;
   });
-  return before - slotData.rankingHistory.length;
+  const pruned = before - slotData.rankingHistory.length;
+  return pruned + archivedCount;
 }
 
 function sanitizeSlotDp(rawDp: unknown): string {
@@ -1902,6 +2363,23 @@ function buildAdminDashboardData(db: StoredPortalDatabase): AdminDashboardData {
     },
     publicData: buildPublicPortalData(db),
   };
+}
+
+let lastLeaderboardBroadcastAtMs = 0;
+
+function broadcastLeaderboardRefresh(): void {
+  if (liveClients.size === 0) return;
+  const now = Date.now();
+  if (now - lastLeaderboardBroadcastAtMs < 2000) return;
+  lastLeaderboardBroadcastAtMs = now;
+  const balancePayload = JSON.stringify({ updatedAt: now, source: "slot-activity" });
+  for (const client of liveClients) {
+    try {
+      client.write(`event: balance-refresh\ndata: ${balancePayload}\n\n`);
+    } catch {
+      liveClients.delete(client);
+    }
+  }
 }
 
 function broadcastPortalUpdate(db: StoredPortalDatabase): void {
@@ -2777,12 +3255,37 @@ async function startServer(): Promise<void> {
       ? slotData.redemptions.filter((r) => r.poppoId === safeProfile.poppoId)
       : [];
 
+    // Privacy-safe Past Top 3 Winners list (never exposes player phone numbers or hashes)
+    const profileByKey = new Map<string, SlotPlayerProfile>();
+    for (const p of slotData.profiles) {
+      profileByKey.set(normalizePoppoIdKey(p.poppoId), p);
+    }
+    const recentTop3Winners: SlotPublicTop3WinnerRecord[] = (slotData.dailyTop3Archive || [])
+      .slice(0, 15)
+      .map((rec) => {
+        const prof = profileByKey.get(normalizePoppoIdKey(rec.poppoId));
+        return {
+          archiveId: rec.archiveId,
+          istDayKey: rec.istDayKey,
+          rank: rec.rank,
+          poppoId: rec.poppoId,
+          name: prof?.name || rec.name,
+          dp: prof?.dp || rec.dp || "avatar:champagne-crown",
+          walletCredits: Math.max(0, Math.round(rec.walletCredits || 0)),
+          bestWinToday: Math.max(0, Math.round(rec.bestWinToday || 0)),
+          rewardCoins: Math.max(0, Math.round(rec.rewardCoins || 0)),
+          payoutStatus: rec.payoutStatus,
+          paidAtIso: rec.paidAtIso || "",
+        };
+      });
+
     return {
       success: true,
       config: slotData.config,
       profile: safeProfile,
       ...(sessionToken ? { sessionToken } : {}),
       leaderboard,
+      recentTop3Winners,
       redemptions: playerRedemptions,
       activePlayersCount: slotData.profiles.length,
       progressiveJackpotCredits: Math.round(
@@ -2802,9 +3305,16 @@ async function startServer(): Promise<void> {
     }
     const db = ensureDatabase();
     const slotData = getSlotSlice(db);
+    const backfilledCount = backfillTodayActivePlayersIntoRankingHistory(slotData, getIstDateKey());
     const prunedCount = pruneSlotRankingHistoryInPlace(slotData);
-    if (prunedCount > 0) {
+    if (backfilledCount > 0 || prunedCount > 0) {
       saveDatabase(db);
+      if (prunedCount > 0) {
+        broadcastPortalUpdate(db);
+        if (getEffectiveSheetWebhookUrl(db)) {
+          void pushFullStateToSheetNow(db);
+        }
+      }
     }
 
     const auth = resolveAuthenticatedPlayer(req, db, false);
@@ -3349,42 +3859,57 @@ async function startServer(): Promise<void> {
       profile.biggestWin = combinedWinCredits;
     }
     profile.updatedAtIso = nowIso;
+    profile.sheetSynced = false;
 
-    // Active-today log entry (Daily IST Leaderboard ranks strictly by live Fun Credit balance)
+    // Maintain 1 compact daily leaderboard row per active player per IST day (prevents overflow or losing earlier players)
     const nowMs = Date.now();
     const todayIstKey = getIstDateKey(nowMs);
     const roundId = `RND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    const rankingEntry: SlotRankingEntry = {
-      entryId: `RNK-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`,
-      poppoId: profile.poppoId,
-      name: profile.name,
-      dp: profile.dp,
-      scoreDelta: profile.credits,
-      winCredits: combinedWinCredits,
+    const rankingEntry = upsertDailyRankingEntry(slotData, profile, {
       betCredits,
+      winCredits: combinedWinCredits,
       winTier: jackpotWonCredits > 0 ? "JACKPOT" : evaluation.winTier,
       istDayKey: todayIstKey,
-      createdAtIso: nowIso,
-    };
+      nowIso,
+    });
 
-    slotData.rankingHistory.unshift(rankingEntry);
-    if (slotData.rankingHistory.length > 2500) {
-      slotData.rankingHistory = slotData.rankingHistory.slice(0, 2500);
-    }
     pruneSlotRankingHistoryInPlace(slotData);
     saveDatabase(db);
+    broadcastLeaderboardRefresh();
 
-    // Fire-and-forget Google Sheet sync so spin latency stays snappy
+    // Serialized background Google Sheet sync so spin latency stays snappy & Sheet never reverts fresh spins
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "logSlotRanking",
-        entry: rankingEntry,
-        istDayKey: todayIstKey,
-      });
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(profile),
+      const profilePoppoId = profile.poppoId;
+      const serializedProf = serializeSlotProfileForSheet(profile);
+      const rankingSnapshot = { ...rankingEntry };
+      void enqueueSheetSync(async () => {
+        await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "logSlotRanking",
+          entry: rankingSnapshot,
+          istDayKey: todayIstKey,
+        });
+        const profPush = await forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile: serializedProf,
+        });
+        if (profPush.ok) {
+          const latestDb = ensureDatabase();
+          const latestSlot = getSlotSlice(latestDb);
+          const latestProf = latestSlot.profiles.find((p) => p.poppoId === profilePoppoId);
+          if (latestProf && latestProf.updatedAtIso === nowIso) {
+            latestProf.sheetSynced = true;
+            if (!latestSlot.sheetProfileBaselines) latestSlot.sheetProfileBaselines = {};
+            latestSlot.sheetProfileBaselines[latestProf.poppoId] = {
+              name: latestProf.name,
+              credits: latestProf.credits,
+              poppoCoins: latestProf.poppoCoins,
+              dpLabel: getProfileDpSheetLabel(latestProf.dp),
+              syncedAtIso: latestProf.updatedAtIso,
+            };
+            saveDatabase(latestDb);
+          }
+        }
       });
     }
 
@@ -4376,6 +4901,7 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
       const rolledOver = pruneSlotRankingHistoryInPlace(tickSlot);
       if (rolledOver > 0) {
         saveDatabase(tickDb);
+        broadcastPortalUpdate(tickDb);
       }
       if (getEffectiveSheetWebhookUrl(tickDb)) {
         void runBidirectionalSheetSync();

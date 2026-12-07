@@ -248,6 +248,33 @@ function getTodayIstKey_() {
   return Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd");
 }
 
+/**
+ * Normalizes a Sheet cell that may be a plain "yyyy-MM-dd" string OR a Date object
+ * auto-converted by Google Sheets back into an exact "yyyy-MM-dd" IST date key.
+ */
+function normalizeIstDateCell_(val, fallbackIso) {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, "Asia/Kolkata", "yyyy-MM-dd");
+  }
+  var s = String(val === undefined || val === null ? "" : val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return s;
+  }
+  if (s) {
+    var parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) {
+      return Utilities.formatDate(parsed, "Asia/Kolkata", "yyyy-MM-dd");
+    }
+  }
+  if (fallbackIso) {
+    var fb = fallbackIso instanceof Date ? fallbackIso : new Date(String(fallbackIso));
+    if (!isNaN(fb.getTime())) {
+      return Utilities.formatDate(fb, "Asia/Kolkata", "yyyy-MM-dd");
+    }
+  }
+  return "";
+}
+
 function safeSheetCell_(value) {
   var str = String(value === undefined || value === null ? "" : value);
   if (/^[=+\-@\t\r]/.test(str)) {
@@ -261,11 +288,17 @@ function jsonOut_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function replaceSheetRows_(sheet, headers, rows) {
+function replaceSheetRows_(sheet, headers, rows, plainTextCols) {
   sheet.clearContents();
   var allRows = [headers];
   for (var i = 0; i < rows.length; i++) {
     allRows.push(rows[i]);
+  }
+  // Force plain-text format on IST date / ID columns BEFORE setValues so Sheets never converts "2026-12-07" into a Date object
+  if (plainTextCols && plainTextCols.length > 0 && allRows.length > 1) {
+    for (var c = 0; c < plainTextCols.length; c++) {
+      sheet.getRange(2, plainTextCols[c], allRows.length - 1, 1).setNumberFormat("@");
+    }
   }
   sheet.getRange(1, 1, allRows.length, headers.length).setValues(allRows);
   sheet.setFrozenRows(1);
@@ -273,23 +306,16 @@ function replaceSheetRows_(sheet, headers, rows) {
 
 /**
  * Daily 12:00 AM IST Refresh Policy for SlotRankingHistory ONLY.
- * SlotProfiles (including Phone Numbers) and NocRequests remain saved permanently.
+ * SlotProfiles (including Phone Numbers), SlotDailyTop3Archive, and NocRequests remain saved permanently.
  */
 function pruneOldSlotRankingHistory(targetIstDayKey) {
-  var todayIst = String(targetIstDayKey || getTodayIstKey_());
+  var todayIst = normalizeIstDateCell_(targetIstDayKey) || getTodayIstKey_();
   var sheet = getOrCreateSlotRankingsSheet_();
   var data = sheet.getDataRange().getValues();
   var deleted = 0;
 
   for (var i = data.length - 1; i >= 1; i--) {
-    var rowIstKey = String(data[i][2] || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rowIstKey)) {
-      var iso = String(data[i][1] || "");
-      var ts = Date.parse(iso);
-      rowIstKey = !isNaN(ts)
-        ? Utilities.formatDate(new Date(ts), "Asia/Kolkata", "yyyy-MM-dd")
-        : "";
-    }
+    var rowIstKey = normalizeIstDateCell_(data[i][2], data[i][1]);
     if (rowIstKey && rowIstKey !== todayIst) {
       sheet.deleteRow(i + 1);
       deleted++;
@@ -390,18 +416,17 @@ function readFullState_() {
     });
   }
 
-  // 5. SlotRankingHistory (today IST only)
+  // 5. SlotRankingHistory (return all rows with normalized yyyy-MM-dd IST date keys)
   var todayIst = getTodayIstKey_();
   var rnkRows = getOrCreateSlotRankingsSheet_().getDataRange().getValues();
   var rankingHistory = [];
   for (var j = 1; j < rnkRows.length; j++) {
     var rr = rnkRows[j];
     if (!rr[0]) continue;
-    var rowIst = String(rr[2] || todayIst);
-    if (rowIst !== todayIst) continue;
+    var rowIst = normalizeIstDateCell_(rr[2], rr[1]) || todayIst;
     rankingHistory.push({
       entryId: String(rr[0] || ""),
-      createdAtIso: String(rr[1] || ""),
+      createdAtIso: rr[1] instanceof Date ? rr[1].toISOString() : String(rr[1] || ""),
       istDayKey: rowIst,
       poppoId: String(rr[3] || ""),
       name: String(rr[4] || ""),
@@ -412,7 +437,7 @@ function readFullState_() {
     });
   }
 
-  // 6. SlotDailyTop3Archive (permanent daily Top 3 archive)
+  // 6. SlotDailyTop3Archive (permanent daily Top 3 archive with normalized yyyy-MM-dd IST date keys)
   var archRows = getOrCreateSlotDailyTop3Sheet_().getDataRange().getValues();
   var dailyTop3Archive = [];
   for (var a = 1; a < archRows.length; a++) {
@@ -420,7 +445,7 @@ function readFullState_() {
     if (!ar[0]) continue;
     dailyTop3Archive.push({
       archiveId: String(ar[0] || ""),
-      istDayKey: String(ar[1] || ""),
+      istDayKey: normalizeIstDateCell_(ar[1], ar[10]),
       rank: Number(ar[2] || 1),
       poppoId: String(ar[3] || ""),
       name: String(ar[4] || ""),
@@ -429,8 +454,8 @@ function readFullState_() {
       bestWinToday: Number(ar[7] || 0),
       rewardCoins: Number(ar[8] || 0),
       payoutStatus: String(ar[9] || "PENDING").toUpperCase(),
-      archivedAtIso: String(ar[10] || ""),
-      paidAtIso: String(ar[11] || ""),
+      archivedAtIso: ar[10] instanceof Date ? ar[10].toISOString() : String(ar[10] || ""),
+      paidAtIso: ar[11] instanceof Date ? ar[11].toISOString() : String(ar[11] || ""),
       adminNote: String(ar[12] || "")
     });
   }
@@ -596,25 +621,40 @@ function doPost(e) {
         replaceSheetRows_(getOrCreateNocRequestsSheet_(), NOC_REQUEST_HEADERS, nrRows);
       }
 
-      // 4. SlotProfiles (permanent + Phone Number + Salted PIN Hash)
+      // 4. SlotProfiles (PERMANENT & merge-safe: never wipe existing players unless explicitly in deletedProfileIds)
       if (Array.isArray(payload.profiles)) {
         var profSheetSync = getOrCreateSlotProfilesSheet_();
         var existingProfData = profSheetSync.getDataRange().getValues();
-        var existingPinMap = {};
-        for (var ep = 1; ep < existingProfData.length; ep++) {
-          var epId = String(existingProfData[ep][0] || "");
-          var epHash = String(existingProfData[ep][12] || "");
-          if (epId && epHash) existingPinMap[epId] = epHash;
+        var deletedIdMap = {};
+        if (Array.isArray(payload.deletedProfileIds)) {
+          for (var di = 0; di < payload.deletedProfileIds.length; di++) {
+            var dk = String(payload.deletedProfileIds[di] || "").trim().toLowerCase();
+            if (dk) deletedIdMap[dk] = true;
+          }
         }
+        var existingPinMap = {};
+        var existingRowByKey = {};
+        for (var ep = 1; ep < existingProfData.length; ep++) {
+          var epId = String(existingProfData[ep][0] || "").trim();
+          var epKey = epId.toLowerCase();
+          if (!epKey) continue;
+          var epHash = String(existingProfData[ep][12] || "");
+          if (epHash) existingPinMap[epKey] = epHash;
+          existingRowByKey[epKey] = existingProfData[ep];
+        }
+        var seenProfileKeys = {};
         var pRows = [];
         for (var pi = 0; pi < payload.profiles.length; pi++) {
           var prof = payload.profiles[pi];
+          var profIdStr = String(prof.poppoId || "").trim();
+          var profKey = profIdStr.toLowerCase();
+          if (!profKey || deletedIdMap[profKey]) continue;
+          seenProfileKeys[profKey] = true;
           var dpVal = String(prof.dp || "");
           if (dpVal.indexOf("data:image/") === 0 && dpVal.length > 45000) dpVal = "Custom Uploaded DP";
-          var profIdStr = String(prof.poppoId || "");
-          var pinHashVal = String(prof.pinHash || existingPinMap[profIdStr] || "");
+          var pinHashVal = String(prof.pinHash || existingPinMap[profKey] || "");
           pRows.push([
-            safeSheetCell_(prof.poppoId),
+            safeSheetCell_(profIdStr),
             safeSheetCell_(prof.name),
             safeSheetCell_(prof.phone || ""),
             safeSheetCell_(dpVal),
@@ -629,15 +669,37 @@ function doPost(e) {
             safeSheetCell_(pinHashVal)
           ]);
         }
-        replaceSheetRows_(profSheetSync, SLOT_PROFILE_HEADERS, pRows);
+        // Preserve any permanent Sheet profile missing from a stale instance push unless explicitly deleted
+        var exKeys = Object.keys(existingRowByKey);
+        for (var ek = 0; ek < exKeys.length; ek++) {
+          var keepKey = exKeys[ek];
+          if (seenProfileKeys[keepKey] || deletedIdMap[keepKey]) continue;
+          var orig = existingRowByKey[keepKey];
+          pRows.push([
+            safeSheetCell_(orig[0]),
+            safeSheetCell_(orig[1]),
+            safeSheetCell_(orig[2]),
+            safeSheetCell_(orig[3]),
+            Number(orig[4] || 0),
+            Number(orig[5] || 0),
+            Number(orig[6] || 0),
+            Number(orig[7] || 0),
+            Number(orig[8] || 0),
+            safeSheetCell_(orig[9] || ""),
+            safeSheetCell_(orig[10] || ""),
+            safeSheetCell_(orig[11] || ""),
+            safeSheetCell_(orig[12] || "")
+          ]);
+        }
+        replaceSheetRows_(profSheetSync, SLOT_PROFILE_HEADERS, pRows, [1, 3]);
       }
 
-      // 5. SlotRankingHistory (today IST only)
+      // 5. SlotRankingHistory (today IST only, plain-text Col 3 so Sheets never converts yyyy-MM-dd to Date)
       if (Array.isArray(payload.rankingHistory)) {
         var rkRows = [];
         for (var ri = 0; ri < payload.rankingHistory.length; ri++) {
           var ent = payload.rankingHistory[ri];
-          var entKey = String(ent.istDayKey || todayIst);
+          var entKey = normalizeIstDateCell_(ent.istDayKey, ent.createdAtIso) || todayIst;
           if (entKey !== todayIst) continue;
           rkRows.push([
             safeSheetCell_(ent.entryId),
@@ -651,17 +713,46 @@ function doPost(e) {
             safeSheetCell_(ent.winTier || "NORMAL")
           ]);
         }
-        replaceSheetRows_(getOrCreateSlotRankingsSheet_(), SLOT_RANKING_HEADERS, rkRows);
+        replaceSheetRows_(getOrCreateSlotRankingsSheet_(), SLOT_RANKING_HEADERS, rkRows, [3, 4]);
       }
 
-      // 6. SlotDailyTop3Archive (permanent 12:00 AM IST Top 3 Winners Archive)
+      // 6. SlotDailyTop3Archive (PERMANENT & merge-safe 12:00 AM IST Top 3 Winners Archive)
       if (Array.isArray(payload.dailyTop3Archive)) {
-        var archWriteRows = [];
+        var archSheetSync = getOrCreateSlotDailyTop3Sheet_();
+        var existingArchData = archSheetSync.getDataRange().getValues();
+        var mergedArchMap = {};
+        for (var ea = 1; ea < existingArchData.length; ea++) {
+          var er = existingArchData[ea];
+          var eaId = String(er[0] || "").trim();
+          if (!eaId) continue;
+          mergedArchMap[eaId] = [
+            safeSheetCell_(eaId),
+            safeSheetCell_(normalizeIstDateCell_(er[1], er[10])),
+            Number(er[2] || 1),
+            safeSheetCell_(er[3]),
+            safeSheetCell_(er[4]),
+            safeSheetCell_(er[5] || ""),
+            Number(er[6] || 0),
+            Number(er[7] || 0),
+            Number(er[8] || 0),
+            safeSheetCell_(String(er[9] || "PENDING").toUpperCase()),
+            safeSheetCell_(er[10] instanceof Date ? er[10].toISOString() : String(er[10] || "")),
+            safeSheetCell_(er[11] instanceof Date ? er[11].toISOString() : String(er[11] || "")),
+            safeSheetCell_(er[12] || "")
+          ];
+        }
         for (var ai = 0; ai < payload.dailyTop3Archive.length; ai++) {
           var arch = payload.dailyTop3Archive[ai];
-          archWriteRows.push([
-            safeSheetCell_(arch.archiveId),
-            safeSheetCell_(arch.istDayKey),
+          var aId = String(arch.archiveId || "").trim();
+          if (!aId) continue;
+          var existingRow = mergedArchMap[aId];
+          var nextStatus = String(arch.payoutStatus || "PENDING").toUpperCase();
+          if (existingRow && String(existingRow[9]).toUpperCase() === "PAID" && nextStatus !== "PAID") {
+            continue; // Never downgrade PAID back to PENDING
+          }
+          mergedArchMap[aId] = [
+            safeSheetCell_(aId),
+            safeSheetCell_(normalizeIstDateCell_(arch.istDayKey, arch.archivedAtIso)),
             Number(arch.rank || 1),
             safeSheetCell_(arch.poppoId),
             safeSheetCell_(arch.name),
@@ -669,13 +760,22 @@ function doPost(e) {
             Number(arch.walletCredits || 0),
             Number(arch.bestWinToday || 0),
             Number(arch.rewardCoins || 0),
-            safeSheetCell_(arch.payoutStatus || "PENDING"),
+            safeSheetCell_(nextStatus),
             safeSheetCell_(arch.archivedAtIso || ""),
             safeSheetCell_(arch.paidAtIso || ""),
             safeSheetCell_(arch.adminNote || "")
-          ]);
+          ];
         }
-        replaceSheetRows_(getOrCreateSlotDailyTop3Sheet_(), SLOT_DAILY_TOP3_HEADERS, archWriteRows);
+        var archWriteRows = [];
+        var archIds = Object.keys(mergedArchMap);
+        for (var ak = 0; ak < archIds.length; ak++) {
+          archWriteRows.push(mergedArchMap[archIds[ak]]);
+        }
+        archWriteRows.sort(function (x, y) {
+          if (String(x[1]) !== String(y[1])) return String(y[1]).localeCompare(String(x[1]));
+          return Number(x[2] || 1) - Number(y[2] || 1);
+        });
+        replaceSheetRows_(archSheetSync, SLOT_DAILY_TOP3_HEADERS, archWriteRows, [2, 4, 6]);
       }
 
       // 7. SlotRedemptions
@@ -847,20 +947,39 @@ function doPost(e) {
     if (action === "logSlotRanking") {
       var rSheet = getOrCreateSlotRankingsSheet_();
       var entry = payload.entry || payload;
-      var istKey = String(entry.istDayKey || payload.istDayKey || getTodayIstKey_());
-      rSheet.appendRow([
-        safeSheetCell_(entry.entryId || ("RNK-" + Date.now())),
+      var istKey = normalizeIstDateCell_(entry.istDayKey || payload.istDayKey, entry.createdAtIso) || getTodayIstKey_();
+      var entryPoppoId = safeSheetCell_(entry.poppoId || "");
+      var rowData = [
+        safeSheetCell_(entry.entryId || ("DAY-" + istKey + "-" + entryPoppoId)),
         safeSheetCell_(entry.createdAtIso || new Date().toISOString()),
         safeSheetCell_(istKey),
-        safeSheetCell_(entry.poppoId || ""),
+        entryPoppoId,
         safeSheetCell_(entry.name || ""),
         Number(entry.scoreDelta || 0),
         Number(entry.winCredits || 0),
         Number(entry.betCredits || 0),
         safeSheetCell_(entry.winTier || "NORMAL")
-      ]);
-      var pruneRes = pruneOldSlotRankingHistory(istKey);
-      return jsonOut_({ success: true, pruned: pruneRes.pruned, istDayKey: istKey });
+      ];
+
+      // Upsert 1 compact row per active player per IST day so Sheet stays clean & fast
+      var existingRows = rSheet.getDataRange().getValues();
+      var matchRowIdx = -1;
+      for (var ri = 1; ri < existingRows.length; ri++) {
+        var exIstKey = normalizeIstDateCell_(existingRows[ri][2], existingRows[ri][1]);
+        if (exIstKey === istKey && String(existingRows[ri][3] || "").trim().toLowerCase() === String(entryPoppoId).trim().toLowerCase()) {
+          matchRowIdx = ri;
+          break;
+        }
+      }
+      if (matchRowIdx >= 1) {
+        rSheet.getRange(matchRowIdx + 1, 3).setNumberFormat("@");
+        rSheet.getRange(matchRowIdx + 1, 1, 1, rowData.length).setValues([rowData]);
+      } else {
+        var nextRow = rSheet.getLastRow() + 1;
+        rSheet.getRange(nextRow, 3).setNumberFormat("@");
+        rSheet.getRange(nextRow, 1, 1, rowData.length).setValues([rowData]);
+      }
+      return jsonOut_({ success: true, istDayKey: istKey, upserted: matchRowIdx >= 1 });
     }
 
     if (action === "pruneSlotRankingHistory") {
@@ -874,7 +993,7 @@ function doPost(e) {
         var item = list[d];
         rowsOut.push([
           safeSheetCell_(item.archiveId),
-          safeSheetCell_(item.istDayKey),
+          safeSheetCell_(normalizeIstDateCell_(item.istDayKey, item.archivedAtIso)),
           Number(item.rank || 1),
           safeSheetCell_(item.poppoId),
           safeSheetCell_(item.name),
@@ -888,7 +1007,7 @@ function doPost(e) {
           safeSheetCell_(item.adminNote || "")
         ]);
       }
-      replaceSheetRows_(getOrCreateSlotDailyTop3Sheet_(), SLOT_DAILY_TOP3_HEADERS, rowsOut);
+      replaceSheetRows_(getOrCreateSlotDailyTop3Sheet_(), SLOT_DAILY_TOP3_HEADERS, rowsOut, [2, 4, 6]);
       return jsonOut_({ success: true, count: rowsOut.length });
     }
 
