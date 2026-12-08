@@ -1473,36 +1473,11 @@ export function SlotArcadeView({
                   </div>
                 ))}
 
-                {/* Crisp Floating Win Callout Banner (Bottom-Center of Chamber) */}
-                <AnimatePresence>
-                  {!isSpinning &&
-                    matchedPaylines.length > 0 &&
-                    lastWinCredits > 0 &&
-                    !showBigWin && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 12, scale: 0.88 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 8, scale: 0.92 }}
-                        transition={{ duration: 0.25 }}
-                        className="pointer-events-none absolute bottom-2 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border-2 border-[#FEF08A] bg-gradient-to-r from-[#450A0A]/95 via-[#991B1B]/95 to-[#450A0A]/95 px-4 py-1 shadow-[0_10px_28px_rgba(0,0,0,0.75),0_0_24px_rgba(250,204,21,0.55)]"
-                      >
-                        <span className="text-[10px] font-black tracking-wider whitespace-nowrap text-[#FDE047] uppercase sm:text-xs">
-                          {getIndianWinTierLabel(lastWinTier)}
-                        </span>
-                        <span aria-hidden="true" className="text-amber-200/50">
-                          ·
-                        </span>
-                        <span className="font-mono-tabular text-xs font-black whitespace-nowrap text-white sm:text-sm">
-                          +{formatIndianCredits(lastWinCredits)}
-                        </span>
-                      </motion.div>
-                    )}
-                </AnimatePresence>
               </div>
             </div>
           </div>
 
-          {/* Strictly Fixed-Height Sub-Reel Status Line (Never Shifts Layout) */}
+          {/* Strictly Fixed-Height Sub-Reel Status Line (Below Cabinet — Never Covers Fish) */}
           <div className="mt-1 flex h-5 items-center justify-center">
             <p className="truncate text-[11px] font-bold tracking-wide text-amber-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
               {isGamePaused
@@ -1512,7 +1487,7 @@ export function SlotArcadeView({
                   : isSpinning
                     ? "Spinning 9 Classic Royal Reef Lines..."
                     : matchedPaylines.length > 0
-                      ? `${getIndianWinTierLabel(lastWinTier)} · ${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Winning Line" : "Winning Lines"}`
+                      ? `${getIndianWinTierLabel(lastWinTier)} · +${formatIndianCredits(lastWinCredits)} (${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Line" : "Lines"})`
                       : "9 Classic Lines (1–3 Clean Wins) · 5× Royal Golden Koi = MAHARAJA JACKPOT"}
             </p>
           </div>
