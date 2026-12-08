@@ -296,7 +296,7 @@ export default function App() {
     setLogoImgFailed(false);
   }, [portalData.config.LOGO_URL]);
 
-  // Warm-preload compact WebP game icons in browser idle so Reef Treasures opens instantaneously
+  // Warm-preload all 8 compact 3D fish WebP icons & casino hall backdrop in browser idle
   useEffect(() => {
     const urls = [
       "/images/sym_koi_wild.webp",
@@ -304,7 +304,10 @@ export default function App() {
       "/images/sym_pearl_clam.webp",
       "/images/sym_seahorse.webp",
       "/images/sym_marlin.webp",
-      "/images/bg_bioluminescent_reef.webp",
+      "/images/sym_starfish.webp",
+      "/images/sym_turtle.webp",
+      "/images/sym_angelfish.webp",
+      "/images/bg_casino_aquarium_palace.webp",
     ];
     const timer = window.setTimeout(() => {
       for (const url of urls) {

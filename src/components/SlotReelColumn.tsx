@@ -14,6 +14,7 @@ interface SlotReelColumnProps {
   spinNonce: number;
   turboMode: boolean;
   winningRows: [boolean, boolean, boolean];
+  hasAnyWin?: boolean;
 }
 
 const ALL_IDS: SlotSymbolId[] = SLOT_SYMBOLS.map((s) => s.id);
@@ -39,6 +40,7 @@ export function SlotReelColumn({
   spinNonce,
   turboMode,
   winningRows,
+  hasAnyWin = false,
 }: SlotReelColumnProps) {
   const prefersReducedMotion = useReducedMotion();
 
@@ -118,9 +120,9 @@ export function SlotReelColumn({
           {loopStrip.map((sym, idx) => (
             <div
               key={`${colIdx}-loop-${idx}`}
-              className="flex h-[8.333333%] w-full items-center justify-center p-1 sm:p-1.5"
+              className="flex h-[8.333333%] w-full items-center justify-center p-0.5 sm:p-1"
             >
-              <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl border border-cyan-300/15 bg-[#08132B]/90 p-0.5">
+              <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl border border-amber-300/20 bg-[#08132B]/90 p-[2px]">
                 <SlotSymbolGraphic symbol={sym} size="fill" disableMotion />
               </div>
             </div>
@@ -143,12 +145,12 @@ export function SlotReelColumn({
           {settleStrip.map((sym, idx) => (
             <div
               key={`${colIdx}-settle-${idx}`}
-              className="flex h-[16.666667%] w-full items-center justify-center p-1 sm:p-1.5"
+              className="flex h-[16.666667%] w-full items-center justify-center p-0.5 sm:p-1"
             >
-              <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl border border-[#F5C451]/25 bg-gradient-to-b from-[#0E1E42]/95 via-[#09142E]/95 to-[#050C1F]/98 p-0.5">
+              <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl border border-[#F5C451]/30 bg-gradient-to-b from-[#0E1E42]/95 via-[#09142E]/95 to-[#050C1F]/98 p-[2px]">
                 <SlotSymbolGraphic symbol={sym} size="fill" disableMotion />
                 {sym === "crown" && idx < 3 && (
-                  <span className="pointer-events-none absolute right-1 bottom-1 rounded bg-gradient-to-b from-[#FDE047] to-[#D97706] px-1.5 py-[1px] text-[8px] font-black tracking-wider text-[#2A0A12] uppercase shadow-xs">
+                  <span className="pointer-events-none absolute right-1 bottom-1 rounded bg-gradient-to-b from-[#FEF08A] via-[#FACC15] to-[#D97706] px-1.5 py-[1px] text-[9px] font-black tracking-wider text-[#2A0A12] uppercase shadow-sm">
                     Wild
                   </span>
                 )}
@@ -164,16 +166,19 @@ export function SlotReelColumn({
           {[0, 1, 2].map((rowIdx) => {
             const sym = symbols[rowIdx];
             const isWinCell = winningRows[rowIdx];
+            const isDimmed = hasAnyWin && !isWinCell;
             return (
               <div
                 key={`${colIdx}-row-${rowIdx}`}
-                className="flex h-full w-full items-center justify-center p-1 sm:p-1.5"
+                className="flex h-full w-full items-center justify-center p-0.5 sm:p-1"
               >
                 <div
-                  className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl border p-0.5 transition-all duration-200 ${
+                  className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl border p-[2px] transition-all duration-300 ${
                     isWinCell
-                      ? "border-[#FDE047] bg-gradient-to-b from-[#16346B] via-[#0F244D] to-[#081533] shadow-[0_0_0_2px_rgba(253,224,71,0.9),0_0_20px_rgba(34,211,238,0.65)]"
-                      : "border-cyan-300/20 bg-gradient-to-b from-[#0E1E42]/95 via-[#09142E]/95 to-[#050C1F]/98"
+                      ? "z-10 scale-[1.03] border-[#FEF08A] bg-gradient-to-b from-[#3A2404] via-[#1B2F5E] to-[#0B1733] shadow-[0_0_0_2px_rgba(254,240,138,0.95),0_0_26px_rgba(250,204,21,0.75),0_0_38px_rgba(34,211,238,0.45)]"
+                      : isDimmed
+                        ? "border-cyan-300/10 bg-[#050D22]/85 opacity-50 brightness-75"
+                        : "border-[#F5C451]/25 bg-gradient-to-b from-[#10224A]/95 via-[#091532]/95 to-[#050C1F]/98 shadow-[inset_0_1px_0_rgba(254,240,138,0.16)]"
                   }`}
                 >
                   <SlotSymbolGraphic
@@ -182,8 +187,14 @@ export function SlotReelColumn({
                     size="fill"
                   />
 
+                  {isWinCell && (
+                    <span className="pointer-events-none absolute top-1 left-1 rounded bg-gradient-to-r from-[#F59E0B] via-[#FEF08A] to-[#F59E0B] px-1.5 py-[1px] text-[8px] font-black tracking-wider text-[#260D02] uppercase shadow-sm sm:text-[9px]">
+                      MATCH
+                    </span>
+                  )}
+
                   {sym === "crown" && (
-                    <span className="pointer-events-none absolute right-1 bottom-1 rounded bg-gradient-to-b from-[#FDE047] to-[#D97706] px-1.5 py-[1px] text-[8px] font-black tracking-wider text-[#2A0A12] uppercase shadow-xs">
+                    <span className="pointer-events-none absolute right-1 bottom-1 rounded bg-gradient-to-b from-[#FEF08A] via-[#FACC15] to-[#D97706] px-1.5 py-[1px] text-[9px] font-black tracking-wider text-[#2A0A12] uppercase shadow-sm">
                       Wild
                     </span>
                   )}

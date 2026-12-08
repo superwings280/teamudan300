@@ -46,21 +46,31 @@ export function UnderwaterAtmosphere() {
     resize();
     window.addEventListener("resize", resize);
 
-    const hues = ["#22D3EE", "#67E8F9", "#A78BFA", "#FDE047", "#34D399"];
-    const particles: OceanParticle[] = Array.from({ length: 44 }, (_, i) => {
-      const isBubble = i < 20;
+    const hues = ["#FDE047", "#F59E0B", "#22D3EE", "#67E8F9", "#34D399"];
+    const particles: OceanParticle[] = Array.from({ length: 58 }, (_, i) => {
+      const isBubble = i < 24;
       return {
         x: Math.random() * width,
         y: Math.random() * height,
-        r: isBubble ? 2.2 + Math.random() * 4.5 : 1.1 + Math.random() * 2.1,
-        vy: isBubble ? -(0.35 + Math.random() * 0.55) : -(0.12 + Math.random() * 0.25),
-        vx: (Math.random() - 0.5) * 0.28,
+        r: isBubble ? 2.2 + Math.random() * 4.5 : 1.3 + Math.random() * 2.4,
+        vy: isBubble ? -(0.38 + Math.random() * 0.58) : -(0.14 + Math.random() * 0.3),
+        vx: (Math.random() - 0.5) * 0.32,
         phase: Math.random() * Math.PI * 2,
         kind: isBubble ? "bubble" : "plankton",
         hue: hues[i % hues.length],
-        alpha: isBubble ? 0.22 + Math.random() * 0.28 : 0.28 + Math.random() * 0.45,
+        alpha: isBubble ? 0.24 + Math.random() * 0.3 : 0.34 + Math.random() * 0.48,
       };
     });
+
+    const ambientFish = Array.from({ length: 5 }, (_, i) => ({
+      x: (i / 5) * width,
+      y: height * (0.18 + (i % 4) * 0.2),
+      dir: (i % 2 === 0 ? 1 : -1) as 1 | -1,
+      speed: 0.45 + (i % 3) * 0.22,
+      scale: 0.65 + (i % 3) * 0.25,
+      phase: i * 1.4,
+      color: i % 2 === 0 ? "rgba(253, 224, 71, 0.18)" : "rgba(56, 189, 248, 0.16)",
+    }));
 
     let time = 0;
     let rafId = 0;
@@ -72,6 +82,59 @@ export function UnderwaterAtmosphere() {
       }
       time += 0.016;
       ctx.clearRect(0, 0, width, height);
+
+      // Slowly sweeping golden VIP casino spotlights
+      for (let s = 0; s < 2; s++) {
+        const originX = s === 0 ? width * 0.14 : width * 0.86;
+        const sweep = Math.sin(time * 0.45 + s * 2.4) * 0.18;
+        const baseAngle = s === 0 ? 0.52 + sweep : Math.PI - 0.52 + sweep;
+        const beamLen = Math.max(width, height) * 0.95;
+        ctx.save();
+        ctx.translate(originX, -10);
+        ctx.rotate(baseAngle);
+        const beamGrad = ctx.createLinearGradient(0, 0, beamLen, 0);
+        beamGrad.addColorStop(0, "rgba(254, 240, 138, 0.14)");
+        beamGrad.addColorStop(0.55, "rgba(34, 211, 238, 0.05)");
+        beamGrad.addColorStop(1, "rgba(34, 211, 238, 0)");
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(beamLen, -beamLen * 0.12);
+        ctx.lineTo(beamLen, beamLen * 0.12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Softly swimming golden/aqua fish silhouettes behind the cabinet
+      for (const f of ambientFish) {
+        f.x += f.speed * f.dir;
+        if (f.dir === 1 && f.x > width + 80) f.x = -80;
+        if (f.dir === -1 && f.x < -80) f.x = width + 80;
+        const fy = f.y + Math.sin(time * 1.1 + f.phase) * 14;
+        const wag = Math.sin(time * 4.8 + f.phase) * 0.25;
+        ctx.save();
+        ctx.translate(f.x, fy);
+        ctx.scale(f.dir * f.scale, f.scale);
+        ctx.fillStyle = f.color;
+        ctx.beginPath();
+        ctx.moveTo(22, 0);
+        ctx.quadraticCurveTo(6, -11, -16, 0);
+        ctx.quadraticCurveTo(6, 11, 22, 0);
+        ctx.fill();
+        ctx.save();
+        ctx.translate(-15, 0);
+        ctx.rotate(wag);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-14, -9);
+        ctx.lineTo(-10, 0);
+        ctx.lineTo(-14, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.restore();
+      }
 
       for (const p of particles) {
         p.y += p.vy;
@@ -104,7 +167,7 @@ export function UnderwaterAtmosphere() {
           ctx.globalAlpha = p.alpha * pulse;
           ctx.fillStyle = p.hue;
           ctx.shadowColor = p.hue;
-          ctx.shadowBlur = 8;
+          ctx.shadowBlur = 10;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fill();
@@ -127,36 +190,37 @@ export function UnderwaterAtmosphere() {
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#040B1B]"
     >
-      {/* Generated 3D Bioluminescent Reef Cavern Backdrop */}
+      {/* Opulent Royal Underwater Casino Palace Hall Backdrop */}
       {!bgFailed && (
         <img
           src={BIOLUMINESCENT_REEF_BG_URL}
           alt=""
           referrerPolicy="no-referrer"
+          decoding="async"
           onError={() => setBgFailed(true)}
-          className="h-full w-full scale-105 object-cover object-center opacity-75"
+          className="h-full w-full scale-[1.03] object-cover object-center opacity-85"
         />
       )}
 
-      {/* Measured contrast & depth vignette so the central cabinet stays razor sharp */}
+      {/* Measured royal casino contrast vignette so the central golden cabinet commands focus */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 68% 62% at 50% 48%, rgba(6,16,38,0.38) 0%, rgba(4,10,26,0.72) 68%, rgba(3,7,20,0.92) 100%)",
+            "radial-gradient(ellipse 72% 66% at 50% 48%, rgba(6,16,38,0.28) 0%, rgba(4,10,26,0.68) 68%, rgba(3,7,20,0.92) 100%)",
         }}
       />
 
-      {/* Subtle volumetric turquoise & amethyst caustic light shafts */}
+      {/* Warm Macau gold chandelier top glow + turquoise aquarium depth caustics */}
       <div
-        className="absolute inset-0 opacity-45"
+        className="absolute inset-0 opacity-55"
         style={{
           backgroundImage:
-            "radial-gradient(circle at 18% 12%, rgba(34,211,238,0.28), transparent 40%), radial-gradient(circle at 84% 16%, rgba(168,85,247,0.24), transparent 42%), radial-gradient(circle at 50% 94%, rgba(14,165,233,0.2), transparent 45%)",
+            "radial-gradient(circle at 50% 0%, rgba(250,204,21,0.24), transparent 44%), radial-gradient(circle at 16% 18%, rgba(34,211,238,0.25), transparent 42%), radial-gradient(circle at 84% 18%, rgba(245,158,11,0.22), transparent 42%)",
         }}
       />
 
-      {/* Lightweight Canvas: Gently Rising Ocean Bubbles & Glowing Bioluminescent Motes */}
+      {/* Live Casino Canvas: Golden Spotlights, Swimming Aquarium Fish & Rising Bubbles */}
       {!prefersReducedMotion && (
         <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       )}

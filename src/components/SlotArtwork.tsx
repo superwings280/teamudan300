@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import type { SlotSymbolId } from "../types/slot";
-export const BIOLUMINESCENT_REEF_BG_URL = "/images/bg_bioluminescent_reef.webp";
+export const BIOLUMINESCENT_REEF_BG_URL = "/images/bg_casino_aquarium_palace.webp";
 
-export const SYMBOL_3D_IMAGE_MAP: Partial<Record<SlotSymbolId, string>> = {
+export const SYMBOL_3D_IMAGE_MAP: Record<SlotSymbolId, string> = {
   crown: "/images/sym_koi_wild.webp",
   diamond: "/images/sym_whale.webp",
   mic: "/images/sym_pearl_clam.webp",
   trophy: "/images/sym_seahorse.webp",
   ruby: "/images/sym_marlin.webp",
+  star: "/images/sym_starfish.webp",
+  ring: "/images/sym_turtle.webp",
+  clover: "/images/sym_angelfish.webp",
 };
 
 export const SLOT_PRELOAD_IMAGE_URLS: string[] = [
@@ -18,17 +21,20 @@ export const SLOT_PRELOAD_IMAGE_URLS: string[] = [
   "/images/sym_pearl_clam.webp",
   "/images/sym_seahorse.webp",
   "/images/sym_marlin.webp",
+  "/images/sym_starfish.webp",
+  "/images/sym_turtle.webp",
+  "/images/sym_angelfish.webp",
 ];
 
 const SYMBOL_ALT_TEXT: Record<SlotSymbolId, string> = {
-  crown: "Golden Imperial Koi Wild",
-  diamond: "Bioluminescent Royal Whale",
-  mic: "Iridescent Giant Pearl Clam",
-  trophy: "Crowned Coral Seahorse",
-  ruby: "Electric Sapphire Marlin",
-  star: "Ruby Reef Starfish",
-  ring: "Emerald Sea Turtle",
-  clover: "Golden Angelfish",
+  crown: "Sona Koi Wild",
+  diamond: "Neela Royal Whale",
+  mic: "Moti Seep Pearl",
+  trophy: "Shahi Seahorse",
+  ruby: "Bijli Marlin",
+  star: "Laal Starfish",
+  ring: "Hara Kachhua",
+  clover: "Sunehri Angelfish",
 };
 
 export const SLOT_PRESET_AVATARS = [
@@ -125,17 +131,54 @@ export function SlotSymbolGraphic({
         loading="eager"
         draggable={false}
         onError={() => setImgFailed(true)}
-        className="h-full w-full object-cover object-center transition-transform duration-200 select-none"
+        className={`h-full w-full object-cover object-center transition-transform duration-200 select-none ${
+          isWinning ? "scale-[1.06]" : ""
+        }`}
       />
-      {/* Crisp bioluminescent specular edge glaze */}
+      {/* Crisp luxury casino crystal glass edge glaze */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-[10px] ring-1 ring-inset ring-cyan-200/20"
+        className={`pointer-events-none absolute inset-0 rounded-[10px] ${
+          isWinning
+            ? "ring-2 ring-inset ring-[#FEF08A]/90"
+            : "ring-1 ring-inset ring-amber-200/20"
+        }`}
         style={{
-          background:
-            "linear-gradient(155deg, rgba(255,255,255,0.16) 0%, transparent 38%, rgba(6,15,36,0.22) 100%)",
+          background: isWinning
+            ? "linear-gradient(155deg, rgba(254,240,138,0.28) 0%, transparent 40%, rgba(245,158,11,0.22) 100%)"
+            : "linear-gradient(155deg, rgba(255,255,255,0.16) 0%, transparent 38%, rgba(6,15,36,0.22) 100%)",
         }}
       />
+      {/* Live Casino Golden Shimmer Sweep & Sparkle Bursts when this Fish Matches! */}
+      {isWinning && !disableMotion && (
+        <>
+          <motion.span
+            aria-hidden="true"
+            initial={{ x: "-135%" }}
+            animate={{ x: "185%" }}
+            transition={{ duration: 1.05, repeat: Infinity, repeatDelay: 0.45, ease: "easeInOut" }}
+            className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-20 bg-gradient-to-r from-transparent via-[#FEF08A]/65 to-transparent"
+          />
+          <motion.span
+            aria-hidden="true"
+            animate={{ scale: [0.4, 1.35, 0.4], opacity: [0.25, 1, 0.25], rotate: [0, 90, 180] }}
+            transition={{ duration: 0.9, repeat: Infinity, ease: "easeInOut" }}
+            className="pointer-events-none absolute top-1 left-1 h-2.5 w-2.5 rounded-full bg-[#FEF08A] shadow-[0_0_10px_#FACC15]"
+          />
+          <motion.span
+            aria-hidden="true"
+            animate={{ scale: [0.5, 1.4, 0.5], opacity: [0.3, 1, 0.3], rotate: [0, -90, -180] }}
+            transition={{ duration: 0.85, delay: 0.3, repeat: Infinity, ease: "easeInOut" }}
+            className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#67E8F9] shadow-[0_0_10px_#22D3EE]"
+          />
+          <motion.span
+            aria-hidden="true"
+            animate={{ scale: [0.4, 1.3, 0.4], opacity: [0.2, 0.95, 0.2] }}
+            transition={{ duration: 1.0, delay: 0.55, repeat: Infinity, ease: "easeInOut" }}
+            className="pointer-events-none absolute bottom-1.5 left-1.5 h-2 w-2 rounded-full bg-white shadow-[0_0_8px_#FFFFFF]"
+          />
+        </>
+      )}
     </div>
   ) : (
     <BioluminescentVectorSymbol symbol={symbol} />
@@ -153,13 +196,31 @@ export function SlotSymbolGraphic({
     <motion.div
       animate={
         isWinning
-          ? { scale: [1, 1.08, 1.02, 1.07, 1], filter: ["brightness(1)", "brightness(1.22)", "brightness(1.06)", "brightness(1.2)", "brightness(1)"] }
-          : { scale: 1, filter: "brightness(1)" }
+          ? {
+              scale: [1, 1.13, 1.04, 1.11, 1],
+              rotate: [0, -3.5, 3.5, -2, 0],
+              y: [0, -3.5, 0.5, -2.5, 0],
+              filter: [
+                "brightness(1.06) saturate(1.12)",
+                "brightness(1.32) saturate(1.28)",
+                "brightness(1.12) saturate(1.15)",
+                "brightness(1.28) saturate(1.25)",
+                "brightness(1.06) saturate(1.12)",
+              ],
+            }
+          : symbol === "crown"
+            ? {
+                scale: [1, 1.025, 1],
+                filter: ["brightness(1)", "brightness(1.08)", "brightness(1)"],
+              }
+            : { scale: 1, rotate: 0, y: 0, filter: "brightness(1)" }
       }
       transition={
         isWinning
-          ? { duration: 1.1, repeat: Infinity, ease: "easeInOut" }
-          : { duration: 0.18 }
+          ? { duration: 0.95, repeat: Infinity, ease: "easeInOut" }
+          : symbol === "crown"
+            ? { duration: 2.6, repeat: Infinity, ease: "easeInOut" }
+            : { duration: 0.18 }
       }
       className={`relative flex items-center justify-center ${dim}`}
     >

@@ -56,12 +56,12 @@ export function SlotGameLoader({
               </div>
             </div>
 
-            {/* Sculpted Metallic Reef Treasures Title */}
-            <h2 className="font-display mt-5 bg-gradient-to-b from-[#FFF7CC] via-[#F5C451] to-[#D97706] bg-clip-text text-3xl font-black tracking-[0.14em] text-transparent uppercase drop-shadow-[0_4px_14px_rgba(0,0,0,0.7)] sm:text-4xl">
-              Reef Treasures
+            {/* Sculpted Metallic Live Casino Title */}
+            <h2 className="font-display mt-5 bg-gradient-to-b from-[#FFF7CC] via-[#F5C451] to-[#D97706] bg-clip-text text-3xl font-black tracking-[0.12em] text-transparent uppercase drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)] sm:text-4xl">
+              Samundra Khazana
             </h2>
-            <p className="mt-1 text-xs font-semibold tracking-wide text-cyan-200/85">
-              Bioluminescent 5×3 Fish Arcade · Free Fun Credits
+            <p className="mt-1 text-xs font-semibold tracking-wide text-amber-200/90">
+              Reef Treasures Royal 5×3 Live Casino · 20 Paylines
             </p>
 
             {/* Animated Shimmer Progress Bar */}

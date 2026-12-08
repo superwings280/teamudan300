@@ -10,7 +10,19 @@ import type {
   SlotWinTier,
 } from "../types/slot.ts";
 
-export const SLOT_BET_OPTIONS = [500, 1000, 2500, 5000, 10000, 25000] as const;
+export const SLOT_BET_OPTIONS = [
+  500,
+  1000,
+  2500,
+  5000,
+  10000,
+  25000,
+  50000,
+  100000,
+  150000,
+  200000,
+  240000,
+] as const;
 
 export const PROGRESSIVE_JACKPOT_SEED = 250000;
 export const LUCKY_DROP_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes between Lucky Drop bonus chests
@@ -47,8 +59,8 @@ export function getNextIstMidnightIso(nowMs = Date.now()): string {
 export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   {
     id: "crown",
-    name: "Golden Imperial Koi",
-    shortLabel: "Wild · Jackpot",
+    name: "Sona Koi (Wild)",
+    shortLabel: "Shahi Wild · Jackpot",
     isWild: true,
     payout3: 5.5,
     payout4: 20,
@@ -58,8 +70,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "diamond",
-    name: "Bioluminescent Royal Whale",
-    shortLabel: "Ocean Monarch",
+    name: "Neela Royal Whale",
+    shortLabel: "Samundra Raja",
     payout3: 4.2,
     payout4: 15,
     payout5: 42,
@@ -68,8 +80,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "mic",
-    name: "Iridescent Pearl Clam",
-    shortLabel: "Luminous Shell",
+    name: "Moti Seep (Pearl)",
+    shortLabel: "Khazana Seep",
     payout3: 3.4,
     payout4: 11,
     payout5: 30,
@@ -78,8 +90,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "trophy",
-    name: "Crowned Coral Seahorse",
-    shortLabel: "Reef Guardian",
+    name: "Shahi Seahorse",
+    shortLabel: "Rajshahi Ghoda",
     payout3: 2.8,
     payout4: 8,
     payout5: 22,
@@ -88,8 +100,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "ruby",
-    name: "Electric Sapphire Marlin",
-    shortLabel: "Swift Crest",
+    name: "Bijli Marlin",
+    shortLabel: "Tez Raftaar",
     payout3: 2.2,
     payout4: 6,
     payout5: 16,
@@ -98,8 +110,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "star",
-    name: "Ruby Reef Starfish",
-    shortLabel: "Coral Jewel",
+    name: "Laal Starfish",
+    shortLabel: "Moti Sitara",
     payout3: 1.8,
     payout4: 4.8,
     payout5: 13,
@@ -108,8 +120,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "ring",
-    name: "Emerald Sea Turtle",
-    shortLabel: "Lagoon Keeper",
+    name: "Hara Kachhua",
+    shortLabel: "Panna Turtle",
     payout3: 1.5,
     payout4: 3.8,
     payout5: 9.5,
@@ -118,8 +130,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "clover",
-    name: "Golden Angelfish",
-    shortLabel: "Reef Swimmer",
+    name: "Sunehri Angelfish",
+    shortLabel: "Sona Machhli",
     payout3: 1.2,
     payout4: 3.0,
     payout5: 7.5,
@@ -139,22 +151,39 @@ export const SLOT_SYMBOL_MAP: Record<SlotSymbolId, SlotSymbolMeta> = SLOT_SYMBOL
 export const SLOT_TOTAL_WEIGHT = SLOT_SYMBOLS.reduce((sum, s) => sum + s.weight, 0);
 
 /**
- * 12 classic reef paylines across the compact 5-column x 3-row (15-box) slot cabinet.
+ * 20 live casino paylines across the 5x3 (15-box) cabinet:
+ * Covers all straight lines, V/inverted-V diagonals, zigzag (teda-meda), arches, and step patterns.
  */
 export const SLOT_PAYLINES: SlotPaylineDef[] = [
-  { id: 1, name: "Middle Gold Tide", rows: [1, 1, 1, 1, 1], color: "#FACC15" },
-  { id: 2, name: "Top Surface Wave", rows: [0, 0, 0, 0, 0], color: "#22D3EE" },
-  { id: 3, name: "Ocean Floor Line", rows: [2, 2, 2, 2, 2], color: "#34D399" },
-  { id: 4, name: "Deep Treasure V", rows: [0, 1, 2, 1, 0], color: "#38BDF8" },
-  { id: 5, name: "Coral Crown Peak", rows: [2, 1, 0, 1, 2], color: "#FB923C" },
-  { id: 6, name: "Upper Lagoon Arch", rows: [0, 0, 1, 0, 0], color: "#A78BFA" },
-  { id: 7, name: "Lower Reef Dip", rows: [2, 2, 1, 2, 2], color: "#2DD4BF" },
-  { id: 8, name: "Pearl Cascade", rows: [1, 0, 0, 0, 1], color: "#F59E0B" },
-  { id: 9, name: "Tidal Basin", rows: [1, 2, 2, 2, 1], color: "#F472B6" },
-  { id: 10, name: "Koi Zig-Zag Up", rows: [1, 0, 1, 2, 1], color: "#60A5FA" },
-  { id: 11, name: "Koi Zig-Zag Down", rows: [1, 2, 1, 0, 1], color: "#C084FC" },
-  { id: 12, name: "Marlin Double Wave", rows: [0, 1, 0, 1, 0], color: "#FDE047" },
+  { id: 1, name: "Beech Sona Line", rows: [1, 1, 1, 1, 1], color: "#FACC15" },
+  { id: 2, name: "Upar Seedhi Line", rows: [0, 0, 0, 0, 0], color: "#22D3EE" },
+  { id: 3, name: "Neeche Seedhi Line", rows: [2, 2, 2, 2, 2], color: "#34D399" },
+  { id: 4, name: "Tirchi V Line", rows: [0, 1, 2, 1, 0], color: "#38BDF8" },
+  { id: 5, name: "Ulti V Shikhar", rows: [2, 1, 0, 1, 2], color: "#FB923C" },
+  { id: 6, name: "Upar Mehraab", rows: [0, 0, 1, 0, 0], color: "#A78BFA" },
+  { id: 7, name: "Neeche Mehraab", rows: [2, 2, 1, 2, 2], color: "#2DD4BF" },
+  { id: 8, name: "Moti Jharna", rows: [1, 0, 0, 0, 1], color: "#F59E0B" },
+  { id: 9, name: "Sagar Lahar", rows: [1, 2, 2, 2, 1], color: "#F472B6" },
+  { id: 10, name: "Teda-Meda Upar", rows: [1, 0, 1, 2, 1], color: "#60A5FA" },
+  { id: 11, name: "Teda-Meda Neeche", rows: [1, 2, 1, 0, 1], color: "#C084FC" },
+  { id: 12, name: "Upar Zig-Zag", rows: [0, 1, 0, 1, 0], color: "#FDE047" },
+  { id: 13, name: "Neeche Zig-Zag", rows: [2, 1, 2, 1, 2], color: "#FB7185" },
+  { id: 14, name: "Seedhi Chadhai", rows: [2, 2, 1, 0, 0], color: "#4ADE80" },
+  { id: 15, name: "Seedhi Utrai", rows: [0, 0, 1, 2, 2], color: "#38BDF8" },
+  { id: 16, name: "Tirchi Lahar Up", rows: [1, 1, 0, 1, 1], color: "#FBBF24" },
+  { id: 17, name: "Tirchi Lahar Down", rows: [1, 1, 2, 1, 1], color: "#F472B6" },
+  { id: 18, name: "Double Peak M", rows: [2, 0, 1, 0, 2], color: "#22D3EE" },
+  { id: 19, name: "Double Valley W", rows: [0, 2, 1, 2, 0], color: "#F59E0B" },
+  { id: 20, name: "Shahi Cross Zig-Zag", rows: [0, 1, 1, 1, 2], color: "#E879F9" },
 ];
+
+export function getIndianWinTierLabel(tier: SlotWinTier): string {
+  if (tier === "JACKPOT") return "MAHA JACKPOT";
+  if (tier === "MEGA") return "MAHA DHAMAKA";
+  if (tier === "BIG") return "BADA DHAMAKA";
+  if (tier === "NORMAL") return "SHAANDAAR JEET";
+  return "";
+}
 
 const HIGH_TIER_SYMBOLS = new Set<SlotSymbolId>(["crown", "diamond", "mic", "trophy"]);
 
@@ -293,11 +322,13 @@ export function evaluateSlotGrid(
   let winTier: SlotWinTier = "NONE";
   if (totalWinCredits > 0) {
     const ratio = totalWinCredits / Math.max(1, betCredits);
-    if (hasFiveWilds || ratio >= 12) {
+    const has4Or5SingleLine = matchedPaylines.some((line) => line.matchCount >= 4);
+    const has5SingleLine = matchedPaylines.some((line) => line.matchCount >= 5);
+    if (hasFiveWilds || ratio >= 11) {
       winTier = "JACKPOT";
-    } else if (ratio >= 6) {
+    } else if (has5SingleLine || ratio >= 5.5) {
       winTier = "MEGA";
-    } else if (ratio >= 2.5) {
+    } else if (has4Or5SingleLine || ratio >= 2.2) {
       winTier = "BIG";
     } else {
       winTier = "NORMAL";

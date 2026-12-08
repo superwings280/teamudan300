@@ -83,21 +83,21 @@ interface TierVisualTheme {
 function getTierTheme(tier: SlotWinTier): TierVisualTheme {
   if (tier === "JACKPOT") {
     return {
-      title: "TREASURE KING",
-      subtitle: "ROYAL JACKPOT ERUPTION",
-      eyebrow: "LEGENDARY OCEAN CROWN",
+      title: "MAHA JACKPOT",
+      subtitle: "SHAHI KHAZANA · SUPER JACKPOT",
+      eyebrow: "SAMUNDRA KA RAJA",
       cardBorder: "border-[#FEF08A]",
-      cardBg: "from-[#2B1703]/96 via-[#1B0E03]/98 to-[#090603]/98",
+      cardBg: "from-[#321802]/96 via-[#1E0D02]/98 to-[#0B0501]/98",
       cardGlow:
-        "shadow-[0_0_95px_rgba(251,191,36,0.52),0_0_45px_rgba(254,240,138,0.42),0_28px_70px_-14px_rgba(0,0,0,0.88)]",
+        "shadow-[0_0_110px_rgba(251,191,36,0.62),0_0_50px_rgba(254,240,138,0.5),0_28px_70px_-14px_rgba(0,0,0,0.9)]",
       crestBorder: "border-[#FEF08A]",
-      crestGlow: "shadow-[0_0_42px_rgba(251,191,36,0.75),0_0_24px_rgba(255,255,255,0.4)]",
+      crestGlow: "shadow-[0_0_46px_rgba(251,191,36,0.85),0_0_24px_rgba(255,255,255,0.45)]",
       titleGradient: "from-[#FFFFFF] via-[#FEF08A] to-[#F59E0B]",
       counterBorder: "border-[#FBBF24]",
       counterBg: "from-[#451A03] via-[#2A1002] to-[#130701]",
       counterText: "text-[#FEF08A]",
       ctaClass:
-        "border-[#FEF08A] bg-gradient-to-b from-[#FDE047] via-[#F59E0B] to-[#B45309] text-[#1C0F02] shadow-[0_12px_30px_-6px_rgba(251,191,36,0.75),inset_0_2px_0_rgba(255,255,255,0.65)]",
+        "border-[#FEF08A] bg-gradient-to-b from-[#FDE047] via-[#F59E0B] to-[#B45309] text-[#1C0F02] shadow-[0_12px_30px_-6px_rgba(251,191,36,0.78),inset_0_2px_0_rgba(255,255,255,0.7)]",
       backdropBg: "bg-[#120801]/84",
       symbol: "crown",
     };
@@ -105,42 +105,42 @@ function getTierTheme(tier: SlotWinTier): TierVisualTheme {
 
   if (tier === "MEGA") {
     return {
-      title: "TSUNAMI MEGA",
-      subtitle: "TIDAL WAVE SURGE",
-      eyebrow: "BIOLUMINESCENT MEGA HIT",
-      cardBorder: "border-[#38BDF8]",
-      cardBg: "from-[#06284F]/96 via-[#041937]/98 to-[#020B1C]/98",
+      title: "MAHA DHAMAKA",
+      subtitle: "SUPER MEGA JEET · MEGA WIN",
+      eyebrow: "SHAHI TOOFAN",
+      cardBorder: "border-[#FDE047]",
+      cardBg: "from-[#2D0A3E]/96 via-[#160B36]/98 to-[#07071A]/98",
       cardGlow:
-        "shadow-[0_0_88px_rgba(0,200,255,0.52),0_0_40px_rgba(253,224,71,0.32),0_28px_70px_-14px_rgba(0,0,0,0.85)]",
-      crestBorder: "border-[#67E8F9]",
-      crestGlow: "shadow-[0_0_38px_rgba(0,200,255,0.72),0_0_22px_rgba(253,224,71,0.35)]",
-      titleGradient: "from-[#E0F9FF] via-[#38BDF8] to-[#FDE047]",
-      counterBorder: "border-[#38BDF8]/90",
-      counterBg: "from-[#0A3566] via-[#062045] to-[#031026]",
-      counterText: "text-[#BAE6FD]",
+        "shadow-[0_0_95px_rgba(232,121,249,0.52),0_0_44px_rgba(253,224,71,0.42),0_28px_70px_-14px_rgba(0,0,0,0.88)]",
+      crestBorder: "border-[#FDE047]",
+      crestGlow: "shadow-[0_0_42px_rgba(56,189,248,0.75),0_0_26px_rgba(253,224,71,0.45)]",
+      titleGradient: "from-[#FFFBEB] via-[#FDE047] to-[#F97316]",
+      counterBorder: "border-[#F59E0B]/90",
+      counterBg: "from-[#35114A] via-[#1C0A36] to-[#0B061D]",
+      counterText: "text-[#FEF08A]",
       ctaClass:
-        "border-[#7DD3FC] bg-gradient-to-b from-[#22D3EE] via-[#0284C7] to-[#073B6B] text-white shadow-[0_12px_30px_-6px_rgba(0,200,255,0.72),inset_0_2px_0_rgba(255,255,255,0.55)]",
-      backdropBg: "bg-[#020C1F]/84",
+        "border-[#FEF08A] bg-gradient-to-b from-[#F59E0B] via-[#EA580C] to-[#9A3412] text-white shadow-[0_12px_30px_-6px_rgba(249,115,22,0.72),inset_0_2px_0_rgba(255,255,255,0.55)]",
+      backdropBg: "bg-[#0A0419]/84",
       symbol: "diamond",
     };
   }
 
   return {
-    title: "BIG CATCH",
-    subtitle: "GOLDEN REEF HAUL",
-    eyebrow: "LUCKY FISHING STRIKE",
+    title: "BADA DHAMAKA",
+    subtitle: "SHAANDAAR JEET · BIG WIN",
+    eyebrow: "BUMPER LAHAR",
     cardBorder: "border-[#34D399]",
-    cardBg: "from-[#063638]/96 via-[#05232A]/98 to-[#031219]/98",
+    cardBg: "from-[#063832]/96 via-[#05242A]/98 to-[#031219]/98",
     cardGlow:
-      "shadow-[0_0_75px_rgba(0,229,196,0.42),0_0_35px_rgba(255,213,79,0.3),0_28px_70px_-16px_rgba(0,0,0,0.82)]",
+      "shadow-[0_0_82px_rgba(16,185,129,0.48),0_0_38px_rgba(255,213,79,0.36),0_28px_70px_-16px_rgba(0,0,0,0.84)]",
     crestBorder: "border-[#FFD54F]",
-    crestGlow: "shadow-[0_0_34px_rgba(0,229,196,0.6),0_0_22px_rgba(255,213,79,0.45)]",
-    titleGradient: "from-[#ECFEFF] via-[#5EEAD4] to-[#FFD54F]",
-    counterBorder: "border-[#2DD4BF]/90",
+    crestGlow: "shadow-[0_0_36px_rgba(16,185,129,0.65),0_0_22px_rgba(255,213,79,0.5)]",
+    titleGradient: "from-[#FEF9C3] via-[#FDE047] to-[#34D399]",
+    counterBorder: "border-[#34D399]/90",
     counterBg: "from-[#0A3E42] via-[#06272E] to-[#03141B]",
     counterText: "text-[#FFE787]",
     ctaClass:
-      "border-[#FDE047] bg-gradient-to-b from-[#10B981] via-[#0D9488] to-[#0F514C] text-white shadow-[0_10px_28px_-6px_rgba(16,185,129,0.65),inset_0_2px_0_rgba(255,255,255,0.5)]",
+      "border-[#FDE047] bg-gradient-to-b from-[#10B981] via-[#0D9488] to-[#0F514C] text-white shadow-[0_10px_28px_-6px_rgba(16,185,129,0.68),inset_0_2px_0_rgba(255,255,255,0.5)]",
     backdropBg: "bg-[#021216]/82",
     symbol: "mic",
   };
@@ -691,17 +691,17 @@ export function BigWinCelebration({
 
             {jackpotBonus > 0 && (
               <p className="mb-1.5 rounded-full border border-[#FEF08A]/80 bg-amber-500/20 px-3 py-0.5 text-[10px] font-black tracking-[0.14em] text-[#FEF08A] uppercase">
-                Reef Jackpot Pool +{formatIndianCredits(jackpotBonus)}
+                Shahi Jackpot Pool +{formatIndianCredits(jackpotBonus)}
               </p>
             )}
 
-            {/* Grand Tiered Headline: BIG CATCH | TSUNAMI MEGA | TREASURE KING */}
+            {/* Grand Indian Tiered Headline: BADA DHAMAKA | MAHA DHAMAKA | MAHA JACKPOT */}
             <h3
               className={`font-display bg-gradient-to-b ${theme.titleGradient} bg-clip-text text-4xl leading-none font-black tracking-wider text-transparent drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] sm:text-[42px]`}
             >
               {theme.title}
             </h3>
-            <p className="mt-1 text-[11px] font-extrabold tracking-[0.2em] text-cyan-100/90 uppercase">
+            <p className="mt-1.5 text-[11px] font-extrabold tracking-[0.18em] text-amber-100/90 uppercase">
               {theme.subtitle}
             </p>
 
@@ -715,7 +715,7 @@ export function BigWinCelebration({
                 +{formatIndianCredits(displayAmount)}
               </p>
               <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-cyan-100/80">
-                Fun Credits Added to Wallet
+                Fun Credits Wallet Me Add Ho Gaye
               </p>
             </div>
 
@@ -725,13 +725,13 @@ export function BigWinCelebration({
               whileTap={{ scale: 0.96 }}
               type="button"
               onClick={onDismiss}
-              className={`relative mt-5 inline-flex h-12 min-w-[210px] items-center justify-center overflow-hidden rounded-full border-2 px-8 text-base font-black tracking-widest uppercase transition-all hover:brightness-110 ${theme.ctaClass}`}
+              className={`relative mt-5 inline-flex h-12 min-w-[220px] items-center justify-center overflow-hidden rounded-full border-2 px-8 text-sm font-black tracking-widest uppercase transition-all hover:brightness-110 ${theme.ctaClass}`}
             >
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-4 top-1 h-2.5 rounded-full bg-white/35"
               />
-              <span className="relative z-10">COLLECT</span>
+              <span className="relative z-10">JEET COLLECT KAREIN</span>
             </motion.button>
           </motion.div>
         </motion.div>

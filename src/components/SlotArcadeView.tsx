@@ -54,6 +54,7 @@ import {
   SLOT_PAYLINES,
   SLOT_SYMBOLS,
   formatIndianCredits,
+  getIndianWinTierLabel,
   getIstDateKey,
   getNextIstMidnightIso,
 } from "../lib/slotEngine";
@@ -528,6 +529,22 @@ export function SlotArcadeView({
     if (isSpinning || isGamePaused) return;
     setBetIndex((prev) => Math.min(SLOT_BET_OPTIONS.length - 1, prev + 1));
   };
+
+  const handleSelectBetAmount = (amount: number) => {
+    if (isSpinning || isGamePaused) return;
+    const idx = SLOT_BET_OPTIONS.findIndex((opt) => opt === amount);
+    if (idx !== -1) {
+      setBetIndex(idx);
+    }
+  };
+
+  const quickBetChips = [
+    { label: "1K", amount: 1000 },
+    { label: "10K", amount: 10000 },
+    { label: "50K", amount: 50000 },
+    { label: "1L", amount: 100000 },
+    { label: "MAX 2.4L", amount: 240000 },
+  ] as const;
 
   const handleLightningToggle = () => {
     if (isGamePaused) return;
@@ -1257,9 +1274,9 @@ export function SlotArcadeView({
               <button
                 type="button"
                 onClick={() => openOverlayAndPause("paytable")}
-                aria-label="Paytable and 12 paylines"
-                title="Fish Paytable & 12 Paylines"
-                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-[#0D2147] text-cyan-100 transition-colors hover:bg-[#16336B] sm:w-10"
+                aria-label="Paytable and 20 paylines"
+                title="3D Fish Paytable & 20 Paylines"
+                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F5C451]/45 bg-[#122040] text-[#FFE57F] transition-colors hover:bg-[#1A2F5E] sm:w-10"
               >
                 <Grid3X3 className="h-4 w-4" />
               </button>
@@ -1337,44 +1354,118 @@ export function SlotArcadeView({
       </header>
 
       {/* ==================================================================== */}
-      {/* CENTER STAGE: 5×3 VERTICAL-SCROLLING BIOLUMINESCENT REEF CABINET     */}
+      {/* CENTER STAGE: ENLARGED 5×3 LIVE ROYAL CASINO REEL CABINET            */}
       {/* ==================================================================== */}
-      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center px-3 py-1 sm:px-6">
-        <div className="relative flex w-full max-w-[min(94vw,530px)] flex-col items-center sm:max-w-[min(86vw,640px)]">
-          {/* Sculpted Metallic Gold-Aqua Top Crest Plaque */}
-          <div className="relative z-20 -mb-2.5 flex items-center gap-2 rounded-t-2xl rounded-b-lg border-2 border-[#F5C451] bg-gradient-to-b from-[#FFF7D6] via-[#F3C766] to-[#B47316] px-5 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.55),0_0_20px_rgba(34,211,238,0.28)]">
-            <span className="font-display text-xs font-black tracking-[0.18em] text-[#091834] uppercase sm:text-sm">
-              Reef Treasures
+      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center px-2 py-0.5 sm:px-5 sm:py-1">
+        <div className="relative flex w-full min-w-[290px] max-w-[min(97vw,calc((100dvh-238px)*1.66),840px)] flex-col items-center sm:max-w-[min(93vw,calc((100dvh-248px)*1.66),900px)]">
+          {/* Sculpted Royal 24K Gold Casino Top Crest Plaque */}
+          <div className="relative z-20 -mb-2.5 flex items-center gap-2 rounded-t-2xl rounded-b-lg border-2 border-[#FEF08A] bg-gradient-to-b from-[#FFF9D8] via-[#F4C251] to-[#9A5B0B] px-5 py-1 shadow-[0_8px_22px_rgba(0,0,0,0.65),0_0_24px_rgba(245,196,81,0.45)] sm:px-7">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]"
+            />
+            <span className="font-display text-[11px] font-black tracking-[0.18em] text-[#1A0D02] uppercase sm:text-sm">
+              Samundra Khazana · 20 Lines
             </span>
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]"
+            />
           </div>
 
-          {/* Outer Ornate Gold-Aquamarine Cabinet Frame */}
+          {/* Outer Ornate 24K Gold & Chasing Marquee Bulb Casino Cabinet Frame */}
           <div
-            className={`relative w-full rounded-[22px] border-[3px] bg-gradient-to-b from-[#FCE6A8] via-[#C6892C] to-[#7D4B12] p-1.5 transition-shadow duration-300 sm:p-2 ${
+            className={`relative w-full rounded-[24px] border-[3px] bg-gradient-to-b from-[#FFF3C4] via-[#C98A26] to-[#683A09] p-2 transition-shadow duration-300 sm:p-2.5 ${
               isAnticipationActive
-                ? "border-[#67E8F9] shadow-[0_24px_55px_-14px_rgba(0,0,0,0.8),0_0_46px_rgba(34,211,238,0.65)]"
-                : "border-[#F5C451] shadow-[0_24px_55px_-14px_rgba(0,0,0,0.78),0_0_38px_rgba(34,211,238,0.22)]"
+                ? "border-[#67E8F9] shadow-[0_28px_65px_-14px_rgba(0,0,0,0.88),0_0_52px_rgba(34,211,238,0.72)]"
+                : matchedPaylines.length > 0 && !isSpinning
+                  ? "border-[#FEF08A] shadow-[0_28px_65px_-14px_rgba(0,0,0,0.88),0_0_54px_rgba(250,204,21,0.58)]"
+                  : "border-[#F5C451] shadow-[0_28px_65px_-14px_rgba(0,0,0,0.84),0_0_38px_rgba(245,196,81,0.28)]"
             }`}
           >
-            {/* Left "12" Paylines Medallion */}
+            {/* Top Chasing Casino Marquee Bulbs */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 -left-3 z-20 flex h-8 w-6 -translate-y-1/2 items-center justify-center rounded-lg border-2 border-[#FDE047] bg-gradient-to-b from-[#0E7490] to-[#083344] text-[11px] font-black text-[#FFE57F] shadow-md sm:-left-3.5 sm:h-9 sm:w-7"
+              className="pointer-events-none absolute top-[2px] right-6 left-6 z-20 flex items-center justify-between"
             >
-              12
-            </div>
-            {/* Right "12" Paylines Medallion */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 -right-3 z-20 flex h-8 w-6 -translate-y-1/2 items-center justify-center rounded-lg border-2 border-[#FDE047] bg-gradient-to-b from-[#0E7490] to-[#083344] text-[11px] font-black text-[#FFE57F] shadow-md sm:-right-3.5 sm:h-9 sm:w-7"
-            >
-              12
+              {Array.from({ length: 12 }).map((_, bulbIdx) => (
+                <motion.span
+                  key={`top-bulb-${bulbIdx}`}
+                  animate={{
+                    opacity:
+                      matchedPaylines.length > 0 && !isSpinning
+                        ? [0.45, 1, 0.45]
+                        : [0.35, 0.95, 0.35],
+                    scale:
+                      matchedPaylines.length > 0 && !isSpinning
+                        ? [0.85, 1.25, 0.85]
+                        : [0.9, 1.1, 0.9],
+                  }}
+                  transition={{
+                    duration: matchedPaylines.length > 0 && !isSpinning ? 0.45 : 1.4,
+                    repeat: Infinity,
+                    delay: (bulbIdx % 2) * 0.25,
+                    ease: "easeInOut",
+                  }}
+                  className="h-1.5 w-1.5 rounded-full bg-[#FFFBEB] shadow-[0_0_8px_#FDE047,0_0_12px_#F59E0B] sm:h-2 sm:w-2"
+                />
+              ))}
             </div>
 
-            {/* Inner Deep-Abyssal Sapphire Velvet Reel Chamber */}
-            <div className="relative overflow-hidden rounded-[16px] border border-[#67E8F9]/45 bg-gradient-to-b from-[#071633] via-[#040E24] to-[#030918] p-1 shadow-[inset_0_14px_30px_rgba(0,0,0,0.75),inset_0_-12px_24px_rgba(0,0,0,0.65)] sm:p-1.5">
+            {/* Bottom Chasing Casino Marquee Bulbs */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-6 bottom-[2px] left-6 z-20 flex items-center justify-between"
+            >
+              {Array.from({ length: 12 }).map((_, bulbIdx) => (
+                <motion.span
+                  key={`bot-bulb-${bulbIdx}`}
+                  animate={{
+                    opacity:
+                      matchedPaylines.length > 0 && !isSpinning
+                        ? [1, 0.45, 1]
+                        : [0.95, 0.35, 0.95],
+                    scale:
+                      matchedPaylines.length > 0 && !isSpinning
+                        ? [1.25, 0.85, 1.25]
+                        : [1.1, 0.9, 1.1],
+                  }}
+                  transition={{
+                    duration: matchedPaylines.length > 0 && !isSpinning ? 0.45 : 1.4,
+                    repeat: Infinity,
+                    delay: ((bulbIdx + 1) % 2) * 0.25,
+                    ease: "easeInOut",
+                  }}
+                  className="h-1.5 w-1.5 rounded-full bg-[#FFFBEB] shadow-[0_0_8px_#FDE047,0_0_12px_#F59E0B] sm:h-2 sm:w-2"
+                />
+              ))}
+            </div>
+
+            {/* Left "20" Paylines Royal Enamel Medallion */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -left-3 z-20 flex h-9 w-6 -translate-y-1/2 items-center justify-center rounded-lg border-2 border-[#FEF08A] bg-gradient-to-b from-[#B91C1C] via-[#991B1B] to-[#450A0A] text-[11px] font-black text-[#FFE57F] shadow-[0_4px_14px_rgba(0,0,0,0.65)] sm:-left-4 sm:h-10 sm:w-8 sm:text-xs"
+            >
+              20
+            </div>
+            {/* Right "20" Paylines Royal Enamel Medallion */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 -right-3 z-20 flex h-9 w-6 -translate-y-1/2 items-center justify-center rounded-lg border-2 border-[#FEF08A] bg-gradient-to-b from-[#B91C1C] via-[#991B1B] to-[#450A0A] text-[11px] font-black text-[#FFE57F] shadow-[0_4px_14px_rgba(0,0,0,0.65)] sm:-right-4 sm:h-10 sm:w-8 sm:text-xs"
+            >
+              20
+            </div>
+
+            {/* Inner Deep Royal-Sapphire Velvet Reel Chamber */}
+            <div className="relative overflow-hidden rounded-[17px] border border-[#FDE047]/45 bg-gradient-to-b from-[#081530] via-[#040B1D] to-[#030816] p-1 shadow-[inset_0_16px_34px_rgba(0,0,0,0.82),inset_0_-14px_26px_rgba(0,0,0,0.75)] sm:p-1.5">
+              {/* Subtle Overhead Casino Spotlight Rim Reflection */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-[#FEF08A]/12 to-transparent"
+              />
+
               {/* 5 Independent GPU-Composited Vertical-Scrolling Reel Columns */}
-              <div className="relative grid w-full grid-cols-5 divide-x divide-[#F5C451]/35">
+              <div className="relative grid w-full grid-cols-5 divide-x divide-[#F5C451]/40">
                 {([0, 1, 2, 3, 4] as const).map((colIdx) => (
                   <div key={colIdx} className="px-0.5">
                     <SlotReelColumn
@@ -1384,6 +1475,7 @@ export function SlotArcadeView({
                       phase={reelPhases[colIdx]}
                       spinNonce={spinNonce}
                       turboMode={turboMode}
+                      hasAnyWin={!isSpinning && matchedPaylines.length > 0}
                       winningRows={[
                         !isSpinning && winningCellKeys.has(`${colIdx}-0`),
                         !isSpinning && winningCellKeys.has(`${colIdx}-1`),
@@ -1393,7 +1485,7 @@ export function SlotArcadeView({
                   </div>
                 ))}
 
-                {/* Glowing 5-Column x 3-Row Payline Vector Overlay */}
+                {/* Animated Glowing Laser Payline Vector Overlay (Straight + Teda-Meda) */}
                 {!isSpinning && matchedPaylines.length > 0 && (
                   <svg
                     viewBox="0 0 500 300"
@@ -1401,38 +1493,81 @@ export function SlotArcadeView({
                     className="pointer-events-none absolute inset-0 z-20 h-full w-full"
                     aria-hidden="true"
                   >
-                    {matchedPaylines.map((line) => {
+                    <defs>
+                      <filter
+                        id="casinoLaserGlow"
+                        x="-20%"
+                        y="-20%"
+                        width="140%"
+                        height="140%"
+                      >
+                        <feGaussianBlur stdDeviation="3.5" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                    </defs>
+                    {matchedPaylines.map((line, lineIdx) => {
                       const points = line.cells
                         .map(([c, r]) => `${c * 100 + 50},${r * 100 + 50}`)
                         .join(" ");
                       return (
-                        <g key={line.paylineId}>
-                          <polyline
+                        <g key={line.paylineId} filter="url(#casinoLaserGlow)">
+                          <motion.polyline
                             points={points}
                             fill="none"
                             stroke="#FFFBEB"
-                            strokeWidth="8.5"
+                            strokeWidth="10"
                             strokeLinecap="round"
                             strokeLinejoin="round"
-                            opacity="0.72"
+                            initial={{ pathLength: 0, opacity: 0.35 }}
+                            animate={{ pathLength: 1, opacity: [0.65, 0.95, 0.65] }}
+                            transition={{
+                              pathLength: {
+                                duration: 0.38,
+                                delay: lineIdx * 0.08,
+                                ease: "easeOut",
+                              },
+                              opacity: {
+                                duration: 1.1,
+                                repeat: Infinity,
+                                ease: "easeInOut",
+                              },
+                            }}
                           />
-                          <polyline
+                          <motion.polyline
                             points={points}
                             fill="none"
                             stroke={line.color}
-                            strokeWidth="4.2"
+                            strokeWidth="5"
                             strokeLinecap="round"
                             strokeLinejoin="round"
+                            initial={{ pathLength: 0, opacity: 0.7 }}
+                            animate={{ pathLength: 1, opacity: 1 }}
+                            transition={{
+                              duration: 0.38,
+                              delay: lineIdx * 0.08,
+                              ease: "easeOut",
+                            }}
                           />
-                          {line.cells.map(([c, r]) => (
-                            <circle
+                          {line.cells.map(([c, r], cellIdx) => (
+                            <motion.circle
                               key={`${line.paylineId}-${c}-${r}`}
                               cx={c * 100 + 50}
                               cy={r * 100 + 50}
-                              r="6"
+                              r="7"
                               fill={line.color}
                               stroke="#FFFDF9"
-                              strokeWidth="2.2"
+                              strokeWidth="2.4"
+                              initial={{ scale: 0, opacity: 0 }}
+                              animate={{ scale: [1, 1.25, 1], opacity: 1 }}
+                              transition={{
+                                duration: 0.85,
+                                delay: lineIdx * 0.08 + cellIdx * 0.05,
+                                repeat: Infinity,
+                                repeatType: "reverse",
+                              }}
                             />
                           ))}
                         </g>
@@ -1440,66 +1575,123 @@ export function SlotArcadeView({
                     })}
                   </svg>
                 )}
+
+                {/* Crisp Floating Line-Win Callout Banner (Bottom-Center of Chamber) */}
+                <AnimatePresence>
+                  {!isSpinning &&
+                    matchedPaylines.length > 0 &&
+                    lastWinCredits > 0 &&
+                    !showBigWin && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 12, scale: 0.88 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 8, scale: 0.92 }}
+                        transition={{ duration: 0.28 }}
+                        className="pointer-events-none absolute bottom-2 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border-2 border-[#FEF08A] bg-gradient-to-r from-[#450A0A]/95 via-[#991B1B]/95 to-[#450A0A]/95 px-4 py-1 shadow-[0_10px_28px_rgba(0,0,0,0.75),0_0_24px_rgba(250,204,21,0.55)] backdrop-blur-xs"
+                      >
+                        <span className="text-[10px] font-black tracking-wider whitespace-nowrap text-[#FDE047] uppercase sm:text-xs">
+                          {getIndianWinTierLabel(lastWinTier)}
+                        </span>
+                        <span aria-hidden="true" className="text-amber-200/50">
+                          ·
+                        </span>
+                        <span className="font-mono-tabular text-xs font-black whitespace-nowrap text-white sm:text-sm">
+                          +{formatIndianCredits(lastWinCredits)}
+                        </span>
+                      </motion.div>
+                    )}
+                </AnimatePresence>
               </div>
             </div>
           </div>
 
           {/* Strictly Fixed-Height Sub-Reel Status Line (Never Shifts Layout) */}
-          <div className="mt-1.5 flex h-5 items-center justify-center">
-            <p className="truncate text-[11px] font-semibold text-cyan-100/85">
+          <div className="mt-1 flex h-5 items-center justify-center">
+            <p className="truncate text-[11px] font-bold tracking-wide text-amber-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
               {isGamePaused
                 ? "Game Paused"
                 : isAnticipationActive
-                  ? "NEAR MISS ANTICIPATION · Watch the Final Reels!"
+                  ? "NEAR MISS DHAMAKA · Final Reels Par Nazar Rakhein!"
                   : isSpinning
-                    ? "Cascading 12 Bioluminescent Reef Paylines..."
+                    ? "20 Seedhi & Teda-Meda Casino Paylines Spin Ho Rahi Hain..."
                     : matchedPaylines.length > 0
-                      ? `${lastWinTier} WIN · ${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Payline" : "Paylines"} Matched`
-                      : "5× Golden Imperial Koi Wilds = Progressive Reef Jackpot"}
+                      ? `${getIndianWinTierLabel(lastWinTier)} · ${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Line" : "Lines"} Match!`
+                      : "20 Paylines (Seedhi + Teda-Meda) · 5× Sona Koi Wild = MAHA JACKPOT"}
             </p>
           </div>
         </div>
       </main>
 
       {/* ==================================================================== */}
-      {/* SCULPTED DEEP-SEA ARCADE CONSOLE DECK                                */}
+      {/* LUXURY LIVE CASINO CONSOLE DECK (QUICK BET UP TO 2,40,000 + SPIN)    */}
       {/* ==================================================================== */}
-      <footer className="relative z-20 shrink-0 border-t-2 border-cyan-300/35 bg-gradient-to-b from-[#0A1D42]/95 via-[#071430]/98 to-[#040B1D] px-3 pt-2 pb-3 shadow-[0_-16px_42px_rgba(0,0,0,0.65)] backdrop-blur-md sm:px-5 sm:pb-4">
-        <div className="mx-auto flex w-full max-w-[700px] flex-col items-center gap-2">
-          {/* Radiant Centered Sculpted WIN Readout */}
-          <div className="flex flex-col items-center leading-none">
-            <div className="flex items-baseline gap-2">
-              <p className="font-mono-tabular bg-gradient-to-b from-[#FFF9C4] via-[#FDE047] to-[#D97706] bg-clip-text text-2xl font-black tracking-tight text-transparent drop-shadow-[0_2px_10px_rgba(250,204,21,0.45)] sm:text-3xl">
+      <footer className="relative z-20 shrink-0 border-t-2 border-[#F5C451]/55 bg-gradient-to-b from-[#111D38]/95 via-[#091229]/98 to-[#040916] px-2.5 pt-1.5 pb-2.5 shadow-[0_-18px_46px_rgba(0,0,0,0.75)] backdrop-blur-md sm:px-5 sm:pt-2 sm:pb-3">
+        <div className="mx-auto flex w-full max-w-[820px] flex-col items-center gap-1.5 sm:gap-2">
+          {/* Top Console Strip: Centered/Left JEET (WIN) Readout + Right Quick-Bet Casino Chips */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            {/* Radiant Sculpted JEET / WIN Readout */}
+            <div className="flex items-baseline gap-2 rounded-xl border border-[#F5C451]/35 bg-[#050C1F]/90 px-3 py-1 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)]">
+              <span className="text-[10px] font-extrabold tracking-[0.16em] text-amber-200/85 uppercase">
+                JEET
+              </span>
+              <p className="font-mono-tabular bg-gradient-to-b from-[#FFF9C4] via-[#FDE047] to-[#D97706] bg-clip-text text-xl leading-none font-black tracking-tight text-transparent drop-shadow-[0_2px_10px_rgba(250,204,21,0.45)] sm:text-2xl">
                 {formatIndianCredits(lastWinCredits)}
               </p>
               {lastJackpotBonus > 0 && (
-                <span className="rounded-md border border-[#FDE047]/80 bg-[#78350F]/80 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-[#FFE57F] uppercase">
-                  +Jackpot
+                <span className="rounded-md border border-[#FDE047]/80 bg-[#78350F]/85 px-1.5 py-0.5 text-[9px] font-black tracking-wider text-[#FFE57F] uppercase">
+                  +JACKPOT
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-[10px] font-extrabold tracking-[0.22em] text-cyan-200/80 uppercase">
-              WIN
-            </p>
+
+            {/* Quick-Bet Casino Chips (Jump straight to 1K, 10K, 50K, 1L, MAX 2.4L) */}
+            <div
+              role="group"
+              aria-label="Quick bet chips"
+              className="flex items-center gap-1 sm:gap-1.5"
+            >
+              {quickBetChips.map((chip) => {
+                const isSelected = betCredits === chip.amount;
+                const isMaxChip = chip.amount === 240000;
+                return (
+                  <button
+                    key={chip.amount}
+                    type="button"
+                    disabled={isSpinning || isGamePaused}
+                    onClick={() => handleSelectBetAmount(chip.amount)}
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-black tracking-wide whitespace-nowrap transition-all active:scale-95 disabled:opacity-45 sm:px-2.5 sm:text-[11px] ${
+                      isSelected
+                        ? isMaxChip
+                          ? "border-[#FEF08A] bg-gradient-to-b from-[#DC2626] to-[#7F1D1D] text-[#FEF08A] shadow-[0_0_14px_rgba(250,204,21,0.55)]"
+                          : "border-[#FEF08A] bg-gradient-to-b from-[#F59E0B] to-[#92400E] text-[#1A0D02] shadow-[0_0_12px_rgba(245,158,11,0.5)]"
+                        : isMaxChip
+                          ? "border-[#F5C451]/60 bg-[#3B1018]/90 text-[#FFE57F] hover:border-[#FEF08A] hover:bg-[#5B1623]"
+                          : "border-amber-200/25 bg-[#0D1C3A]/90 text-amber-100/90 hover:border-[#F5C451]/60 hover:bg-[#172C56]"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Balanced Console Controls: Turbo/Auto | - TOTAL BET + | SPIN */}
+          {/* Primary Console Controls: Turbo/Auto | - TOTAL BET + (up to 2,40,000) | ROYAL SPIN */}
           <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
             {/* Left Cluster: Electric Cyan-Sapphire Lightning Turbo / Auto Orb */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              {/* Electric Cyan-Sapphire Lightning Turbo / Auto Orb */}
               <button
                 type="button"
                 disabled={isGamePaused}
                 onClick={handleLightningToggle}
                 title="Tap for Turbo Speed · Tap again for Auto 5x"
                 aria-label="Toggle Turbo or Auto Spin"
-                className={`relative flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-all active:scale-95 disabled:opacity-45 sm:h-14 sm:w-14 ${
+                className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-all active:scale-95 disabled:opacity-45 sm:h-13 sm:w-13 ${
                   autoSpinsLeft > 0
                     ? "border-[#FDE047] bg-gradient-to-b from-[#E11D74] to-[#9D174D] text-white"
                     : turboMode
                       ? "border-[#67E8F9] bg-gradient-to-b from-[#0891B2] to-[#155E75] text-[#FDE047] shadow-[0_0_18px_rgba(34,211,238,0.55)]"
-                      : "border-cyan-300/45 bg-gradient-to-b from-[#1D4ED8] to-[#172554] text-white hover:brightness-110"
+                      : "border-[#F5C451]/50 bg-gradient-to-b from-[#1E3A8A] to-[#0F1E4D] text-amber-100 hover:brightness-110"
                 }`}
               >
                 <Zap className="h-5 w-5 fill-current" />
@@ -1511,23 +1703,23 @@ export function SlotArcadeView({
               </button>
             </div>
 
-            {/* Center: Glossy - / TOTAL BET / + Capsule */}
-            <div className="flex items-center gap-1.5 rounded-full border border-cyan-300/35 bg-[#051026]/95 p-1 shadow-[inset_0_3px_10px_rgba(0,0,0,0.7)] sm:gap-3 sm:p-1.5 sm:px-2">
+            {/* Center: Royal 24K Gold-Trimmed - / TOTAL BET / + Capsule */}
+            <div className="flex items-center gap-1.5 rounded-full border-2 border-[#F5C451]/55 bg-[#050C1F]/95 p-1 shadow-[inset_0_3px_12px_rgba(0,0,0,0.8)] sm:gap-3 sm:p-1.5 sm:px-2.5">
               <button
                 type="button"
                 disabled={isSpinning || isGamePaused || betIndex <= 0}
                 onClick={handleBetDown}
                 aria-label="Decrease Bet"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-300/60 bg-gradient-to-b from-[#38BDF8] via-[#0284C7] to-[#075985] text-white shadow-md transition-transform active:scale-95 disabled:opacity-35 sm:h-11 sm:w-11"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[#FEF08A]/70 bg-gradient-to-b from-[#F59E0B] via-[#B45309] to-[#78350F] text-white shadow-md transition-transform active:scale-95 disabled:opacity-35 sm:h-10 sm:w-10"
               >
                 <Minus className="h-4 w-4 stroke-[3]" />
               </button>
 
-              <div className="min-w-[74px] text-center leading-tight sm:min-w-[104px]">
-                <p className="font-mono-tabular text-sm font-black text-white sm:text-base">
+              <div className="min-w-[86px] text-center leading-tight sm:min-w-[122px]">
+                <p className="font-mono-tabular text-sm font-black text-[#FFF7D6] sm:text-base">
                   {formatIndianCredits(betCredits)}
                 </p>
-                <p className="text-[9px] font-bold tracking-[0.14em] text-cyan-200/80 uppercase">
+                <p className="text-[9px] font-bold tracking-[0.14em] text-amber-200/80 uppercase">
                   Total Bet
                 </p>
               </div>
@@ -1541,13 +1733,13 @@ export function SlotArcadeView({
                 }
                 onClick={handleBetUp}
                 aria-label="Increase Bet"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-300/60 bg-gradient-to-b from-[#38BDF8] via-[#0284C7] to-[#075985] text-white shadow-md transition-transform active:scale-95 disabled:opacity-35 sm:h-11 sm:w-11"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[#FEF08A]/70 bg-gradient-to-b from-[#F59E0B] via-[#B45309] to-[#78350F] text-white shadow-md transition-transform active:scale-95 disabled:opacity-35 sm:h-10 sm:w-10"
               >
                 <Plus className="h-4 w-4 stroke-[3]" />
               </button>
             </div>
 
-            {/* Right: Glossy Sculpted 3D Aqua-Gold Jewel SPIN Orb Button */}
+            {/* Right: Sculpted 3D Royal Emerald-Gold Vegas SPIN Orb Button */}
             <motion.button
               whileHover={!isSpinning && !isGamePaused ? { scale: 1.06 } : undefined}
               whileTap={!isSpinning && !isGamePaused ? { scale: 0.92 } : undefined}
@@ -1555,17 +1747,17 @@ export function SlotArcadeView({
               disabled={isSpinning || isGamePaused}
               onClick={() => void triggerSpin()}
               aria-label="Spin Reels"
-              className="group relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#A5F3FC_0%,#22D3EE_28%,#0284C7_62%,#072A57_100%)] text-xs font-black tracking-wider text-white uppercase shadow-[0_0_28px_rgba(34,211,238,0.72),0_8px_20px_-4px_rgba(0,0,0,0.72),inset_0_4px_8px_rgba(255,255,255,0.78),inset_0_-6px_12px_rgba(4,20,54,0.75)] ring-2 ring-[#F59E0B]/60 transition-all hover:brightness-110 disabled:opacity-55 sm:h-16 sm:w-16 sm:text-sm"
+              className="group relative flex h-13 w-13 shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#86EFAC_0%,#10B981_32%,#047857_66%,#022C22_100%)] text-xs font-black tracking-wider whitespace-nowrap text-white uppercase shadow-[0_0_28px_rgba(16,185,129,0.68),0_8px_20px_-4px_rgba(0,0,0,0.78),inset_0_4px_8px_rgba(255,255,255,0.75),inset_0_-6px_12px_rgba(2,32,24,0.82)] ring-2 ring-[#F59E0B]/70 transition-all hover:brightness-110 disabled:opacity-55 sm:h-15 sm:w-15 sm:text-sm"
             >
               {/* Curved Top-Glass Specular Dome Highlight */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute top-1 left-1/2 h-[44%] w-[78%] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/85 via-white/35 to-transparent"
               />
-              {/* Bottom Rim Bioluminescent Bounce Reflection */}
+              {/* Bottom Rim Golden Bounce Reflection */}
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-1 left-1/2 h-[20%] w-[58%] -translate-x-1/2 rounded-full bg-gradient-to-t from-[#67E8F9]/65 to-transparent blur-[1px]"
+                className="pointer-events-none absolute bottom-1 left-1/2 h-[20%] w-[58%] -translate-x-1/2 rounded-full bg-gradient-to-t from-[#FDE047]/65 to-transparent blur-[1px]"
               />
               {/* Animated Diagonal Glass Specular Sheen */}
               {!isSpinning && !isGamePaused && (
@@ -1576,13 +1768,13 @@ export function SlotArcadeView({
                   transition={{
                     duration: 2.3,
                     repeat: Infinity,
-                    repeatDelay: 1.6,
+                    repeatDelay: 1.5,
                     ease: "easeInOut",
                   }}
                   className="pointer-events-none absolute inset-y-0 w-7 -skew-x-24 bg-gradient-to-r from-transparent via-white/55 to-transparent"
                 />
               )}
-              <span className="relative z-10 drop-shadow-[0_2px_4px_rgba(3,18,46,0.92)]">
+              <span className="relative z-10 drop-shadow-[0_2px_4px_rgba(2,24,18,0.95)]">
                 {isSpinning ? "..." : "SPIN"}
               </span>
             </motion.button>
@@ -2623,7 +2815,7 @@ export function SlotArcadeView({
         )}
       </AnimatePresence>
 
-      {/* 4. 5x3 FISH PAYTABLE, PROGRESSIVE JACKPOT & 12 PAYLINES MODAL */}
+      {/* 4. 5x3 FISH PAYTABLE, INDIAN WIN TIERS & 20 PAYLINES MODAL */}
       <AnimatePresence>
         {activeOverlay === "paytable" && (
           <motion.div
@@ -2643,10 +2835,10 @@ export function SlotArcadeView({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-[11px] font-bold tracking-wider text-[#0F766E] uppercase">
-                    Reef Treasures 5×3 · Game Paused
+                    Samundra Khazana 5×3 · Game Paused
                   </p>
                   <h3 className="font-display text-lg font-bold text-stone-950">
-                    3D Fish Paytable, Jackpot &amp; 12 Paylines
+                    3D Fish Paytable, Indian Win Tiers &amp; 20 Paylines
                   </h3>
                 </div>
                 <button
@@ -2659,18 +2851,46 @@ export function SlotArcadeView({
                 </button>
               </div>
 
+              {/* Indian Big Win Celebrations Guide */}
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <div className="rounded-2xl border border-amber-300/70 bg-amber-50/90 p-2.5 text-center">
+                  <p className="text-[10px] font-black tracking-wider text-amber-800 uppercase">
+                    BADA DHAMAKA
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-semibold text-stone-600">
+                    4-Match (Seedhi ya Teda-Meda) ya 3×+ Win
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-rose-300/70 bg-rose-50/90 p-2.5 text-center">
+                  <p className="text-[10px] font-black tracking-wider text-rose-800 uppercase">
+                    MAHA DHAMAKA
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-semibold text-stone-600">
+                    5-Match Full Line ya 6×+ Mega Win
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#D4A85B] bg-gradient-to-b from-[#FFF8DC] to-[#FDE68A]/55 p-2.5 text-center">
+                  <p className="text-[10px] font-black tracking-wider text-[#78350F] uppercase">
+                    MAHA JACKPOT
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-semibold text-stone-700">
+                    5× Sona Koi Wild ya 11×+ Shahi Khazana
+                  </p>
+                </div>
+              </div>
+
               {/* Progressive Reef Jackpot & Daily 1 Lakh Gift Info */}
               <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
                 <div className="rounded-2xl border border-[#D4A85B]/55 bg-gradient-to-br from-[#FFF9EB] to-[#FAF0DC] p-3">
                   <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#8A5D1B]">
                     <Crown className="h-3.5 w-3.5" />
-                    <span>Progressive Reef Jackpot</span>
+                    <span>Progressive Maha Jackpot</span>
                   </p>
                   <p className="font-mono-tabular mt-1 text-base font-black text-stone-950">
                     {formatIndianCredits(progressiveJackpot)} Fun Credits
                   </p>
                   <p className="mt-0.5 text-[11px] text-stone-600">
-                    Grows by 4% on every spin. Land 5× Golden Imperial Koi Wilds on any payline to claim the full pool.
+                    Grows by 4% on every spin. Land 5× Sona Koi Wilds on any of the 20 lines (straight or teda-meda) to claim the pool.
                   </p>
                 </div>
 
@@ -2683,7 +2903,7 @@ export function SlotArcadeView({
                     +{formatIndianCredits(config.dailyRewardCredits)} Credits
                   </p>
                   <p className="mt-0.5 text-[11px] text-stone-600">
-                    Claim once every day after 12:00 AM IST via the glowing Gift icon or empty-wallet prompt.
+                    Claim once every day after 12:00 AM IST. Max bet available up to 2,40,000 Credits!
                   </p>
                 </div>
               </div>
@@ -2716,7 +2936,7 @@ export function SlotArcadeView({
 
               <div className="mt-5">
                 <p className="mb-2.5 text-xs font-bold tracking-wider text-stone-600 uppercase">
-                  All 12 Active Reef Paylines (5×3 Grid)
+                  All 20 Active Casino Paylines (Seedhi + Teda-Meda · 5×3 Grid)
                 </p>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                   {SLOT_PAYLINES.map((line) => (
@@ -2724,7 +2944,7 @@ export function SlotArcadeView({
                       key={line.id}
                       className="rounded-xl border border-[#D4A85B]/35 bg-white p-2 text-center"
                     >
-                      <p className="mb-1.5 text-[10px] font-bold text-stone-700">
+                      <p className="mb-1.5 truncate text-[10px] font-bold text-stone-700">
                         #{line.id} {line.name}
                       </p>
                       <div className="mx-auto grid w-fit grid-cols-5 gap-1">
