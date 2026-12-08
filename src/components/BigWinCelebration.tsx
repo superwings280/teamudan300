@@ -83,9 +83,9 @@ interface TierVisualTheme {
 function getTierTheme(tier: SlotWinTier): TierVisualTheme {
   if (tier === "JACKPOT") {
     return {
-      title: "MAHA JACKPOT",
-      subtitle: "SHAHI KHAZANA · SUPER JACKPOT",
-      eyebrow: "SAMUNDRA KA RAJA",
+      title: "MAHARAJA JACKPOT",
+      subtitle: "GRAND JACKPOT · OCEAN KING",
+      eyebrow: "ROYAL TREASURE",
       cardBorder: "border-[#FEF08A]",
       cardBg: "from-[#321802]/96 via-[#1E0D02]/98 to-[#0B0501]/98",
       cardGlow:
@@ -105,9 +105,9 @@ function getTierTheme(tier: SlotWinTier): TierVisualTheme {
 
   if (tier === "MEGA") {
     return {
-      title: "MAHA DHAMAKA",
-      subtitle: "SUPER MEGA JEET · MEGA WIN",
-      eyebrow: "SHAHI TOOFAN",
+      title: "MAHARAJA MEGA WIN",
+      subtitle: "MEGA WIN · GOLDEN CROWN",
+      eyebrow: "IMPERIAL SURGE",
       cardBorder: "border-[#FDE047]",
       cardBg: "from-[#2D0A3E]/96 via-[#160B36]/98 to-[#07071A]/98",
       cardGlow:
@@ -126,9 +126,9 @@ function getTierTheme(tier: SlotWinTier): TierVisualTheme {
   }
 
   return {
-    title: "BADA DHAMAKA",
-    subtitle: "SHAANDAAR JEET · BIG WIN",
-    eyebrow: "BUMPER LAHAR",
+    title: "ROYAL BIG WIN",
+    subtitle: "BIG WIN · GOLDEN REEF",
+    eyebrow: "GOLDEN WAVE",
     cardBorder: "border-[#34D399]",
     cardBg: "from-[#063832]/96 via-[#05242A]/98 to-[#031219]/98",
     cardGlow:
@@ -691,13 +691,13 @@ export function BigWinCelebration({
 
             {jackpotBonus > 0 && (
               <p className="mb-1.5 rounded-full border border-[#FEF08A]/80 bg-amber-500/20 px-3 py-0.5 text-[10px] font-black tracking-[0.14em] text-[#FEF08A] uppercase">
-                Shahi Jackpot Pool +{formatIndianCredits(jackpotBonus)}
+                Maharaja Jackpot Pool +{formatIndianCredits(jackpotBonus)}
               </p>
             )}
 
-            {/* Grand Indian Tiered Headline: BADA DHAMAKA | MAHA DHAMAKA | MAHA JACKPOT */}
+            {/* Grand Universal Indian-English Headline: ROYAL BIG WIN | MAHARAJA MEGA WIN | MAHARAJA JACKPOT */}
             <h3
-              className={`font-display bg-gradient-to-b ${theme.titleGradient} bg-clip-text text-4xl leading-none font-black tracking-wider text-transparent drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] sm:text-[42px]`}
+              className={`font-display bg-gradient-to-b ${theme.titleGradient} bg-clip-text text-3xl leading-none font-black tracking-wider text-transparent drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] sm:text-[38px]`}
             >
               {theme.title}
             </h3>
@@ -715,7 +715,7 @@ export function BigWinCelebration({
                 +{formatIndianCredits(displayAmount)}
               </p>
               <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-cyan-100/80">
-                Fun Credits Wallet Me Add Ho Gaye
+                Added to Your Fun Credits Wallet
               </p>
             </div>
 
@@ -731,7 +731,7 @@ export function BigWinCelebration({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-4 top-1 h-2.5 rounded-full bg-white/35"
               />
-              <span className="relative z-10">JEET COLLECT KAREIN</span>
+              <span className="relative z-10">COLLECT WIN</span>
             </motion.button>
           </motion.div>
         </motion.div>

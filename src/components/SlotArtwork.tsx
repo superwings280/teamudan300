@@ -27,14 +27,14 @@ export const SLOT_PRELOAD_IMAGE_URLS: string[] = [
 ];
 
 const SYMBOL_ALT_TEXT: Record<SlotSymbolId, string> = {
-  crown: "Sona Koi Wild",
-  diamond: "Neela Royal Whale",
-  mic: "Moti Seep Pearl",
-  trophy: "Shahi Seahorse",
-  ruby: "Bijli Marlin",
-  star: "Laal Starfish",
-  ring: "Hara Kachhua",
-  clover: "Sunehri Angelfish",
+  crown: "Royal Golden Koi Wild",
+  diamond: "Maharaja Blue Whale",
+  mic: "Royal Pearl Clam",
+  trophy: "Golden Seahorse",
+  ruby: "Silver Marlin",
+  star: "Ruby Starfish",
+  ring: "Emerald Sea Turtle",
+  clover: "Imperial Angelfish",
 };
 
 export const SLOT_PRESET_AVATARS = [
@@ -76,7 +76,7 @@ export const SLOT_PRESET_AVATARS = [
   },
   {
     id: "avatar:amber-star",
-    label: "Coral Seahorse",
+    label: "Golden Seahorse",
     bgFrom: "#3D1814",
     bgTo: "#9A3412",
     ring: "#FBBF24",
@@ -85,7 +85,7 @@ export const SLOT_PRESET_AVATARS = [
   },
   {
     id: "avatar:velvet-diamond",
-    label: "Sapphire Marlin",
+    label: "Silver Marlin",
     bgFrom: "#101B4D",
     bgTo: "#1D4ED8",
     ring: "#60A5FA",
@@ -93,6 +93,276 @@ export const SLOT_PRESET_AVATARS = [
     glyph: "ruby" as const,
   },
 ] as const;
+
+/**
+ * Articulated 60 FPS Underwater Creature Renderer (activated only on matched squares).
+ * Uses seamlessly feathered GPU-composited body segments + water caustics, expanding ripples,
+ * and rising bubbles so fish swish their tails, turtles paddle flippers, clams hinge open,
+ * seahorses flutter dorsal fins, and starfish organically swell in water.
+ */
+function LivingUnderwaterCreature({
+  symbol,
+  imageSrc,
+  alt,
+}: {
+  symbol: SlotSymbolId;
+  imageSrc: string;
+  alt: string;
+}) {
+  const imgBase =
+    "pointer-events-none absolute inset-0 h-full w-full object-cover object-center select-none";
+
+  // 1. Emerald Sea Turtle — Left/Right Flipper Paddle Strokes + Center Shell Buoyant Glide
+  if (symbol === "ring") {
+    return (
+      <div className="relative h-full w-full overflow-hidden rounded-[9px] bg-[#041428]">
+        {/* Left Flipper Wing */}
+        <img
+          src={imageSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`${imgBase} turtle-flipper-l`}
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(90deg, #000 0%, #000 32%, transparent 48%)",
+            maskImage:
+              "linear-gradient(90deg, #000 0%, #000 32%, transparent 48%)",
+          }}
+        />
+        {/* Right Flipper Wing */}
+        <img
+          src={imageSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`${imgBase} turtle-flipper-r`}
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(270deg, #000 0%, #000 32%, transparent 48%)",
+            maskImage:
+              "linear-gradient(270deg, #000 0%, #000 32%, transparent 48%)",
+          }}
+        />
+        {/* Central Shell & Head Gliding Forward */}
+        <img
+          src={imageSrc}
+          alt={alt}
+          draggable={false}
+          className={`${imgBase} turtle-body`}
+          style={{
+            WebkitMaskImage:
+              "radial-gradient(ellipse 46% 78% at 50% 50%, #000 58%, transparent 100%)",
+            maskImage:
+              "radial-gradient(ellipse 46% 78% at 50% 50%, #000 58%, transparent 100%)",
+          }}
+        />
+        <UnderwaterMatchEffects accent="emerald" />
+      </div>
+    );
+  }
+
+  // 2. Royal Pearl Clam — Anchored Lower Shell + Hinged Upper Shell Opening + Rising Pearl Glow
+  if (symbol === "mic") {
+    return (
+      <div className="relative h-full w-full overflow-hidden rounded-[9px] bg-[#081229]">
+        {/* Anchored Bottom Shell */}
+        <img
+          src={imageSrc}
+          alt={alt}
+          draggable={false}
+          className={imgBase}
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(180deg, transparent 40%, #000 56%, #000 100%)",
+            maskImage:
+              "linear-gradient(180deg, transparent 40%, #000 56%, #000 100%)",
+          }}
+        />
+        {/* Rising Luminous Pearl Radiance Inside Opening Shell */}
+        <span
+          aria-hidden="true"
+          className="clam-pearl-aura pointer-events-none absolute top-[44%] left-1/2 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-full"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(254,240,138,0.75) 38%, rgba(244,114,182,0.28) 68%, transparent 100%)",
+          }}
+        />
+        {/* Hinged Upper Clamshell Lid Opening Smoothly */}
+        <img
+          src={imageSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`${imgBase} clam-lid`}
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(180deg, #000 0%, #000 44%, transparent 60%)",
+            maskImage:
+              "linear-gradient(180deg, #000 0%, #000 44%, transparent 60%)",
+          }}
+        />
+        <UnderwaterMatchEffects accent="gold" />
+      </div>
+    );
+  }
+
+  // 3. Golden Seahorse — Upright Buoyant Hover + Rapid Dorsal-Fin Flutter
+  if (symbol === "trophy") {
+    return (
+      <div className="relative h-full w-full overflow-hidden rounded-[9px] bg-[#06132B]">
+        {/* Upright Hovering Seahorse Body */}
+        <img
+          src={imageSrc}
+          alt={alt}
+          draggable={false}
+          className={`${imgBase} seahorse-body`}
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(90deg, #000 0%, #000 58%, transparent 76%)",
+            maskImage:
+              "linear-gradient(90deg, #000 0%, #000 58%, transparent 76%)",
+          }}
+        />
+        {/* Fluttering Dorsal Fin & Back Edge */}
+        <img
+          src={imageSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`${imgBase} seahorse-fin`}
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(90deg, transparent 48%, #000 66%, #000 100%)",
+            maskImage:
+              "linear-gradient(90deg, transparent 48%, #000 66%, #000 100%)",
+          }}
+        />
+        <UnderwaterMatchEffects accent="gold" />
+      </div>
+    );
+  }
+
+  // 4. Ruby Starfish — Organic 5-Arm Reef Breathing Swell
+  if (symbol === "star") {
+    return (
+      <div className="relative h-full w-full overflow-hidden rounded-[9px] bg-[#081228]">
+        <img
+          src={imageSrc}
+          alt={alt}
+          draggable={false}
+          className={`${imgBase} starfish-pulse`}
+        />
+        <UnderwaterMatchEffects accent="aqua" />
+      </div>
+    );
+  }
+
+  // 5. Swimming Fish (Royal Golden Koi, Maharaja Blue Whale, Silver Marlin, Imperial Angelfish)
+  // 3 seamlessly feathered horizontal segments (Head -> Mid-body -> Tail Fin) swimming in S-curve wave!
+  const swimDur =
+    symbol === "ruby"
+      ? "0.85s"
+      : symbol === "crown"
+        ? "1.12s"
+        : symbol === "clover"
+          ? "1.32s"
+          : "1.58s";
+
+  return (
+    <div
+      className="relative h-full w-full overflow-hidden rounded-[9px] bg-[#051228]"
+      style={{ ["--swim-dur" as string]: swimDur }}
+    >
+      {/* Head / Front Segment */}
+      <img
+        src={imageSrc}
+        alt={alt}
+        draggable={false}
+        className={`${imgBase} swim-head`}
+        style={{
+          WebkitMaskImage:
+            "linear-gradient(90deg, #000 0%, #000 36%, transparent 56%)",
+          maskImage:
+            "linear-gradient(90deg, #000 0%, #000 36%, transparent 56%)",
+        }}
+      />
+      {/* Mid-Body & Pectoral Fin Undulation */}
+      <img
+        src={imageSrc}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className={`${imgBase} swim-mid`}
+        style={{
+          WebkitMaskImage:
+            "linear-gradient(90deg, transparent 24%, #000 44%, #000 62%, transparent 80%)",
+          maskImage:
+            "linear-gradient(90deg, transparent 24%, #000 44%, #000 62%, transparent 80%)",
+        }}
+      />
+      {/* Articulated Swishing Tail Fin */}
+      <img
+        src={imageSrc}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className={`${imgBase} swim-tail`}
+        style={{
+          WebkitMaskImage:
+            "linear-gradient(90deg, transparent 54%, #000 72%, #000 100%)",
+          maskImage:
+            "linear-gradient(90deg, transparent 54%, #000 72%, #000 100%)",
+        }}
+      />
+      <UnderwaterMatchEffects accent={symbol === "crown" ? "gold" : "aqua"} />
+    </div>
+  );
+}
+
+/**
+ * Pure-CSS GPU underwater water caustics, expanding water ripple ring, and rising micro-bubbles.
+ */
+function UnderwaterMatchEffects({ accent }: { accent: "gold" | "aqua" | "emerald" }) {
+  const rippleColor =
+    accent === "gold"
+      ? "border-[#FEF08A]/75"
+      : accent === "emerald"
+        ? "border-[#5EEAD4]/75"
+        : "border-[#67E8F9]/75";
+
+  return (
+    <>
+      {/* Drifting Underwater Caustic Sunlight Shimmer */}
+      <span
+        aria-hidden="true"
+        className="aqua-caustic pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(ellipse 65% 40% at 32% 24%, rgba(254,240,138,0.28), transparent 65%), radial-gradient(ellipse 60% 42% at 72% 74%, rgba(56,189,248,0.25), transparent 65%)",
+        }}
+      />
+      {/* Expanding Water Ripple Ring */}
+      <span
+        aria-hidden="true"
+        className={`aqua-ripple pointer-events-none absolute inset-2 rounded-full border-2 ${rippleColor}`}
+      />
+      {/* 3 Tiny Rising Underwater Air Bubbles */}
+      <span
+        aria-hidden="true"
+        className="aqua-bubble-1 pointer-events-none absolute bottom-2 left-[22%] h-2 w-2 rounded-full border border-cyan-100/90 bg-white/30"
+      />
+      <span
+        aria-hidden="true"
+        className="aqua-bubble-2 pointer-events-none absolute bottom-1.5 left-[54%] h-1.5 w-1.5 rounded-full border border-amber-100/90 bg-white/35"
+      />
+      <span
+        aria-hidden="true"
+        className="aqua-bubble-3 pointer-events-none absolute right-[20%] bottom-2.5 h-2 w-2 rounded-full border border-cyan-100/85 bg-white/25"
+      />
+    </>
+  );
+}
 
 export function SlotSymbolGraphic({
   symbol,
@@ -121,111 +391,51 @@ export function SlotSymbolGraphic({
   const imageSrc = SYMBOL_3D_IMAGE_MAP[symbol];
   const useRendered3DImage = Boolean(imageSrc) && !imgFailed;
 
-  const innerContent = useRendered3DImage ? (
-    <div className="relative h-full w-full overflow-hidden rounded-[10px]">
-      <img
-        src={imageSrc}
-        alt={SYMBOL_ALT_TEXT[symbol]}
-        referrerPolicy="no-referrer"
-        decoding="async"
-        loading="eager"
-        draggable={false}
-        onError={() => setImgFailed(true)}
-        className={`h-full w-full object-cover object-center transition-transform duration-200 select-none ${
-          isWinning ? "scale-[1.06]" : ""
-        }`}
-      />
-      {/* Crisp luxury casino crystal glass edge glaze */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 rounded-[10px] ${
-          isWinning
-            ? "ring-2 ring-inset ring-[#FEF08A]/90"
-            : "ring-1 ring-inset ring-amber-200/20"
-        }`}
-        style={{
-          background: isWinning
-            ? "linear-gradient(155deg, rgba(254,240,138,0.28) 0%, transparent 40%, rgba(245,158,11,0.22) 100%)"
-            : "linear-gradient(155deg, rgba(255,255,255,0.16) 0%, transparent 38%, rgba(6,15,36,0.22) 100%)",
-        }}
-      />
-      {/* Live Casino Golden Shimmer Sweep & Sparkle Bursts when this Fish Matches! */}
-      {isWinning && !disableMotion && (
-        <>
-          <motion.span
-            aria-hidden="true"
-            initial={{ x: "-135%" }}
-            animate={{ x: "185%" }}
-            transition={{ duration: 1.05, repeat: Infinity, repeatDelay: 0.45, ease: "easeInOut" }}
-            className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-20 bg-gradient-to-r from-transparent via-[#FEF08A]/65 to-transparent"
-          />
-          <motion.span
-            aria-hidden="true"
-            animate={{ scale: [0.4, 1.35, 0.4], opacity: [0.25, 1, 0.25], rotate: [0, 90, 180] }}
-            transition={{ duration: 0.9, repeat: Infinity, ease: "easeInOut" }}
-            className="pointer-events-none absolute top-1 left-1 h-2.5 w-2.5 rounded-full bg-[#FEF08A] shadow-[0_0_10px_#FACC15]"
-          />
-          <motion.span
-            aria-hidden="true"
-            animate={{ scale: [0.5, 1.4, 0.5], opacity: [0.3, 1, 0.3], rotate: [0, -90, -180] }}
-            transition={{ duration: 0.85, delay: 0.3, repeat: Infinity, ease: "easeInOut" }}
-            className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#67E8F9] shadow-[0_0_10px_#22D3EE]"
-          />
-          <motion.span
-            aria-hidden="true"
-            animate={{ scale: [0.4, 1.3, 0.4], opacity: [0.2, 0.95, 0.2] }}
-            transition={{ duration: 1.0, delay: 0.55, repeat: Infinity, ease: "easeInOut" }}
-            className="pointer-events-none absolute bottom-1.5 left-1.5 h-2 w-2 rounded-full bg-white shadow-[0_0_8px_#FFFFFF]"
-          />
-        </>
-      )}
-    </div>
-  ) : (
-    <BioluminescentVectorSymbol symbol={symbol} />
-  );
-
-  if (disableMotion) {
+  if (!useRendered3DImage) {
     return (
       <div className={`relative flex items-center justify-center ${dim}`}>
-        {innerContent}
+        <BioluminescentVectorSymbol symbol={symbol} />
       </div>
     );
   }
 
+  // Active Match: Truly Living Articulated Underwater Motion + Water Ripples & Bubbles
+  if (isWinning && !disableMotion) {
+    return (
+      <div className={`relative flex items-center justify-center ${dim}`}>
+        <LivingUnderwaterCreature
+          symbol={symbol}
+          imageSrc={imageSrc}
+          alt={SYMBOL_ALT_TEXT[symbol]}
+        />
+      </div>
+    );
+  }
+
+  // Idle / Spinning: Single Ultra-Fast GPU Image Layer (Zero overhead for locked 60 FPS)
   return (
-    <motion.div
-      animate={
-        isWinning
-          ? {
-              scale: [1, 1.13, 1.04, 1.11, 1],
-              rotate: [0, -3.5, 3.5, -2, 0],
-              y: [0, -3.5, 0.5, -2.5, 0],
-              filter: [
-                "brightness(1.06) saturate(1.12)",
-                "brightness(1.32) saturate(1.28)",
-                "brightness(1.12) saturate(1.15)",
-                "brightness(1.28) saturate(1.25)",
-                "brightness(1.06) saturate(1.12)",
-              ],
-            }
-          : symbol === "crown"
-            ? {
-                scale: [1, 1.025, 1],
-                filter: ["brightness(1)", "brightness(1.08)", "brightness(1)"],
-              }
-            : { scale: 1, rotate: 0, y: 0, filter: "brightness(1)" }
-      }
-      transition={
-        isWinning
-          ? { duration: 0.95, repeat: Infinity, ease: "easeInOut" }
-          : symbol === "crown"
-            ? { duration: 2.6, repeat: Infinity, ease: "easeInOut" }
-            : { duration: 0.18 }
-      }
-      className={`relative flex items-center justify-center ${dim}`}
-    >
-      {innerContent}
-    </motion.div>
+    <div className={`relative flex items-center justify-center ${dim}`}>
+      <div className="relative h-full w-full overflow-hidden rounded-[9px]">
+        <img
+          src={imageSrc}
+          alt={SYMBOL_ALT_TEXT[symbol]}
+          referrerPolicy="no-referrer"
+          decoding="async"
+          loading="eager"
+          draggable={false}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-center select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[9px] ring-1 ring-inset ring-amber-200/20"
+          style={{
+            background:
+              "linear-gradient(155deg, rgba(255,255,255,0.14) 0%, transparent 38%, rgba(4,12,28,0.22) 100%)",
+          }}
+        />
+      </div>
+    </div>
   );
 }
 

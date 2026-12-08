@@ -59,8 +59,8 @@ export function getNextIstMidnightIso(nowMs = Date.now()): string {
 export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   {
     id: "crown",
-    name: "Sona Koi (Wild)",
-    shortLabel: "Shahi Wild · Jackpot",
+    name: "Royal Golden Koi",
+    shortLabel: "Imperial Wild · Jackpot",
     isWild: true,
     payout3: 5.5,
     payout4: 20,
@@ -70,8 +70,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "diamond",
-    name: "Neela Royal Whale",
-    shortLabel: "Samundra Raja",
+    name: "Maharaja Blue Whale",
+    shortLabel: "Ocean Sovereign",
     payout3: 4.2,
     payout4: 15,
     payout5: 42,
@@ -80,8 +80,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "mic",
-    name: "Moti Seep (Pearl)",
-    shortLabel: "Khazana Seep",
+    name: "Royal Pearl Clam",
+    shortLabel: "Treasure Pearl",
     payout3: 3.4,
     payout4: 11,
     payout5: 30,
@@ -90,8 +90,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "trophy",
-    name: "Shahi Seahorse",
-    shortLabel: "Rajshahi Ghoda",
+    name: "Golden Seahorse",
+    shortLabel: "Palace Crest",
     payout3: 2.8,
     payout4: 8,
     payout5: 22,
@@ -100,8 +100,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "ruby",
-    name: "Bijli Marlin",
-    shortLabel: "Tez Raftaar",
+    name: "Silver Marlin",
+    shortLabel: "Swift Hunter",
     payout3: 2.2,
     payout4: 6,
     payout5: 16,
@@ -110,8 +110,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "star",
-    name: "Laal Starfish",
-    shortLabel: "Moti Sitara",
+    name: "Ruby Starfish",
+    shortLabel: "Coral Gem",
     payout3: 1.8,
     payout4: 4.8,
     payout5: 13,
@@ -120,8 +120,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "ring",
-    name: "Hara Kachhua",
-    shortLabel: "Panna Turtle",
+    name: "Emerald Sea Turtle",
+    shortLabel: "Lucky Shell",
     payout3: 1.5,
     payout4: 3.8,
     payout5: 9.5,
@@ -130,8 +130,8 @@ export const SLOT_SYMBOLS: SlotSymbolMeta[] = [
   },
   {
     id: "clover",
-    name: "Sunehri Angelfish",
-    shortLabel: "Sona Machhli",
+    name: "Imperial Angelfish",
+    shortLabel: "Golden Reef",
     payout3: 1.2,
     payout4: 3.0,
     payout5: 7.5,
@@ -151,37 +151,27 @@ export const SLOT_SYMBOL_MAP: Record<SlotSymbolId, SlotSymbolMeta> = SLOT_SYMBOL
 export const SLOT_TOTAL_WEIGHT = SLOT_SYMBOLS.reduce((sum, s) => sum + s.weight, 0);
 
 /**
- * 20 live casino paylines across the 5x3 (15-box) cabinet:
- * Covers all straight lines, V/inverted-V diagonals, zigzag (teda-meda), arches, and step patterns.
+ * 9 clean, unmistakable classic casino paylines across the 5x3 cabinet:
+ * 3 Straight Horizontal Rows + 2 Smooth V-Lines + 2 Clean Diagonal Slopes + 2 Gentle Arches.
+ * Evaluation cleanly caps active winning lines to at most 1–3 crisp lines per spin (never messy 5–9 tangled overlaps).
  */
 export const SLOT_PAYLINES: SlotPaylineDef[] = [
-  { id: 1, name: "Beech Sona Line", rows: [1, 1, 1, 1, 1], color: "#FACC15" },
-  { id: 2, name: "Upar Seedhi Line", rows: [0, 0, 0, 0, 0], color: "#22D3EE" },
-  { id: 3, name: "Neeche Seedhi Line", rows: [2, 2, 2, 2, 2], color: "#34D399" },
-  { id: 4, name: "Tirchi V Line", rows: [0, 1, 2, 1, 0], color: "#38BDF8" },
-  { id: 5, name: "Ulti V Shikhar", rows: [2, 1, 0, 1, 2], color: "#FB923C" },
-  { id: 6, name: "Upar Mehraab", rows: [0, 0, 1, 0, 0], color: "#A78BFA" },
-  { id: 7, name: "Neeche Mehraab", rows: [2, 2, 1, 2, 2], color: "#2DD4BF" },
-  { id: 8, name: "Moti Jharna", rows: [1, 0, 0, 0, 1], color: "#F59E0B" },
-  { id: 9, name: "Sagar Lahar", rows: [1, 2, 2, 2, 1], color: "#F472B6" },
-  { id: 10, name: "Teda-Meda Upar", rows: [1, 0, 1, 2, 1], color: "#60A5FA" },
-  { id: 11, name: "Teda-Meda Neeche", rows: [1, 2, 1, 0, 1], color: "#C084FC" },
-  { id: 12, name: "Upar Zig-Zag", rows: [0, 1, 0, 1, 0], color: "#FDE047" },
-  { id: 13, name: "Neeche Zig-Zag", rows: [2, 1, 2, 1, 2], color: "#FB7185" },
-  { id: 14, name: "Seedhi Chadhai", rows: [2, 2, 1, 0, 0], color: "#4ADE80" },
-  { id: 15, name: "Seedhi Utrai", rows: [0, 0, 1, 2, 2], color: "#38BDF8" },
-  { id: 16, name: "Tirchi Lahar Up", rows: [1, 1, 0, 1, 1], color: "#FBBF24" },
-  { id: 17, name: "Tirchi Lahar Down", rows: [1, 1, 2, 1, 1], color: "#F472B6" },
-  { id: 18, name: "Double Peak M", rows: [2, 0, 1, 0, 2], color: "#22D3EE" },
-  { id: 19, name: "Double Valley W", rows: [0, 2, 1, 2, 0], color: "#F59E0B" },
-  { id: 20, name: "Shahi Cross Zig-Zag", rows: [0, 1, 1, 1, 2], color: "#E879F9" },
+  { id: 1, name: "Center Straight", rows: [1, 1, 1, 1, 1], color: "#FACC15" },
+  { id: 2, name: "Top Straight", rows: [0, 0, 0, 0, 0], color: "#22D3EE" },
+  { id: 3, name: "Bottom Straight", rows: [2, 2, 2, 2, 2], color: "#34D399" },
+  { id: 4, name: "Royal V-Line", rows: [0, 1, 2, 1, 0], color: "#38BDF8" },
+  { id: 5, name: "Crown Arch V", rows: [2, 1, 0, 1, 2], color: "#FB923C" },
+  { id: 6, name: "Diagonal Rising", rows: [2, 2, 1, 0, 0], color: "#4ADE80" },
+  { id: 7, name: "Diagonal Falling", rows: [0, 0, 1, 2, 2], color: "#60A5FA" },
+  { id: 8, name: "Upper Curve", rows: [1, 0, 0, 0, 1], color: "#F59E0B" },
+  { id: 9, name: "Lower Curve", rows: [1, 2, 2, 2, 1], color: "#F472B6" },
 ];
 
 export function getIndianWinTierLabel(tier: SlotWinTier): string {
-  if (tier === "JACKPOT") return "MAHA JACKPOT";
-  if (tier === "MEGA") return "MAHA DHAMAKA";
-  if (tier === "BIG") return "BADA DHAMAKA";
-  if (tier === "NORMAL") return "SHAANDAAR JEET";
+  if (tier === "JACKPOT") return "MAHARAJA JACKPOT";
+  if (tier === "MEGA") return "MAHARAJA MEGA WIN";
+  if (tier === "BIG") return "ROYAL BIG WIN";
+  if (tier === "NORMAL") return "ROYAL WIN";
   return "";
 }
 
@@ -200,7 +190,7 @@ export function pickWeightedSymbol(randomRoll: number): SlotSymbolId {
 
 /**
  * Detects dramatic near-miss / bonus-anticipation columns (Reel 4 and/or Reel 5)
- * when the opening reels align Golden Koi Wilds or high-value marine symbols.
+ * when the opening reels align Royal Golden Koi Wilds or high-value marine symbols.
  */
 export function detectNearMissColumns(grid: SlotSymbolId[][]): number[] {
   if (!Array.isArray(grid) || grid.length < 5) return [];
@@ -252,8 +242,9 @@ export function detectNearMissColumns(grid: SlotSymbolId[][]): number[] {
 }
 
 /**
- * Evaluates all 12 paylines on a 5x3 (5 columns, 3 rows = 15 boxes) aquatic fish grid.
- * Golden Imperial Koi ("crown") acts as Wild, substituting for any marine symbol.
+ * Evaluates the 9 clean casino paylines on a 5x3 (15-box) aquatic grid.
+ * Prioritizes straight horizontal rows & highest-value matches, capping results to
+ * 1, 2, or at most 3 crystal-clear winning lines per spin so squares glow cleanly together.
  */
 export function evaluateSlotGrid(
   grid: SlotSymbolId[][],
@@ -264,9 +255,7 @@ export function evaluateSlotGrid(
   winTier: SlotWinTier;
   hasFiveWilds: boolean;
 } {
-  const matchedPaylines: SlotMatchedPayline[] = [];
-  let totalWinCredits = 0;
-  let hasFiveWilds = false;
+  const candidates: (SlotMatchedPayline & { isStraight: boolean })[] = [];
 
   for (const line of SLOT_PAYLINES) {
     const seq: SlotSymbolId[] = [
@@ -299,15 +288,11 @@ export function evaluateSlotGrid(
       const mult =
         matchCount === 5 ? meta.payout5 : matchCount === 4 ? meta.payout4 : meta.payout3;
       const linePayout = Math.round((betCredits * mult) / 3);
-      if (target === "crown" && matchCount === 5) {
-        hasFiveWilds = true;
-      }
-      totalWinCredits += linePayout;
       const cells: [number, number][] = [];
       for (let col = 0; col < matchCount; col++) {
         cells.push([col, line.rows[col]]);
       }
-      matchedPaylines.push({
+      candidates.push({
         paylineId: line.id,
         paylineName: line.name,
         symbolId: target,
@@ -315,15 +300,63 @@ export function evaluateSlotGrid(
         payoutCredits: linePayout,
         cells,
         color: line.color,
+        isStraight: line.id <= 3,
       });
     }
   }
 
+  // Sort: Straight rows & higher-payout/longer matches first
+  candidates.sort((a, b) => {
+    if (b.payoutCredits !== a.payoutCredits) return b.payoutCredits - a.payoutCredits;
+    if (a.isStraight !== b.isStraight) return a.isStraight ? -1 : 1;
+    if (b.matchCount !== a.matchCount) return b.matchCount - a.matchCount;
+    return a.paylineId - b.paylineId;
+  });
+
+  // Select at most 3 crystal-clear winning lines (skip redundant curved lines that share the exact same cell footprint or crowd straight hits)
+  const selected: SlotMatchedPayline[] = [];
+  const seenSignatures = new Set<string>();
+
+  for (const cand of candidates) {
+    if (selected.length >= 3) break;
+    const sig = cand.cells.map(([c, r]) => `${c}-${r}`).join("|");
+    if (seenSignatures.has(sig)) continue;
+
+    // If we already have a straight horizontal win, only add another line if it's also straight OR clearly distinct (shares <= 1 cell)
+    if (selected.length > 0 && !cand.isStraight) {
+      const candCellSet = new Set(cand.cells.map(([c, r]) => `${c}-${r}`));
+      const heavilyOverlapsExisting = selected.some((existing) => {
+        let shared = 0;
+        for (const [c, r] of existing.cells) {
+          if (candCellSet.has(`${c}-${r}`)) shared += 1;
+        }
+        return shared >= 2;
+      });
+      if (heavilyOverlapsExisting) continue;
+    }
+
+    seenSignatures.add(sig);
+    selected.push({
+      paylineId: cand.paylineId,
+      paylineName: cand.paylineName,
+      symbolId: cand.symbolId,
+      matchCount: cand.matchCount,
+      payoutCredits: cand.payoutCredits,
+      cells: cand.cells,
+      color: cand.color,
+    });
+  }
+
+  const totalWinCredits = selected.reduce((sum, l) => sum + l.payoutCredits, 0);
+  const hasFiveWilds = selected.some(
+    (l) => l.symbolId === "crown" && l.matchCount === 5
+  );
+
   let winTier: SlotWinTier = "NONE";
   if (totalWinCredits > 0) {
     const ratio = totalWinCredits / Math.max(1, betCredits);
-    const has4Or5SingleLine = matchedPaylines.some((line) => line.matchCount >= 4);
-    const has5SingleLine = matchedPaylines.some((line) => line.matchCount >= 5);
+    const has4Or5SingleLine = selected.some((line) => line.matchCount >= 4);
+    const has5SingleLine = selected.some((line) => line.matchCount >= 5);
     if (hasFiveWilds || ratio >= 11) {
       winTier = "JACKPOT";
     } else if (has5SingleLine || ratio >= 5.5) {
@@ -336,7 +369,7 @@ export function evaluateSlotGrid(
   }
 
   return {
-    matchedPaylines,
+    matchedPaylines: selected,
     totalWinCredits,
     winTier,
     hasFiveWilds,

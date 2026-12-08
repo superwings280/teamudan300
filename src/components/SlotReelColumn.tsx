@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { SLOT_SYMBOLS } from "../lib/slotEngine";
 import type { SlotSymbolId } from "../types/slot";
@@ -32,7 +32,7 @@ function buildLoopStrip(colIdx: number, nonce: number): SlotSymbolId[] {
   return [...base, ...base];
 }
 
-export function SlotReelColumn({
+export const SlotReelColumn = memo(function SlotReelColumn({
   colIdx,
   symbols,
   prevSymbols,
@@ -66,7 +66,7 @@ export function SlotReelColumn({
   const isLooping = phase === "spinning" || phase === "anticipating";
   const isAnticipating = phase === "anticipating";
 
-  // Duration of one 6-symbol top-to-bottom conveyor loop (fast, crisp, authentic)
+  // Duration of one 6-symbol top-to-bottom conveyor loop (fast, crisp, butter-smooth)
   const loopDuration = prefersReducedMotion
     ? 0.01
     : isAnticipating
@@ -75,13 +75,14 @@ export function SlotReelColumn({
         : 0.34
       : turboMode
         ? 0.2
-        : 0.3;
+        : 0.29;
 
   return (
     <div
+      style={{ contain: "layout paint style" }}
       className={`relative aspect-[1/3] w-full overflow-hidden rounded-lg transition-shadow duration-200 ${
         isAnticipating
-          ? "ring-2 ring-[#22D3EE] shadow-[inset_0_0_24px_rgba(34,211,238,0.5),0_0_22px_rgba(34,211,238,0.65)]"
+          ? "ring-2 ring-[#22D3EE] shadow-[inset_0_0_22px_rgba(34,211,238,0.45),0_0_20px_rgba(34,211,238,0.58)]"
           : ""
       }`}
     >
@@ -99,11 +100,11 @@ export function SlotReelColumn({
       {isAnticipating && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-20 animate-pulse rounded-lg border-2 border-[#67E8F9]/90 bg-gradient-to-b from-[#22D3EE]/18 via-transparent to-[#FACC15]/18"
+          className="pointer-events-none absolute inset-0 z-20 animate-pulse rounded-lg border-2 border-[#67E8F9]/90 bg-gradient-to-b from-[#22D3EE]/16 via-transparent to-[#FACC15]/16"
         />
       )}
 
-      {/* PHASE 1 & 2: Continuous GPU-Composited Top-to-Bottom Vertical Scroll Conveyor */}
+      {/* PHASE 1 & 2: Pure GPU-Composited 60 FPS Vertical Scroll Conveyor (Zero CSS blur filter) */}
       {isLooping && !prefersReducedMotion && (
         <motion.div
           key={`loop-${colIdx}-${spinNonce}-${isAnticipating ? "ant" : "spin"}`}
@@ -115,7 +116,6 @@ export function SlotReelColumn({
             ease: "linear",
           }}
           className="flex h-[400%] w-full flex-col will-change-transform"
-          style={{ filter: "blur(0.75px)" }}
         >
           {loopStrip.map((sym, idx) => (
             <div
@@ -137,8 +137,8 @@ export function SlotReelColumn({
           initial={{ y: "-50%" }}
           animate={{ y: "0%" }}
           transition={{
-            duration: turboMode ? 0.22 : 0.34,
-            ease: [0.16, 1.08, 0.32, 1],
+            duration: turboMode ? 0.21 : 0.32,
+            ease: [0.16, 1.07, 0.32, 1],
           }}
           className="flex h-[200%] w-full flex-col will-change-transform"
         >
@@ -160,7 +160,7 @@ export function SlotReelColumn({
         </motion.div>
       )}
 
-      {/* PHASE 4 (or Reduced Motion): Crisp Stationary 3-Row Outcome Cells */}
+      {/* PHASE 4 (or Reduced Motion): Crisp 3-Row Outcome Squares (All Matched Squares Glow Together!) */}
       {(phase === "idle" || prefersReducedMotion) && (
         <div className="grid h-full w-full grid-rows-3">
           {[0, 1, 2].map((rowIdx) => {
@@ -173,12 +173,12 @@ export function SlotReelColumn({
                 className="flex h-full w-full items-center justify-center p-0.5 sm:p-1"
               >
                 <div
-                  className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl border p-[2px] transition-all duration-300 ${
+                  className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl border-2 p-[2px] transition-opacity duration-200 ${
                     isWinCell
-                      ? "z-10 scale-[1.03] border-[#FEF08A] bg-gradient-to-b from-[#3A2404] via-[#1B2F5E] to-[#0B1733] shadow-[0_0_0_2px_rgba(254,240,138,0.95),0_0_26px_rgba(250,204,21,0.75),0_0_38px_rgba(34,211,238,0.45)]"
+                      ? "casino-win-square z-10 border-[#FEF08A] bg-gradient-to-b from-[#3A2404] via-[#1B2F5E] to-[#0B1733]"
                       : isDimmed
-                        ? "border-cyan-300/10 bg-[#050D22]/85 opacity-50 brightness-75"
-                        : "border-[#F5C451]/25 bg-gradient-to-b from-[#10224A]/95 via-[#091532]/95 to-[#050C1F]/98 shadow-[inset_0_1px_0_rgba(254,240,138,0.16)]"
+                        ? "border-cyan-300/10 bg-[#050D22]/90 opacity-45"
+                        : "border-[#F5C451]/25 bg-gradient-to-b from-[#10224A]/95 via-[#091532]/95 to-[#050C1F]/98"
                   }`}
                 >
                   <SlotSymbolGraphic
@@ -187,10 +187,26 @@ export function SlotReelColumn({
                     size="fill"
                   />
 
+                  {/* Synchronized Luminous 24K Gold Corner Brackets on Every Matched Square */}
                   {isWinCell && (
-                    <span className="pointer-events-none absolute top-1 left-1 rounded bg-gradient-to-r from-[#F59E0B] via-[#FEF08A] to-[#F59E0B] px-1.5 py-[1px] text-[8px] font-black tracking-wider text-[#260D02] uppercase shadow-sm sm:text-[9px]">
-                      MATCH
-                    </span>
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0.5 left-0.5 h-3 w-3 rounded-tl-md border-t-2 border-l-2 border-[#FFFBEB]"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0.5 right-0.5 h-3 w-3 rounded-tr-md border-t-2 border-r-2 border-[#FFFBEB]"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-0.5 left-0.5 h-3 w-3 rounded-bl-md border-b-2 border-l-2 border-[#FFFBEB]"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-0.5 bottom-0.5 h-3 w-3 rounded-br-md border-r-2 border-b-2 border-[#FFFBEB]"
+                      />
+                    </>
                   )}
 
                   {sym === "crown" && (
@@ -206,4 +222,4 @@ export function SlotReelColumn({
       )}
     </div>
   );
-}
+});

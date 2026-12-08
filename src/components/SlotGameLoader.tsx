@@ -58,10 +58,10 @@ export function SlotGameLoader({
 
             {/* Sculpted Metallic Live Casino Title */}
             <h2 className="font-display mt-5 bg-gradient-to-b from-[#FFF7CC] via-[#F5C451] to-[#D97706] bg-clip-text text-3xl font-black tracking-[0.12em] text-transparent uppercase drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)] sm:text-4xl">
-              Samundra Khazana
+              Maharaja Reef
             </h2>
             <p className="mt-1 text-xs font-semibold tracking-wide text-amber-200/90">
-              Reef Treasures Royal 5×3 Live Casino · 20 Paylines
+              Royal 5×3 Fish Casino · 9 Classic Lines
             </p>
 
             {/* Animated Shimmer Progress Bar */}
