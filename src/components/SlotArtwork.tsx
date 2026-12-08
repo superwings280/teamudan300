@@ -1,30 +1,23 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import type { SlotSymbolId } from "../types/slot";
-import bgReefCavernImg from "../assets/images/bg_bioluminescent_reef_1796123189168.jpg";
-import symKoiWildImg from "../assets/images/sym_koi_wild_3d_1796123190446.jpg";
-import symWhaleImg from "../assets/images/sym_whale_3d_1796123191012.jpg";
-import symPearlClamImg from "../assets/images/sym_pearl_clam_3d_1796123192857.jpg";
-import symSeahorseImg from "../assets/images/sym_seahorse_3d_1796123195411.jpg";
-import symMarlinImg from "../assets/images/sym_marlin_3d_1796123194282.jpg";
-
-export const BIOLUMINESCENT_REEF_BG_URL = bgReefCavernImg;
+export const BIOLUMINESCENT_REEF_BG_URL = "/images/bg_bioluminescent_reef.webp";
 
 export const SYMBOL_3D_IMAGE_MAP: Partial<Record<SlotSymbolId, string>> = {
-  crown: symKoiWildImg,
-  diamond: symWhaleImg,
-  mic: symPearlClamImg,
-  trophy: symSeahorseImg,
-  ruby: symMarlinImg,
+  crown: "/images/sym_koi_wild.webp",
+  diamond: "/images/sym_whale.webp",
+  mic: "/images/sym_pearl_clam.webp",
+  trophy: "/images/sym_seahorse.webp",
+  ruby: "/images/sym_marlin.webp",
 };
 
 export const SLOT_PRELOAD_IMAGE_URLS: string[] = [
-  bgReefCavernImg,
-  symKoiWildImg,
-  symWhaleImg,
-  symPearlClamImg,
-  symSeahorseImg,
-  symMarlinImg,
+  BIOLUMINESCENT_REEF_BG_URL,
+  "/images/sym_koi_wild.webp",
+  "/images/sym_whale.webp",
+  "/images/sym_pearl_clam.webp",
+  "/images/sym_seahorse.webp",
+  "/images/sym_marlin.webp",
 ];
 
 const SYMBOL_ALT_TEXT: Record<SlotSymbolId, string> = {
@@ -128,6 +121,8 @@ export function SlotSymbolGraphic({
         src={imageSrc}
         alt={SYMBOL_ALT_TEXT[symbol]}
         referrerPolicy="no-referrer"
+        decoding="async"
+        loading="eager"
         draggable={false}
         onError={() => setImgFailed(true)}
         className="h-full w-full object-cover object-center transition-transform duration-200 select-none"

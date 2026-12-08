@@ -45,7 +45,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     },
     setupDetail: "Condenser Mic · Audio Interface · Warm Rim Key Light",
     earningHighlight: "Top Gift Category",
-    image: "/src/assets/images/gallery_music_livestream_1795418276308.jpg",
+    image: "/images/gallery_music_livestream.webp",
     featured: true,
   },
   {
@@ -64,7 +64,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     },
     setupDetail: "Dual Monitors · Stream Deck · Broadcast Mixer",
     earningHighlight: "+15% PK Multipliers",
-    image: "/src/assets/images/gallery_pk_battle_stage_1795418273312.jpg",
+    image: "/images/gallery_pk_battle_stage.webp",
   },
   {
     id: "mobile-creator",
@@ -82,7 +82,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     },
     setupDetail: "Smartphone Gimbal · Softbox · Compact Console",
     earningHighlight: "Zero-Barrier Onboarding",
-    image: "/src/assets/images/gallery_mobile_creator_1795418275021.jpg",
+    image: "/images/gallery_mobile_creator.webp",
   },
   {
     id: "podcast-lounge",
@@ -100,7 +100,7 @@ const GALLERY_ITEMS: GalleryItem[] = [
     },
     setupDetail: "Dual Boom Mics · Cinema Rig · Acoustic Lounge",
     earningHighlight: "High VIP Retention",
-    image: "/src/assets/images/gallery_podcast_lounge_1795418275876.jpg",
+    image: "/images/gallery_podcast_lounge.webp",
   },
   {
     id: "pro-broadcast",
@@ -297,6 +297,8 @@ export function StudioGallerySection({
                       src={item.image}
                       alt={item.title[lang]}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       onError={() => setFailedImages((prev) => ({ ...prev, [item.id]: true }))}
                       className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                     />

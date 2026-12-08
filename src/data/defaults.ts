@@ -2,9 +2,9 @@ import type { StoredPortalDatabase } from "../types/portal.ts";
 import type { SlotDatabaseSlice } from "../types/slot.ts";
 import { getIstDateKey } from "../lib/slotEngine.ts";
 
-export const HERO_STUDIO_IMAGE = "/src/assets/images/hero_broadcast_studio_1795407807913.jpg";
-export const BRAND_EMBLEM_IMAGE = "/src/assets/images/udan_brand_emblem_1795407801796.jpg";
-export const CREATOR_ACADEMY_IMAGE = "/src/assets/images/creator_academy_setup_1795407802742.jpg";
+export const HERO_STUDIO_IMAGE = "/images/hero_broadcast_studio.webp";
+export const BRAND_EMBLEM_IMAGE = "/images/udan_brand_emblem.webp";
+export const CREATOR_ACADEMY_IMAGE = "/images/creator_academy_setup.webp";
 
 export function createDefaultSlotData(): SlotDatabaseSlice {
   const nowMs = Date.now();

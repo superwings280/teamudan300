@@ -1776,6 +1776,14 @@ function ensureDatabase(): StoredPortalDatabase {
       mergedConfig.GOOGLE_SHEET_WEBHOOK_URL = DEFAULT_SHEET_WEBHOOK_URL;
       migrated = true;
     }
+    // Auto-migrate legacy /src/assets/images/... logo URL (broken in production builds & 472KB) to fast 6KB /images/udan_brand_emblem.webp
+    if (
+      !mergedConfig.LOGO_URL ||
+      mergedConfig.LOGO_URL.startsWith("/src/assets/images/udan_brand_emblem")
+    ) {
+      mergedConfig.LOGO_URL = "/images/udan_brand_emblem.webp";
+      migrated = true;
+    }
 
     const defaultPhoneMap = new Map(
       defaultSlot.profiles.map((p) => [p.poppoId, p.phone || ""])
@@ -4806,6 +4814,45 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Serve optimized static WebP images with 1-year immutable browser caching in BOTH dev and production
+  const publicImagesDir = path.resolve(process.cwd(), "public", "images");
+  if (fs.existsSync(publicImagesDir)) {
+    app.use(
+      "/images",
+      express.static(publicImagesDir, {
+        maxAge: "365d",
+        immutable: true,
+        etag: true,
+      })
+    );
+  }
+
+  // Backward-compatible redirect if any cached client or Sheet config still requests legacy /src/assets/images/*.jpg
+  const LEGACY_IMAGE_REDIRECTS: Record<string, string> = {
+    "udan_brand_emblem_1795407801796.jpg": "/images/udan_brand_emblem.webp",
+    "hero_broadcast_studio_1795407807913.jpg": "/images/hero_broadcast_studio.webp",
+    "creator_academy_setup_1795407802742.jpg": "/images/creator_academy_setup.webp",
+    "gallery_music_livestream_1795418276308.jpg": "/images/gallery_music_livestream.webp",
+    "gallery_pk_battle_stage_1795418273312.jpg": "/images/gallery_pk_battle_stage.webp",
+    "gallery_mobile_creator_1795418275021.jpg": "/images/gallery_mobile_creator.webp",
+    "gallery_podcast_lounge_1795418275876.jpg": "/images/gallery_podcast_lounge.webp",
+    "bg_bioluminescent_reef_1796123189168.jpg": "/images/bg_bioluminescent_reef.webp",
+    "sym_koi_wild_3d_1796123190446.jpg": "/images/sym_koi_wild.webp",
+    "sym_whale_3d_1796123191012.jpg": "/images/sym_whale.webp",
+    "sym_pearl_clam_3d_1796123192857.jpg": "/images/sym_pearl_clam.webp",
+    "sym_seahorse_3d_1796123195411.jpg": "/images/sym_seahorse.webp",
+    "sym_marlin_3d_1796123194282.jpg": "/images/sym_marlin.webp",
+  };
+  app.get("/src/assets/images/:file", (req, res, next) => {
+    const mapped = LEGACY_IMAGE_REDIRECTS[String(req.params.file || "")];
+    if (mapped) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.redirect(301, mapped);
+      return;
+    }
+    next();
+  });
+
   if (process.env.NODE_ENV !== "production") {
     // Vite 8 still serves /@vite/client with a hardcoded port-24678 WebSocket
     // even when hmr/ws are disabled in middlewareMode. Provide a clean,
@@ -4878,8 +4925,25 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), "dist");
-    app.use(express.static(distDir));
+    app.use(
+      "/assets",
+      express.static(path.join(distDir, "assets"), {
+        maxAge: "365d",
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: "7d",
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html") || filePath.endsWith("sw.js")) {
+            res.setHeader("Cache-Control", "no-cache");
+          }
+        },
+      })
+    );
     app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

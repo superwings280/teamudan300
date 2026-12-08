@@ -32,7 +32,7 @@ const HERO_SLIDES: HeroSlide[] = [
   },
   {
     id: "music-rooms",
-    image: "/src/assets/images/gallery_music_livestream_1795418276308.jpg",
+    image: "/images/gallery_music_livestream.webp",
     tag: "Music Live",
     kicker: {
       en: "Top Virtual Gift Category · Evening Peak",
@@ -48,7 +48,7 @@ const HERO_SLIDES: HeroSlide[] = [
   },
   {
     id: "pk-arena",
-    image: "/src/assets/images/gallery_pk_battle_stage_1795418273312.jpg",
+    image: "/images/gallery_pk_battle_stage.webp",
     tag: "PK Arena",
     kicker: {
       en: "Scheduled Agency Brackets · +15% Multipliers",
@@ -64,7 +64,7 @@ const HERO_SLIDES: HeroSlide[] = [
   },
   {
     id: "mobile-creator",
-    image: "/src/assets/images/gallery_mobile_creator_1795418275021.jpg",
+    image: "/images/gallery_mobile_creator.webp",
     tag: "Home Setup",
     kicker: {
       en: "Start From Anywhere · Smartphone Friendly",
@@ -80,7 +80,7 @@ const HERO_SLIDES: HeroSlide[] = [
   },
   {
     id: "talk-lounge",
-    image: "/src/assets/images/gallery_podcast_lounge_1795418275876.jpg",
+    image: "/images/gallery_podcast_lounge.webp",
     tag: "Co-Stream",
     kicker: {
       en: "High VIP Retention · Interactive Talk Shows",
@@ -192,6 +192,8 @@ export function HeroBroadcastCarousel({
                 src={current.image}
                 alt={current.title[lang]}
                 referrerPolicy="no-referrer"
+                fetchPriority="high"
+                decoding="async"
                 onError={() => setFailedMap((prev) => ({ ...prev, [current.id]: true }))}
                 className="h-full w-full object-cover"
               />
@@ -305,6 +307,8 @@ export function HeroBroadcastCarousel({
                     src={slide.image}
                     alt=""
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                 )}

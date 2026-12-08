@@ -1285,7 +1285,7 @@ export function AdminDashboardModal({
                             prev ? { ...prev, LOGO_URL: e.target.value } : prev
                           )
                         }
-                        placeholder="/src/assets/images/... or https://..."
+                        placeholder="/images/udan_brand_emblem.webp or https://..."
                         className={`font-mono-tabular ${INPUT_CLASS}`}
                       />
                     </div>

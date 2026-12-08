@@ -296,6 +296,26 @@ export default function App() {
     setLogoImgFailed(false);
   }, [portalData.config.LOGO_URL]);
 
+  // Warm-preload compact WebP game icons in browser idle so Reef Treasures opens instantaneously
+  useEffect(() => {
+    const urls = [
+      "/images/sym_koi_wild.webp",
+      "/images/sym_whale.webp",
+      "/images/sym_pearl_clam.webp",
+      "/images/sym_seahorse.webp",
+      "/images/sym_marlin.webp",
+      "/images/bg_bioluminescent_reef.webp",
+    ];
+    const timer = window.setTimeout(() => {
+      for (const url of urls) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = url;
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // Load persisted portal data on mount AND immediately force-refresh all portalData & user balances from Google Sheet on every Admin update action
   useEffect(() => {
     let active = true;
@@ -640,6 +660,10 @@ export default function App() {
                 src={cfg.LOGO_URL || BRAND_EMBLEM_IMAGE}
                 alt={cfg.AGENCY_NAME}
                 referrerPolicy="no-referrer"
+                fetchPriority="high"
+                decoding="async"
+                width={32}
+                height={32}
                 onError={() => setLogoImgFailed(true)}
                 className="h-8 w-8 rounded-lg border border-[#D7A34D]/60 object-cover shadow-xs"
               />
@@ -1190,6 +1214,8 @@ export default function App() {
                     src={CREATOR_ACADEMY_IMAGE}
                     alt="Live Creator Studio Desk & Broadcast Setup"
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setAcademyImgFailed(true)}
                     className="h-full w-full object-cover"
                   />
