@@ -470,7 +470,7 @@ export function createDefaultPortalDatabase(): StoredPortalDatabase {
         date: "2026 Policy",
         link: "#nocSection",
         content:
-          "Team Udan ensures 100% transparent creator rights. Agency NOC is strictly granted under our fixed live level policy (Level 5–10: $300, Level 10–15: $600, Level 15–20: $800, Level 20+: $1,200). For NOC, please contact the Agency Owner directly on WhatsApp or Poppo Live ID 2931185.",
+          "Team Udan ensures 100% transparent creator rights. Agency NOC amounts shown (Level 5–10: $300, Level 10–15: $600, Level 15–20: $800, Level 20+: $1,200) are approximate reference estimates only—the final decision is taken strictly after direct conversation with the Agency Owner on WhatsApp or Poppo Live ID 2931185.",
         pinned: true,
       },
     ],
@@ -492,10 +492,10 @@ export function createDefaultPortalDatabase(): StoredPortalDatabase {
         q_en: "How does the Guaranteed Leave / NOC Policy work?",
         q_hi: "गारंटीड लीव / NOC पॉलिसी कैसे काम करती है?",
         q_hinglish: "Guaranteed Leave / NOC Policy kaise kaam karti hai?",
-        a_en: "NOC is granted strictly under our fixed live level rules: Level 5–10 ($300), Level 10–15 ($600), Level 15–20 ($800), and Level 20+ ($1,200) with zero objection. Online forms are closed—please talk directly to the Agency Owner on WhatsApp or Poppo Live ID 2931185.",
-        a_hi: "NOC केवल लाइव लेवल नियमों के अनुसार ही मिलती है: लेवल 5–10 ($300), 10–15 ($600), 15–20 ($800) और 20+ ($1,200) बिना किसी आपत्ति के। ऑनलाइन फॉर्म बंद है — NOC के लिए सीधे एजेंसी ओनर से WhatsApp या Poppo ID 2931185 पर बात करें।",
+        a_en: "NOC follows our live level policy (Level 5–10: ~$300, Level 10–15: ~$600, Level 15–20: ~$800, Level 20+: ~$1,200). Please note these amounts are approximate estimates only—the final decision is taken strictly after direct conversation with the Agency Owner on WhatsApp or Poppo Live ID 2931185.",
+        a_hi: "NOC के लिए दिए गए सभी अमाउंट (लेवल 5–10: $300, 10–15: $600, 15–20: $800, 20+: $1,200) केवल अनुमानित (Approx.) हैं। NOC पर अंतिम निर्णय सीधे एजेंसी ओनर से WhatsApp या Poppo ID 2931185 पर बातचीत के बाद ही लिया जाएगा।",
         a_hinglish:
-          "NOC sirf fixed live level rules par hi milegi: Level 5–10 ($300), 10–15 ($600), 15–20 ($800) aur 20+ ($1,200) bina objection ke. Online request band hai — NOC ke liye aapko direct Agency Owner se WhatsApp ya Poppo ID 2931185 par baat karni hai.",
+          "NOC ke liye bataye gaye sabhi amounts ($300, $600, $800, $1,200) sirf approx. reference hain. Antim nirnay (final decision) sirf Agency Owner se WhatsApp ya Poppo ID 2931185 par conversation ke baad hi liya jayega.",
         active: "YES",
       },
       {
@@ -590,10 +590,10 @@ export function createDefaultPortalDatabase(): StoredPortalDatabase {
         hinglish: "Official NOC & Guaranteed Leave Policy",
       },
       noc_sub: {
-        en: "100% transparent exit policy. NOC is issued strictly under the fixed level rules below—contact the Agency Owner directly on WhatsApp or Poppo ID 2931185.",
-        hi: "100% पारदर्शी एग्ज़िट पॉलिसी। NOC केवल नीचे दिए गए लेवल नियमों पर ही मिलेगी — इसके लिए सीधे एजेंसी ओनर से WhatsApp या Poppo ID 2931185 पर बात करें।",
+        en: "100% transparent exit policy. All listed level amounts are approximate reference only—final NOC decision is confirmed strictly after direct conversation with the Agency Owner on WhatsApp or Poppo ID 2931185.",
+        hi: "100% पारदर्शी एग्ज़िट पॉलिसी। नीचे बताई गई सभी राशि अनुमानित (Approx.) हैं — अंतिम निर्णय सीधे एजेंसी ओनर से WhatsApp या Poppo ID 2931185 पर बातचीत के बाद ही लिया जाएगा।",
         hinglish:
-          "100% transparent exit policy. NOC sirf niche diye gaye level rules par hi milegi — iske liye direct Agency Owner se WhatsApp ya Poppo ID 2931185 par baat karein.",
+          "100% transparent exit policy. Niche bataye gaye amounts sirf approx. reference hain — antim nirnay sirf Agency Owner se WhatsApp ya Poppo ID 2931185 par baat karne ke baad hi liya jayega.",
       },
       sec_faq: {
         en: "Frequently Asked Questions",

@@ -1,4 +1,12 @@
-import { CheckCircle2, Copy, MessageCircle, Radio, ShieldCheck, Info } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Info,
+  MessageCircle,
+  Radio,
+  ShieldCheck,
+} from "lucide-react";
 import type { LanguageCode, NocPolicyTier } from "../types/portal";
 
 interface NocPortalSectionProps {
@@ -15,6 +23,9 @@ const NOC_COPY: Record<
   {
     eyebrow: string;
     ruleBadge: string;
+    approxTag: string;
+    approxNoticeTitle: string;
+    approxNoticeBody: string;
     ruleHeading: string;
     ruleBody: string;
     contactHeading: string;
@@ -30,58 +41,82 @@ const NOC_COPY: Record<
   }
 > = {
   en: {
-    eyebrow: "Official Exit Rules · Strict Policy Only",
+    eyebrow: "Official Exit Rules · Approx. Policy Reference",
     ruleBadge: "Policy Rules Only · No Online Form",
-    ruleHeading: "NOC Is Granted Strictly Under These Level Rules Only",
+    approxTag: "Approx.",
+    approxNoticeTitle: "Important Notice: Approximate Reference Only — Final Decision by Agency Owner",
+    approxNoticeBody:
+      "All amounts shown above ($300, $600, $800, $1,200, etc.) are approximate reference estimates only. The final decision and exact NOC terms are confirmed strictly after direct conversation with the Agency Owner.",
+    ruleHeading: "NOC Is Granted Strictly Under These Policy Rules Only",
     ruleBody:
-      "We do not accept online NOC request forms on this portal. Agency exit / NOC is approved strictly according to your Poppo Live level tier shown above. To discuss or initiate your NOC, please contact the Agency Owner directly.",
+      "We do not accept online NOC request forms on this portal. Agency exit / NOC is reviewed strictly under our level policy rules. To discuss or finalize your NOC, please talk directly with the Agency Owner.",
     contactHeading: "Talk Directly to the Agency Owner",
     contactSub:
-      "Connect directly on WhatsApp or message our official Poppo Live ID for verified NOC guidance and settlement.",
+      "Connect directly on WhatsApp or message our official Poppo Live ID for final NOC confirmation and guidance.",
     whatsappTitle: "Agency Owner (WhatsApp)",
-    whatsappDesc: "Message the Agency Owner directly on your official WhatsApp contact with your Host ID and current level.",
+    whatsappDesc:
+      "Message the Agency Owner directly on your official WhatsApp contact with your Host ID and current level.",
     poppoTitle: "Official Poppo Live ID",
-    poppoDesc: "Message directly on Poppo Live ID to verify your tier and complete NOC discussion.",
+    poppoDesc:
+      "Message directly on Poppo Live ID to talk with the Owner and confirm your final NOC terms.",
     copyId: "Copy Poppo ID",
-    bullet1: "NOC is issued strictly as per the 4 fixed Live Level tiers above — no exceptions outside policy.",
-    bullet2: "Zero objection release is guaranteed once your level tier settlement is confirmed with the Owner.",
-    bullet3: "Do not submit requests to third parties; always communicate directly with the Agency Owner.",
+    bullet1:
+      "All tier amounts ($300–$1,200) are indicative approx. figures; final decision is taken only after Owner conversation.",
+    bullet2:
+      "Zero objection release is guaranteed once final settlement is mutually confirmed with the Agency Owner.",
+    bullet3:
+      "Do not submit requests to third parties; always communicate directly with the Agency Owner.",
   },
   hi: {
-    eyebrow: "आधिकारिक एग्ज़िट नियम · केवल पॉलिसी अनुसार NOC",
+    eyebrow: "आधिकारिक एग्ज़िट नियम · अनुमानित (Approx.) पॉलिसी",
     ruleBadge: "केवल नियम जानकारी · ऑनलाइन फॉर्म बंद",
-    ruleHeading: "NOC केवल ऊपर दिए गए लेवल नियमों पर ही मिलेगी",
+    approxTag: "Approx.",
+    approxNoticeTitle: "महत्वपूर्ण सूचना: सभी राशि अनुमानित (Approx.) हैं — अंतिम निर्णय एजेंसी ओनर का होगा",
+    approxNoticeBody:
+      "ऊपर बताई गई राशि ($300, $600, $800, $1,200 आदि) केवल एक अनुमानित (Approx.) जानकारी के रूप में बताई गई है। NOC और फाइनल सेटलमेंट पर अंतिम निर्णय सीधे एजेंसी ओनर से बातचीत (Conversation) के बाद ही लिया जाएगा।",
+    ruleHeading: "NOC केवल ऊपर दिए गए नियमों के आधार पर ही मिलेगी",
     ruleBody:
-      "इस पोर्टल पर ऑनलाइन NOC रिक्वेस्ट फॉर्म नहीं लिया जाता है। एजेंसी छोड़ने या NOC के लिए ऊपर दिए गए लाइव लेवल नियम ही लागू होंगे। NOC लेने के लिए आपको सीधे एजेंसी ओनर से संपर्क करना होगा।",
+      "इस पोर्टल पर ऑनलाइन NOC रिक्वेस्ट फॉर्म नहीं लिया जाता है। एजेंसी छोड़ने या NOC के लिए ऊपर दिए गए नियम लागू होंगे। अंतिम निर्णय और NOC के लिए सीधे एजेंसी ओनर से बात करें।",
     contactHeading: "सीधे एजेंसी ओनर से बात करें",
     contactSub:
-      "NOC के लिए अपने Host ID और करंट लेवल के साथ सीधे ओनर से WhatsApp या आधिकारिक Poppo Live ID पर बात करें।",
+      "NOC के फाइनल निर्णय के लिए अपने Host ID और करंट लेवल के साथ सीधे ओनर से WhatsApp या आधिकारिक Poppo Live ID पर बात करें।",
     whatsappTitle: "एजेंसी ओनर (WhatsApp)",
     whatsappDesc: "अपने आधिकारिक WhatsApp कॉन्टैक्ट पर सीधे एजेंसी ओनर को मैसेज करें।",
     poppoTitle: "आधिकारिक Poppo Live ID",
-    poppoDesc: "NOC की जानकारी और कन्फर्मेशन के लिए सीधे इस Poppo ID पर मैसेज करें।",
+    poppoDesc: "NOC पर सीधे ओनर से बात करने के लिए इस Poppo ID पर मैसेज करें।",
     copyId: "Poppo ID कॉपी करें",
-    bullet1: "NOC केवल ऊपर दिए गए 4 फिक्स्ड लाइव लेवल नियमों के आधार पर ही दी जाएगी।",
-    bullet2: "ओनर के साथ लेवल सेटलमेंट कन्फर्म होने पर बिना किसी आपत्ति (Zero Objection) के रिलीज़ मिलेगा।",
+    bullet1:
+      "ऊपर दी गई सभी राशि ($300–$1,200) केवल अनुमानित (Approx.) हैं — अंतिम निर्णय ओनर से बातचीत के बाद ही तय होगा।",
+    bullet2:
+      "ओनर के साथ फाइनल कन्फर्मेशन होने पर बिना किसी आपत्ति (Zero Objection) के रिलीज़ मिलेगा।",
     bullet3: "किसी थर्ड पार्टी को मैसेज न करें — हमेशा सीधे एजेंसी ओनर से ही बात करें।",
   },
   hinglish: {
-    eyebrow: "Official Exit Rules · Sirf Policy Rule Par NOC",
+    eyebrow: "Official Exit Rules · Approx. Policy Reference",
     ruleBadge: "No Online Request · Sirf Rule Guide",
+    approxTag: "Approx.",
+    approxNoticeTitle: "Zaroori Notice: Ye Amount Sirf Approx. Hai — Antim Nirnay Agency Owner Ka Hoga",
+    approxNoticeBody:
+      "Upar bataya gaya amount ($300, $600, $800, $1,200 ya jitna bhi hai) sirf ek approximate (andazan) reference bataya gaya hai. NOC par antim nirnay (final decision) sirf Agency Owner ke saath direct conversation ke baad hi liya jayega.",
     ruleHeading: "NOC Sirf Upar Diye Gaye Rules Par Hi Milegi",
     ruleBody:
-      "Portal par online NOC request form lena band kar diya gaya hai. Agency leave ya NOC sirf upar diye gaye Live Level rules aur fixed tiers ke hisaab se hi milegi. NOC ke liye aapko direct Agency Owner se baat karni hogi.",
+      "Portal par online NOC request form lena band kar diya gaya hai. Agency leave ya NOC sirf inhi rules ke hisaab se review hogi. Final confirmation ke liye aapko direct Agency Owner se baat karni hogi.",
     contactHeading: "NOC Ke Liye Direct Owner Se Baat Karein",
     contactSub:
       "Apni Host ID aur current live level ke saath seedhe Agency Owner ko WhatsApp ya official Poppo Live ID par message karein.",
     whatsappTitle: "Agency Owner (WhatsApp)",
-    whatsappDesc: "Direct Agency Owner ke WhatsApp par message karke apni Host ID aur level details share karein.",
+    whatsappDesc:
+      "Direct Agency Owner ke WhatsApp par message karke apni Host ID aur level details share karein.",
     poppoTitle: "Official Poppo Live ID",
-    poppoDesc: "Poppo Live app par seedhe is official ID par message karke Owner se baat karein.",
+    poppoDesc:
+      "Poppo Live app par seedhe is official ID par message karke Owner se baat karein.",
     copyId: "Copy Poppo ID",
-    bullet1: "NOC strictly upar diye gaye 4 Live Level rules ke hisaab se hi approve hogi.",
-    bullet2: "Owner se level tier settlement confirm hone ke baad bina kisi objection ke guaranteed release milega.",
-    bullet3: "Kisi aur agent ya third-party ko request na bhejein — hamesha direct Owner se hi baat karein.",
+    bullet1:
+      "Upar diye gaye amounts ($300–$1,200) sirf approx. reference hain — antim nirnay Owner ke saath baat ke baad hi liya jayega.",
+    bullet2:
+      "Owner se final settlement confirm hone ke baad bina kisi objection ke guaranteed release milega.",
+    bullet3:
+      "Kisi aur agent ya third-party ko request na bhejein — hamesha direct Owner se hi baat karein.",
   },
 };
 
@@ -124,18 +159,28 @@ export function NocPortalSection({
       </div>
 
       <div className="rounded-2xl border border-rose-200/70 bg-white/85 p-5 shadow-[0_12px_36px_-18px_rgba(190,24,93,0.16)] backdrop-blur-md dark:border-amber-400/20 dark:bg-[#171826]/90 dark:shadow-none sm:p-7">
-        {/* 4 Fixed Guaranteed Leave Tiers (Read-Only Policy Rules) */}
+        {/* 4 Approximate Guaranteed Leave Tiers */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {tiers.map((tier) => (
             <div
               key={tier.tier_id}
               className="rounded-xl border border-rose-200/70 bg-gradient-to-br from-[#FFFDF9] to-[#FAF3E8]/80 p-4 dark:border-white/10 dark:from-white/[0.04] dark:to-white/[0.02]"
             >
-              <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                {tier.level_range}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  {tier.level_range}
+                </span>
+                <span className="rounded-md border border-amber-300/70 bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900 uppercase dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300">
+                  {copy.approxTag}
+                </span>
               </div>
-              <div className="font-mono-tabular mt-2 text-3xl font-black tracking-tight text-amber-700 dark:text-amber-300">
-                {tier.fee_usd}
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="font-mono-tabular text-3xl font-black tracking-tight text-amber-700 dark:text-amber-300">
+                  {tier.fee_usd}
+                </span>
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  ({copy.approxTag})
+                </span>
               </div>
               <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -143,6 +188,19 @@ export function NocPortalSection({
               </p>
             </div>
           ))}
+        </div>
+
+        {/* Prominent Approx. & Final Owner Decision Banner */}
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-rose-300/75 bg-gradient-to-r from-rose-50/90 via-amber-50/85 to-rose-50/75 p-4 dark:border-amber-400/35 dark:from-rose-500/12 dark:via-amber-500/10 dark:to-rose-500/10">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#9F1239] dark:text-amber-300" />
+          <div>
+            <p className="font-display text-sm font-extrabold text-slate-950 dark:text-white">
+              {copy.approxNoticeTitle}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed font-medium text-slate-700 dark:text-slate-200">
+              {copy.approxNoticeBody}
+            </p>
+          </div>
         </div>
 
         {/* Strict Policy Rule Explanation + Direct Owner Contact Guidance */}

@@ -1040,18 +1040,18 @@ export function HostTrainingCenterView({
                     </div>
                   </div>
 
-                  {/* Written Guaranteed NOC Rules + Direct Owner Contact */}
+                  {/* Written Guaranteed NOC Rules + Approx. & Direct Owner Contact */}
                   {nocPolicy.length > 0 && (
                     <div className="champagne-glass rounded-3xl p-5 sm:p-6">
                       <h3 className="font-display text-lg font-extrabold text-stone-950 dark:text-white">
                         {isHg
-                          ? "NOC Policy Rules (Sirf Inhi Rules Par NOC Milegi)"
-                          : "Guaranteed Leave & Zero-Objection NOC Rules"}
+                          ? "NOC Policy Rules (Approx. Reference — Antim Nirnay Owner Ka Hoga)"
+                          : "Guaranteed Leave & NOC Rules (Approx. Reference)"}
                       </h3>
                       <p className="mt-1.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
                         {isHg
-                          ? "Portal par koi online NOC request form nahi liya jata hai. NOC sirf niche diye gaye live level rules par hi milegi."
-                          : "Online NOC requests are not taken on the portal. NOC is granted strictly under the fixed live level rules below."}
+                          ? "Portal par koi online NOC request form nahi liya jata. Niche bataye gaye amounts ($300, $600, $800, $1,200) sirf approx. reference hain — antim nirnay Agency Owner ke saath conversation ke baad hi liya jayega."
+                          : "Online NOC forms are closed. All amounts listed below ($300, $600, $800, $1,200) are approximate reference estimates only—the final decision is taken strictly after direct conversation with the Agency Owner."}
                       </p>
 
                       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1060,9 +1060,14 @@ export function HostTrainingCenterView({
                             key={tier.tier_id}
                             className="rounded-2xl border border-[#E6D6C0] bg-white/90 p-4 dark:border-white/10 dark:bg-[#1A1721]"
                           >
-                            <p className="text-xs font-bold text-stone-500 dark:text-stone-400">
-                              {tier.level_range}
-                            </p>
+                            <div className="flex items-center justify-between gap-1">
+                              <p className="text-xs font-bold text-stone-500 dark:text-stone-400">
+                                {tier.level_range}
+                              </p>
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-900 uppercase dark:bg-amber-400/15 dark:text-amber-300">
+                                Approx.
+                              </span>
+                            </div>
                             <p className="font-mono-tabular mt-1 text-2xl font-black text-[#9F1239] dark:text-amber-300">
                               {tier.fee_usd}
                             </p>
@@ -1078,8 +1083,8 @@ export function HostTrainingCenterView({
                           <MessageCircle className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-300" />
                           <p className="text-xs leading-relaxed font-semibold text-emerald-950 dark:text-emerald-200">
                             {isHg
-                              ? `NOC ke liye aapko direct Agency Owner se WhatsApp par ya Poppo Live ID ${agencyId} par baat karni hai.`
-                              : `To request or discuss NOC, please contact the Agency Owner directly on WhatsApp or Poppo Live ID ${agencyId}.`}
+                              ? `Note: Upar bataye gaye amounts sirf approx. hain. Final decision aur NOC ke liye direct Agency Owner se WhatsApp ya Poppo Live ID ${agencyId} par baat karein.`
+                              : `Note: Listed amounts are approximate only. For the final decision and NOC confirmation, contact the Agency Owner directly on WhatsApp or Poppo Live ID ${agencyId}.`}
                           </p>
                         </div>
                         <button

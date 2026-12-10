@@ -12,6 +12,7 @@ import {
   Eye,
   EyeOff,
   FileSignature,
+  FileText,
   Gauge,
   Globe,
   GraduationCap,
@@ -40,6 +41,7 @@ import { CreatorPortalHub, type CreatorHubMode } from "./components/CreatorPorta
 import { HeroBroadcastCarousel } from "./components/HeroBroadcastCarousel";
 import { HostTrainingCenterView } from "./components/HostTrainingCenterView";
 import { HubPreviewModal, type HubModalKind } from "./components/HubPreviewModal";
+import { LegalPolicyView, type LegalTabId } from "./components/LegalPolicyView";
 import { NocPortalSection } from "./components/NocPortalSection";
 import {
   OfflineIndicator,
@@ -247,6 +249,8 @@ export default function App() {
   const [creatorHubOpen, setCreatorHubOpen] = useState(false);
   const [creatorHubMode, setCreatorHubMode] = useState<CreatorHubMode>("dashboard");
   const [trainingOpen, setTrainingOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTabId>("privacy");
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const [arcadeOpen, setArcadeOpen] = useState(false);
@@ -669,7 +673,16 @@ export default function App() {
   const openTrainingCenter = useCallback(() => {
     setHeaderMenuOpen(false);
     setCreatorHubOpen(false);
+    setLegalOpen(false);
     setTrainingOpen(true);
+  }, []);
+
+  const openLegalCenter = useCallback((tab: LegalTabId = "privacy") => {
+    setHeaderMenuOpen(false);
+    setCreatorHubOpen(false);
+    setTrainingOpen(false);
+    setLegalTab(tab);
+    setLegalOpen(true);
   }, []);
 
   const heroMetrics = useMemo(
@@ -981,6 +994,17 @@ export default function App() {
                       <span>Install App</span>
                     </button>
                   )}
+
+                  {/* Privacy Policy & Legal Entry */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openLegalCenter("privacy")}
+                    className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-bold text-stone-800 transition-colors hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                  >
+                    <FileText className="h-4 w-4 text-stone-600 dark:text-stone-300" />
+                    <span>Privacy Policy &amp; Terms</span>
+                  </button>
 
                   {/* Admin Control Entry */}
                   <div className="mt-2 border-t border-[#EFE3D2] pt-2 dark:border-white/10">
@@ -1615,25 +1639,61 @@ export default function App() {
           </section>
         )}
 
-        {/* QUIET EDITORIAL FOOTER */}
+        {/* EDITORIAL LEGAL & COPYRIGHT FOOTER */}
         <footer className="mt-16 border-t border-rose-200/70 pt-8 dark:border-white/10">
-          <div className="flex flex-col items-center justify-between gap-4 text-center sm:flex-row sm:text-left">
+          <div className="flex flex-col items-center justify-between gap-5 text-center md:flex-row md:text-left">
             <div>
               <div className="font-display text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
                 {cfg.AGENCY_NAME || "TEAM UDAN"}
               </div>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                {tr("footer_text")} · © 2026 All Rights Reserved
+                {tr("footer_text")} · Agency ID:{" "}
+                <span className="font-mono-tabular font-semibold">{cfg.AGENCY_ID || "2931185"}</span>
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleOpenAdminEntry}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 transition-colors hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-200 whitespace-nowrap"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              <span>Admin Management Login</span>
-            </button>
+
+            {/* Legal & Policy Navigation Links */}
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => openLegalCenter("privacy")}
+                className="text-slate-700 transition-colors hover:text-[#9F1239] dark:text-slate-300 dark:hover:text-amber-300"
+              >
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegalCenter("terms")}
+                className="text-slate-700 transition-colors hover:text-[#9F1239] dark:text-slate-300 dark:hover:text-amber-300"
+              >
+                Terms &amp; NOC Disclaimer
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegalCenter("copyright")}
+                className="text-slate-700 transition-colors hover:text-[#9F1239] dark:text-slate-300 dark:hover:text-amber-300"
+              >
+                Copyright Notice
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAdminEntry}
+                className="inline-flex items-center gap-1.5 text-amber-800 transition-colors hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-200 whitespace-nowrap"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>Admin Login</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-col items-center justify-between gap-2 border-t border-rose-100/80 pt-4 text-center text-[11px] text-slate-500 sm:flex-row sm:text-left dark:border-white/8 dark:text-slate-400">
+            <p>
+              © 2026 {cfg.AGENCY_NAME || "TEAM UDAN"}. All Rights Reserved. Unauthorized copying or
+              redistribution is prohibited.
+            </p>
+            <p>
+              All NOC amounts are approximate reference only; final decision by Agency Owner.
+            </p>
           </div>
         </footer>
       </main>
@@ -1922,6 +1982,20 @@ export default function App() {
             onOpenDashboard={() => openCreatorHub("dashboard")}
             onOpenRecords={() => openCreatorHub("records")}
             onClose={() => setTrainingOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* FULL-SCREEN PRIVACY POLICY, TERMS & COPYRIGHT CENTER */}
+      <AnimatePresence>
+        {legalOpen && (
+          <LegalPolicyView
+            agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+            agencyId={cfg.AGENCY_ID || "2931185"}
+            lang={lang}
+            initialTab={legalTab}
+            onCopyAgencyId={() => void handleCopyAgencyId()}
+            onClose={() => setLegalOpen(false)}
           />
         )}
       </AnimatePresence>
