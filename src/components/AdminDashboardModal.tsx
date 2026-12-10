@@ -347,6 +347,8 @@ export function AdminDashboardModal({
         SUPPORT_URL: settingsDraft.SUPPORT_URL,
         GALLERY_URL: settingsDraft.GALLERY_URL,
         LOGO_URL: settingsDraft.LOGO_URL,
+        CREATOR_DASHBOARD_SOURCE_URL: settingsDraft.CREATOR_DASHBOARD_SOURCE_URL || "",
+        PREVIOUS_RECORDS_SHEET_URL: settingsDraft.PREVIOUS_RECORDS_SHEET_URL || "",
       });
       try {
         localStorage.setItem(
@@ -1286,6 +1288,44 @@ export function AdminDashboardModal({
                           )
                         }
                         placeholder="/images/udan_brand_emblem.webp or https://..."
+                        className={`font-mono-tabular ${INPUT_CLASS}`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-stone-800 dark:text-stone-200">
+                        Creator Dashboard Source (2-Tab Sheet / Apps Script URL)
+                      </label>
+                      <input
+                        type="text"
+                        value={settingsDraft.CREATOR_DASHBOARD_SOURCE_URL || ""}
+                        onChange={(e) =>
+                          setSettingsDraft((prev) =>
+                            prev
+                              ? { ...prev, CREATOR_DASHBOARD_SOURCE_URL: e.target.value }
+                              : prev
+                          )
+                        }
+                        placeholder="https://script.google.com/macros/s/.../exec or https://docs.google.com/spreadsheets/d/..."
+                        className={`font-mono-tabular ${INPUT_CLASS}`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-stone-800 dark:text-stone-200">
+                        Previous Records Google Sheet URL (Oct 2025+ Auto-Tabs)
+                      </label>
+                      <input
+                        type="text"
+                        value={settingsDraft.PREVIOUS_RECORDS_SHEET_URL || ""}
+                        onChange={(e) =>
+                          setSettingsDraft((prev) =>
+                            prev
+                              ? { ...prev, PREVIOUS_RECORDS_SHEET_URL: e.target.value }
+                              : prev
+                          )
+                        }
+                        placeholder="https://docs.google.com/spreadsheets/d/1tE2WmPXH4askXayn2oIADMns8glObUt58Nqkd7iKm54/edit"
                         className={`font-mono-tabular ${INPUT_CLASS}`}
                       />
                     </div>

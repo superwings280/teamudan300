@@ -117,6 +117,41 @@ export async function lookupNocByQuery(
   return apiRequest(`/api/noc/lookup?q=${encodeURIComponent(query)}`);
 }
 
+export async function fetchCreatorDashboard(
+  hostId: string,
+  refresh = false
+): Promise<import("../types/portal").CreatorDashboardResponse> {
+  const qs = new URLSearchParams({ hostId: hostId.trim() });
+  if (refresh) qs.set("refresh", "1");
+  return apiRequest(`/api/creator-dashboard?${qs.toString()}`);
+}
+
+export async function fetchPreviousRecordTabs(
+  refresh = false
+): Promise<{
+  success: boolean;
+  sheetId: string;
+  tabs: import("../types/portal").PreviousRecordTab[];
+  totalTabsInSheet: number;
+  syncedAt: string;
+}> {
+  const url = refresh ? "/api/creator-records/tabs?refresh=1" : "/api/creator-records/tabs";
+  return apiRequest(url);
+}
+
+export async function fetchPreviousRecords(
+  hostId: string,
+  gid = "all",
+  refresh = false
+): Promise<import("../types/portal").PreviousRecordsResponse> {
+  const qs = new URLSearchParams({
+    hostId: hostId.trim(),
+    gid: gid || "all",
+  });
+  if (refresh) qs.set("refresh", "1");
+  return apiRequest(`/api/creator-records?${qs.toString()}`);
+}
+
 export async function fetchAdminAuthStatus(): Promise<{
   success: boolean;
   setupRequired: boolean;

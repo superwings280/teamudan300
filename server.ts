@@ -3063,6 +3063,37 @@ async function startServer(): Promise<void> {
       }
     }
 
+    if (typeof incoming.CREATOR_DASHBOARD_SOURCE_URL === "string") {
+      const candidate = incoming.CREATOR_DASHBOARD_SOURCE_URL.trim();
+      const validAppsScript =
+        candidate.startsWith("https://script.google.com/macros/s/");
+      const validGoogleSheet =
+        /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[a-zA-Z0-9_-]{20,80}/.test(candidate);
+      if (candidate && !validAppsScript && !validGoogleSheet) {
+        res.status(400).json({
+          success: false,
+          message:
+            "Creator Dashboard source must be a valid Google Sheet URL or Google Apps Script Web App URL.",
+        });
+        return;
+      }
+    }
+
+    if (typeof incoming.PREVIOUS_RECORDS_SHEET_URL === "string") {
+      const candidate = incoming.PREVIOUS_RECORDS_SHEET_URL.trim();
+      const validSheetUrl =
+        /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[a-zA-Z0-9_-]{20,80}/.test(candidate);
+      const validSheetId = /^[a-zA-Z0-9_-]{20,80}$/.test(candidate);
+      if (candidate && !validSheetUrl && !validSheetId) {
+        res.status(400).json({
+          success: false,
+          message:
+            "Previous Records Sheet must be a valid Google Sheets URL (https://docs.google.com/spreadsheets/d/...) or Sheet ID.",
+        });
+        return;
+      }
+    }
+
     for (const [key, val] of Object.entries(incoming)) {
       if (PROTECTED_CONFIG_KEYS.has(key)) continue;
       if (typeof val !== "string") continue;
@@ -4812,6 +4843,719 @@ async function startServer(): Promise<void> {
           : "All 8 Google Sheet tabs synced cleanly.",
       adminData: buildAdminDashboardData(db),
     });
+  });
+
+  /* ======================== LIVE CREATOR DASHBOARD & PREVIOUS RECORDS SHEETS ======================== */
+
+  const DEFAULT_CREATOR_DASHBOARD_URL =
+    "https://script.google.com/macros/s/AKfycbzRarbICihaKIDgxBczSBR6lXs2OkR1XQXUqTbnWkoOC7qSjxmBV-CfWkUg6MZkFYtYLw/exec";
+  const DEFAULT_PREVIOUS_RECORDS_SHEET_ID = "1tE2WmPXH4askXayn2oIADMns8glObUt58Nqkd7iKm54";
+  const FALLBACK_TASK_CSV_PATH = path.resolve(
+    process.cwd(),
+    "public",
+    "assets",
+    "aistudio",
+    "__________________517b0b9d"
+  );
+
+  const MONTH_LOOKUP: Record<string, { num: number; short: string; full: string }> = {
+    jan: { num: 1, short: "Jan", full: "January" },
+    january: { num: 1, short: "Jan", full: "January" },
+    feb: { num: 2, short: "Feb", full: "February" },
+    february: { num: 2, short: "Feb", full: "February" },
+    mar: { num: 3, short: "Mar", full: "March" },
+    march: { num: 3, short: "Mar", full: "March" },
+    apr: { num: 4, short: "Apr", full: "April" },
+    april: { num: 4, short: "Apr", full: "April" },
+    may: { num: 5, short: "May", full: "May" },
+    jun: { num: 6, short: "Jun", full: "June" },
+    june: { num: 6, short: "Jun", full: "June" },
+    jul: { num: 7, short: "Jul", full: "July" },
+    july: { num: 7, short: "Jul", full: "July" },
+    aug: { num: 8, short: "Aug", full: "August" },
+    august: { num: 8, short: "Aug", full: "August" },
+    sep: { num: 9, short: "Sep", full: "September" },
+    sept: { num: 9, short: "Sep", full: "September" },
+    september: { num: 9, short: "Sep", full: "September" },
+    oct: { num: 10, short: "Oct", full: "October" },
+    october: { num: 10, short: "Oct", full: "October" },
+    nov: { num: 11, short: "Nov", full: "November" },
+    november: { num: 11, short: "Nov", full: "November" },
+    dec: { num: 12, short: "Dec", full: "December" },
+    december: { num: 12, short: "Dec", full: "December" },
+  };
+
+  function parseRfc4180Csv(text: string): string[][] {
+    const rows: string[][] = [];
+    let currentRow: string[] = [];
+    let currentField = "";
+    let inQuotes = false;
+
+    const clean = text.replace(/^\uFEFF/, "");
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (clean[i + 1] === '"') {
+            currentField += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          currentField += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        currentRow.push(currentField.trim());
+        currentField = "";
+      } else if (ch === "\r" || ch === "\n") {
+        if (ch === "\r" && clean[i + 1] === "\n") i++;
+        currentRow.push(currentField.trim());
+        if (currentRow.some((cell) => cell.length > 0)) {
+          rows.push(currentRow);
+        }
+        currentRow = [];
+        currentField = "";
+      } else {
+        currentField += ch;
+      }
+    }
+    currentRow.push(currentField.trim());
+    if (currentRow.some((cell) => cell.length > 0)) {
+      rows.push(currentRow);
+    }
+    return rows;
+  }
+
+  function normalizeCsvHeader(raw: string): string {
+    return raw.toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+
+  function parseNumericAmount(raw: string): number {
+    const cleaned = String(raw || "").replace(/[^0-9.-]/g, "");
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? Math.max(0, num) : 0;
+  }
+
+  function formatDisplayInr(raw: string): string {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "₹0";
+    if (trimmed.startsWith("₹")) return trimmed;
+    const withoutRs = trimmed.replace(/^rs\.?\s*/i, "");
+    return `₹${withoutRs}`;
+  }
+
+  function extractStrictGoogleSheetId(input: string | undefined, fallbackId: string): string {
+    const raw = String(input || "").trim();
+    if (!raw) return fallbackId;
+    const urlMatch = raw.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,80})/);
+    if (urlMatch && urlMatch[1]) return urlMatch[1];
+    if (/^[a-zA-Z0-9_-]{20,80}$/.test(raw)) return raw;
+    return fallbackId;
+  }
+
+  function validateAllowedAppsScriptUrl(rawUrl: string | undefined): string | null {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:") return null;
+      if (parsed.hostname !== "script.google.com") return null;
+      if (!parsed.pathname.startsWith("/macros/s/")) return null;
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      return null;
+    }
+  }
+
+  function parseTabMonthYear(name: string): { year: number; month: number; label: string } | null {
+    const match = name.trim().match(/^([a-zA-Z]+)\s*[-_/]?\s*(\d{2,4})$/);
+    if (!match) return null;
+    const monthInfo = MONTH_LOOKUP[match[1].toLowerCase()];
+    if (!monthInfo) return null;
+    let year = Number(match[2]);
+    if (!Number.isFinite(year)) return null;
+    if (year < 100) year += 2000;
+    if (year < 2020 || year > 2100) return null;
+    return {
+      year,
+      month: monthInfo.num,
+      label: `${monthInfo.full} ${year}`,
+    };
+  }
+
+  interface CachedSheetTab {
+    name: string;
+    label: string;
+    gid: string;
+    year: number;
+    month: number;
+  }
+
+  interface ParsedMonthlyRow {
+    hostName: string;
+    userId: string;
+    totalLiveDuration: string;
+    totalGiftReceived: string;
+    totalGameTipsGuardian: string;
+    totalPlatformReward: string;
+    totalReceivedPoints: string;
+    totalINREarned: string;
+    inrNumeric: number;
+    pointsNumeric: number;
+    month: string;
+    tabName: string;
+    gid: string;
+    lastUpdate: string;
+  }
+
+  interface ParsedTaskRow {
+    hostName: string;
+    userId: string;
+    last6DayGifting: string;
+    last6DayLiveTime: string;
+    tomorrowTask: string;
+    taskHour: string;
+    forNextTask: string;
+    currentRank: string;
+    taskDate: string;
+    lastUpdate: string;
+  }
+
+  const sheetTabsCache = new Map<
+    string,
+    { expiresAt: number; tabs: CachedSheetTab[]; totalTabsInSheet: number; syncedAt: string }
+  >();
+  const sheetCsvRowsCache = new Map<string, { expiresAt: number; rows: ParsedMonthlyRow[] }>();
+  const creatorDashboardCache = new Map<string, { expiresAt: number; payload: unknown }>();
+
+  async function discoverMonthlySheetTabs(
+    sheetId: string,
+    forceRefresh = false
+  ): Promise<{ tabs: CachedSheetTab[]; totalTabsInSheet: number; syncedAt: string }> {
+    const now = Date.now();
+    const cached = sheetTabsCache.get(sheetId);
+    if (!forceRefresh && cached && cached.expiresAt > now) {
+      return cached;
+    }
+
+    const htmlViewUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/htmlview`;
+    const response = await fetch(htmlViewUrl, {
+      headers: { "User-Agent": "TeamUdanPortal/1.0" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      throw new Error(`Unable to read monthly records sheet (${response.status})`);
+    }
+    const html = await response.text();
+    const regex = /items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g;
+    const rawTabs: { name: string; gid: string; index: number }[] = [];
+    const seenGids = new Set<string>();
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(html)) !== null) {
+      const tabName = match[1].replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex) =>
+        String.fromCharCode(parseInt(hex, 16))
+      );
+      const gid = match[2];
+      if (!seenGids.has(gid)) {
+        seenGids.add(gid);
+        rawTabs.push({ name: tabName.trim(), gid, index: rawTabs.length });
+      }
+    }
+
+    const oct2025Index = rawTabs.findIndex((t) => {
+      const parsed = parseTabMonthYear(t.name);
+      return parsed !== null && parsed.year === 2025 && parsed.month === 10;
+    });
+
+    const filtered: CachedSheetTab[] = [];
+    for (const tab of rawTabs) {
+      const parsed = parseTabMonthYear(tab.name);
+      if (parsed) {
+        const isOct2025OrLater = parsed.year > 2025 || (parsed.year === 2025 && parsed.month >= 10);
+        if (isOct2025OrLater) {
+          filtered.push({
+            name: tab.name,
+            label: parsed.label,
+            gid: tab.gid,
+            year: parsed.year,
+            month: parsed.month,
+          });
+        }
+      } else if (oct2025Index > 0 && tab.index < oct2025Index) {
+        filtered.push({
+          name: tab.name,
+          label: tab.name,
+          gid: tab.gid,
+          year: 2099,
+          month: 12 - Math.min(11, tab.index),
+        });
+      }
+    }
+
+    filtered.sort((a, b) => b.year * 100 + b.month - (a.year * 100 + a.month));
+
+    const result = {
+      expiresAt: now + 60_000,
+      tabs: filtered,
+      totalTabsInSheet: rawTabs.length,
+      syncedAt: new Date(now).toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: "Asia/Kolkata",
+      }),
+    };
+    sheetTabsCache.set(sheetId, result);
+    return result;
+  }
+
+  function mapCsvToMonthlyRows(csvText: string, tab: CachedSheetTab): ParsedMonthlyRow[] {
+    const grid = parseRfc4180Csv(csvText);
+    if (grid.length < 2) return [];
+    const headers = grid[0].map(normalizeCsvHeader);
+
+    const findCol = (candidates: string[], fallbackIdx: number): number => {
+      for (const c of candidates) {
+        const idx = headers.findIndex((h) => h === c || h.includes(c));
+        if (idx >= 0) return idx;
+      }
+      return fallbackIdx;
+    };
+
+    const idxName = findCol(["hostname", "name"], 0);
+    const idxId = findCol(["userid", "hostid", "poppoid", "id"], 1);
+    const idxLive = findCol(["totalliveduration", "liveduration", "livetime"], 2);
+    const idxGift = findCol(["totalgiftreceived", "giftreceived", "gift"], 3);
+    const idxGame = findCol(["totalgametipsguardian", "gametips", "guardian"], 4);
+    const idxPlatform = findCol(["totalplatformreward", "platformreward", "reward"], 5);
+    const idxPoints = findCol(["totalreceivedpoints", "receivedpoints", "points"], 6);
+    const idxInr = findCol(["totalinrearned", "inrearned", "inr"], 7);
+    const idxMonth = findCol(["monthdetails", "incomemoth", "incomemonth", "month"], 8);
+    const idxUpdate = findCol(["lastupdate", "updated"], 9);
+
+    const records: ParsedMonthlyRow[] = [];
+    for (let r = 1; r < grid.length; r++) {
+      const row = grid[r];
+      const userId = String(row[idxId] || "").trim();
+      if (!userId) continue;
+      const inrRaw = String(row[idxInr] || "").trim();
+      const pointsRaw = String(row[idxPoints] || "0").trim();
+      const monthRaw = String(row[idxMonth] || "").trim() || tab.label;
+      records.push({
+        hostName: String(row[idxName] || "").trim() || "Creator",
+        userId,
+        totalLiveDuration: String(row[idxLive] || "0:00:00").trim() || "0:00:00",
+        totalGiftReceived: String(row[idxGift] || "0").trim() || "0",
+        totalGameTipsGuardian: String(row[idxGame] || "0").trim() || "0",
+        totalPlatformReward: String(row[idxPlatform] || "0").trim() || "0",
+        totalReceivedPoints: pointsRaw || "0",
+        totalINREarned: formatDisplayInr(inrRaw),
+        inrNumeric: parseNumericAmount(inrRaw),
+        pointsNumeric: parseNumericAmount(pointsRaw),
+        month: monthRaw,
+        tabName: tab.name,
+        gid: tab.gid,
+        lastUpdate: String(row[idxUpdate] || "").trim(),
+      });
+    }
+    return records;
+  }
+
+  async function fetchMonthlyTabRows(
+    sheetId: string,
+    tab: CachedSheetTab,
+    forceRefresh = false
+  ): Promise<ParsedMonthlyRow[]> {
+    const cacheKey = `${sheetId}:${tab.gid}`;
+    const now = Date.now();
+    const cached = sheetCsvRowsCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > now) {
+      return cached.rows;
+    }
+
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${tab.gid}`;
+    const response = await fetch(csvUrl, {
+      headers: { "User-Agent": "TeamUdanPortal/1.0" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      throw new Error(`Unable to fetch tab ${tab.name} (${response.status})`);
+    }
+    const csvText = await response.text();
+    const rows = mapCsvToMonthlyRows(csvText, tab);
+    sheetCsvRowsCache.set(cacheKey, { expiresAt: now + 90_000, rows });
+    return rows;
+  }
+
+  function lookupTaskInCsvText(csvText: string, hostId: string): ParsedTaskRow | null {
+    const grid = parseRfc4180Csv(csvText);
+    if (grid.length < 2) return null;
+    const headers = grid[0].map(normalizeCsvHeader);
+    const findCol = (candidates: string[], fallbackIdx: number): number => {
+      for (const c of candidates) {
+        const idx = headers.findIndex((h) => h === c || h.includes(c));
+        if (idx >= 0) return idx;
+      }
+      return fallbackIdx;
+    };
+
+    const idxName = findCol(["hostname", "name"], 0);
+    const idxId = findCol(["userid", "hostid", "poppoid"], 1);
+    const idxGift6 = findCol(["last6daygifting", "6daygifting"], 2);
+    const idxLive6 = findCol(["last6daylivetime", "6daylivetime"], 3);
+    const idxTask = findCol(["tomorrowtask"], 4);
+    const idxTaskHour = findCol(["taskhour"], 5);
+    const idxNext = findCol(["fornexttask", "nexttask"], 6);
+    const idxRank = findCol(["currentrankinagency", "currentrank", "rank"], 7);
+    const idxDate = findCol(["taskdate", "date"], 8);
+    const idxUpdate = findCol(["lastupdatetime", "lastupdate"], 9);
+
+    const target = hostId.trim().toLowerCase();
+    for (let r = 1; r < grid.length; r++) {
+      const row = grid[r];
+      const uid = String(row[idxId] || "").trim();
+      if (uid.toLowerCase() === target) {
+        return {
+          hostName: String(row[idxName] || "").trim() || "Host",
+          userId: uid,
+          last6DayGifting: String(row[idxGift6] || "0").trim() || "0",
+          last6DayLiveTime: String(row[idxLive6] || "0:00:00").trim() || "0:00:00",
+          tomorrowTask: String(row[idxTask] || "---").trim() || "---",
+          taskHour: String(row[idxTaskHour] || "---").trim() || "---",
+          forNextTask: String(row[idxNext] || "0").trim() || "0",
+          currentRank: String(row[idxRank] || "").trim(),
+          taskDate: String(row[idxDate] || "").trim(),
+          lastUpdate: String(row[idxUpdate] || "").trim(),
+        };
+      }
+    }
+    return null;
+  }
+
+  function lookupTaskInBundledFallback(hostId: string): ParsedTaskRow | null {
+    try {
+      if (!fs.existsSync(FALLBACK_TASK_CSV_PATH)) return null;
+      const csvText = fs.readFileSync(FALLBACK_TASK_CSV_PATH, "utf8");
+      return lookupTaskInCsvText(csvText, hostId);
+    } catch {
+      return null;
+    }
+  }
+
+  app.get("/api/creator-dashboard", async (req, res) => {
+    const rawHostId = String(req.query.hostId || "").trim();
+    if (!rawHostId || !/^[a-zA-Z0-9_-]{1,32}$/.test(rawHostId)) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a valid numeric Host ID (User ID).",
+      });
+      return;
+    }
+
+    const forceRefresh = req.query.refresh === "1";
+    const db = ensureDatabase();
+    const configuredUrl = String(db.config.CREATOR_DASHBOARD_SOURCE_URL || "").trim();
+    const effectiveSource = configuredUrl || DEFAULT_CREATOR_DASHBOARD_URL;
+    const cacheKey = `${effectiveSource}::${rawHostId.toLowerCase()}`;
+    const now = Date.now();
+
+    const cached = creatorDashboardCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > now) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const formattedNow = new Date(now).toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "Asia/Kolkata",
+    });
+
+    try {
+      const safeAppsScriptUrl = validateAllowedAppsScriptUrl(effectiveSource);
+      let tomorrowTask: ParsedTaskRow | null = null;
+      let currentMonth: ParsedMonthlyRow[] = [];
+      let generatedAt = formattedNow;
+      let sourceKind: "live" | "fallback" = "live";
+
+      if (safeAppsScriptUrl) {
+        const upstreamRes = await fetch(
+          `${safeAppsScriptUrl}?userId=${encodeURIComponent(rawHostId)}`,
+          {
+            headers: { "User-Agent": "TeamUdanPortal/1.0" },
+            signal: AbortSignal.timeout(12000),
+          }
+        );
+        if (!upstreamRes.ok) {
+          throw new Error(`Dashboard service returned ${upstreamRes.status}`);
+        }
+        const json = (await upstreamRes.json()) as {
+          success?: boolean;
+          userId?: string;
+          task?: Record<string, unknown> | null;
+          monthly?: Record<string, unknown>[];
+          generatedAt?: string;
+          message?: string;
+        };
+
+        if (json.generatedAt) generatedAt = String(json.generatedAt);
+        if (json.task && typeof json.task === "object") {
+          tomorrowTask = {
+            hostName: String(json.task.hostName || "").trim() || "Host",
+            userId: String(json.task.userId || rawHostId).trim(),
+            last6DayGifting: String(json.task.last6DayGifting ?? "0").trim(),
+            last6DayLiveTime: String(json.task.last6DayLiveTime ?? "0:00:00").trim(),
+            tomorrowTask: String(json.task.tomorrowTask ?? "---").trim(),
+            taskHour: String(json.task.taskHour ?? "---").trim(),
+            forNextTask: String(json.task.forNextTask ?? "0").trim(),
+            currentRank: String(json.task.currentRank ?? "").trim(),
+            taskDate: String(json.task.taskDate ?? "").trim(),
+            lastUpdate: String(json.task.lastUpdate ?? "").trim(),
+          };
+        }
+        if (Array.isArray(json.monthly)) {
+          currentMonth = json.monthly.map((m) => {
+            const inrRaw = String(m.totalINREarned ?? "0").trim();
+            const ptsRaw = String(m.totalReceivedPoints ?? "0").trim();
+            return {
+              hostName: String(m.hostName || "").trim() || tomorrowTask?.hostName || "Host",
+              userId: String(m.userId || rawHostId).trim(),
+              totalLiveDuration: String(m.totalLiveDuration ?? "0:00:00").trim(),
+              totalGiftReceived: String(m.totalGiftReceived ?? "0").trim(),
+              totalGameTipsGuardian: String(m.totalGameTipsGuardian ?? "0").trim(),
+              totalPlatformReward: String(m.totalPlatformReward ?? "0").trim(),
+              totalReceivedPoints: ptsRaw,
+              totalINREarned: formatDisplayInr(inrRaw),
+              inrNumeric: parseNumericAmount(inrRaw),
+              pointsNumeric: parseNumericAmount(ptsRaw),
+              month: String(m.month || "Current Month").trim(),
+              tabName: "Current Month",
+              gid: "",
+              lastUpdate: String(m.lastUpdate || "").trim(),
+            };
+          });
+        }
+      } else {
+        // Support direct 2-tab Google Sheet URL if configured in Admin
+        const sheetIdMatch = effectiveSource.match(
+          /docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,80})/
+        );
+        if (!sheetIdMatch || !sheetIdMatch[1]) {
+          throw new Error("Invalid Creator Dashboard Google Sheet / Apps Script URL.");
+        }
+        const sheetId = sheetIdMatch[1];
+        const htmlRes = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/htmlview`, {
+          headers: { "User-Agent": "TeamUdanPortal/1.0" },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!htmlRes.ok) throw new Error(`Unable to open dashboard sheet (${htmlRes.status})`);
+        const html = await htmlRes.text();
+        const tabRegex = /items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]+",\s*gid:\s*"(\d+)"/g;
+        const foundTabs: { name: string; gid: string }[] = [];
+        let m: RegExpExecArray | null;
+        while ((m = tabRegex.exec(html)) !== null) {
+          foundTabs.push({ name: m[1], gid: m[2] });
+        }
+        if (foundTabs[0]) {
+          const t1Res = await fetch(
+            `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${foundTabs[0].gid}`,
+            { signal: AbortSignal.timeout(12000) }
+          );
+          if (t1Res.ok) {
+            tomorrowTask = lookupTaskInCsvText(await t1Res.text(), rawHostId);
+          }
+        }
+        if (foundTabs[1]) {
+          const t2Res = await fetch(
+            `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${foundTabs[1].gid}`,
+            { signal: AbortSignal.timeout(12000) }
+          );
+          if (t2Res.ok) {
+            const tabObj: CachedSheetTab = {
+              name: foundTabs[1].name,
+              label: foundTabs[1].name,
+              gid: foundTabs[1].gid,
+              year: new Date().getFullYear(),
+              month: new Date().getMonth() + 1,
+            };
+            const rows = mapCsvToMonthlyRows(await t2Res.text(), tabObj);
+            currentMonth = rows.filter(
+              (r) => r.userId.toLowerCase() === rawHostId.toLowerCase()
+            );
+          }
+        }
+      }
+
+      const found = Boolean(tomorrowTask || currentMonth.length > 0);
+      const hostName =
+        tomorrowTask?.hostName || currentMonth[0]?.hostName || "";
+
+      const payload = {
+        success: true,
+        found,
+        hostId: rawHostId,
+        hostName,
+        tomorrowTask,
+        currentMonth,
+        generatedAt,
+        source: sourceKind,
+        message: found ? undefined : `No active dashboard record found for Host ID ${rawHostId}.`,
+      };
+      creatorDashboardCache.set(cacheKey, { expiresAt: now + 45_000, payload });
+      res.json(payload);
+    } catch {
+      const fallbackTask = lookupTaskInBundledFallback(rawHostId);
+      const found = Boolean(fallbackTask);
+      res.json({
+        success: true,
+        found,
+        hostId: rawHostId,
+        hostName: fallbackTask?.hostName || "",
+        tomorrowTask: fallbackTask,
+        currentMonth: [],
+        generatedAt: formattedNow,
+        source: "fallback",
+        message: found
+          ? "Showing cached task snapshot while live data reconnects."
+          : `No active dashboard record found for Host ID ${rawHostId}.`,
+      });
+    }
+  });
+
+  app.get("/api/creator-records/tabs", async (req, res) => {
+    const forceRefresh = req.query.refresh === "1";
+    const db = ensureDatabase();
+    const sheetId = extractStrictGoogleSheetId(
+      db.config.PREVIOUS_RECORDS_SHEET_URL,
+      DEFAULT_PREVIOUS_RECORDS_SHEET_ID
+    );
+    try {
+      const discovered = await discoverMonthlySheetTabs(sheetId, forceRefresh);
+      res.json({
+        success: true,
+        sheetId,
+        tabs: discovered.tabs,
+        totalTabsInSheet: discovered.totalTabsInSheet,
+        syncedAt: discovered.syncedAt,
+      });
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : "Unable to load monthly records right now.",
+      });
+    }
+  });
+
+  app.get("/api/creator-records", async (req, res) => {
+    const rawHostId = String(req.query.hostId || "").trim();
+    const rawGid = String(req.query.gid || "all").trim();
+    const forceRefresh = req.query.refresh === "1";
+
+    if (!rawHostId || !/^[a-zA-Z0-9_-]{1,32}$/.test(rawHostId)) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a valid Host ID (User ID) to check previous records.",
+      });
+      return;
+    }
+
+    if (rawGid !== "all" && !/^\d{1,15}$/.test(rawGid)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid month tab identifier.",
+      });
+      return;
+    }
+
+    const db = ensureDatabase();
+    const sheetId = extractStrictGoogleSheetId(
+      db.config.PREVIOUS_RECORDS_SHEET_URL,
+      DEFAULT_PREVIOUS_RECORDS_SHEET_ID
+    );
+
+    try {
+      const discovered = await discoverMonthlySheetTabs(sheetId, forceRefresh);
+      const targetTabs =
+        rawGid === "all"
+          ? discovered.tabs
+          : discovered.tabs.filter((t) => t.gid === rawGid);
+
+      if (targetTabs.length === 0) {
+        res.status(404).json({
+          success: false,
+          message: "Selected month record was not found.",
+        });
+        return;
+      }
+
+      const targetIdLower = rawHostId.toLowerCase();
+      const matchedRecords: ParsedMonthlyRow[] = [];
+
+      // Fetch tabs in controlled parallel batches of 5 for fast response & polite upstream load
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < targetTabs.length; i += BATCH_SIZE) {
+        const batch = targetTabs.slice(i, i + BATCH_SIZE);
+        const batchResults = await Promise.allSettled(
+          batch.map((tab) => fetchMonthlyTabRows(sheetId, tab, forceRefresh))
+        );
+        for (const result of batchResults) {
+          if (result.status !== "fulfilled") continue;
+          for (const row of result.value) {
+            if (row.userId.toLowerCase() === targetIdLower) {
+              matchedRecords.push(row);
+            }
+          }
+        }
+      }
+
+      const totalInrNumeric = matchedRecords.reduce((acc, r) => acc + r.inrNumeric, 0);
+      const totalPointsNumeric = matchedRecords.reduce((acc, r) => acc + r.pointsNumeric, 0);
+      const hostName = matchedRecords[0]?.hostName || "";
+
+      res.json({
+        success: true,
+        found: matchedRecords.length > 0,
+        hostId: rawHostId,
+        hostName,
+        selectedGid: rawGid,
+        tabs: discovered.tabs,
+        records: matchedRecords,
+        summary: {
+          monthsCount: matchedRecords.length,
+          totalInrNumeric,
+          totalPointsNumeric,
+          latestMonth: matchedRecords[0]?.month || "",
+        },
+        syncedAt: discovered.syncedAt,
+        message:
+          matchedRecords.length > 0
+            ? undefined
+            : `No earning records found for Host ID ${rawHostId} in ${
+                rawGid === "all" ? "October 2025 – Present" : targetTabs[0].label
+              }.`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        success: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : "Could not load monthly records right now.",
+      });
+    }
   });
 
   // Serve optimized static WebP images with 1-year immutable browser caching in BOTH dev and production

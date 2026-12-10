@@ -127,7 +127,7 @@ export function CreatorFeedbackSection({
     >
       <div className="mb-6">
         <p className="text-xs font-semibold tracking-wide text-[#9D2B48] dark:text-[#E5B869]">
-          Direct to Management &amp; Live Sheet · Creator Voice
+          Direct to Management · Creator Voice
         </p>
         <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-stone-950 dark:text-stone-50 sm:text-3xl">
           {title}
@@ -331,7 +331,7 @@ export function CreatorFeedbackSection({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <p className="inline-flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-400">
               <MessageSquarePlus className="h-3.5 w-3.5 text-[#9D2B48] dark:text-[#E5B869]" />
-              <span>Logged directly into Admin Inbox &amp; synced to Google Sheet.</span>
+              <span>Sent directly to Team Udan Management.</span>
             </p>
 
             <motion.button
@@ -355,7 +355,7 @@ export function CreatorFeedbackSection({
                   <span>Thank you! Your feedback has been recorded.</span>
                 </div>
                 <span className="font-mono-tabular text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  {receipt.feedback_id} · {receipt.sheet_synced ? "Synced to Google Sheet" : "Saved in Admin Inbox"}
+                  {receipt.feedback_id} · Received
                 </span>
               </div>
               <p className="mt-1.5 text-xs text-slate-700 dark:text-slate-300">

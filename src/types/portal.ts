@@ -39,6 +39,8 @@ export interface PortalConfig {
   SHOW_SUPPORT: "YES" | "NO";
   GOOGLE_SHEET_ID?: string;
   GOOGLE_SHEET_WEBHOOK_URL?: string;
+  CREATOR_DASHBOARD_SOURCE_URL?: string;
+  PREVIOUS_RECORDS_SHEET_URL?: string;
   DEFAULT_LANG: LanguageCode;
   [key: string]: string | undefined;
 }
@@ -219,4 +221,72 @@ export interface StoredPortalDatabase {
   translations: TranslationsMap;
   slotData?: SlotDatabaseSlice;
   sheetSyncSnapshot?: SheetSyncSnapshot;
+}
+
+export interface CreatorTaskRecord {
+  hostName: string;
+  userId: string;
+  last6DayGifting: string;
+  last6DayLiveTime: string;
+  tomorrowTask: string;
+  taskHour: string;
+  forNextTask: string;
+  currentRank: string;
+  taskDate: string;
+  lastUpdate: string;
+}
+
+export interface CreatorMonthlyRecord {
+  hostName: string;
+  userId: string;
+  totalLiveDuration: string;
+  totalGiftReceived: string;
+  totalGameTipsGuardian: string;
+  totalPlatformReward: string;
+  totalReceivedPoints: string;
+  totalINREarned: string;
+  inrNumeric: number;
+  pointsNumeric: number;
+  month: string;
+  tabName?: string;
+  gid?: string;
+  lastUpdate: string;
+}
+
+export interface CreatorDashboardResponse {
+  success: boolean;
+  found: boolean;
+  hostId: string;
+  hostName: string;
+  tomorrowTask: CreatorTaskRecord | null;
+  currentMonth: CreatorMonthlyRecord[];
+  generatedAt: string;
+  source: "live" | "fallback";
+  message?: string;
+}
+
+export interface PreviousRecordTab {
+  name: string;
+  label: string;
+  gid: string;
+  year: number;
+  month: number;
+}
+
+export interface PreviousRecordsResponse {
+  success: boolean;
+  found: boolean;
+  hostId: string;
+  hostName: string;
+  selectedGid: string;
+  tabs: PreviousRecordTab[];
+  records: CreatorMonthlyRecord[];
+  summary: {
+    monthsCount: number;
+    totalInrNumeric: number;
+    totalPointsNumeric: number;
+    latestMonth: string;
+  };
+  syncedAt: string;
+  message?: string;
 }

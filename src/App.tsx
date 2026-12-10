@@ -13,16 +13,18 @@ import {
   EyeOff,
   FileSignature,
   Gauge,
+  Globe,
   GraduationCap,
-  Headphones,
+  History,
   Images,
   KeyRound,
   Lock,
   Moon,
-  Play,
+  MoreVertical,
   Radio,
   Shield,
-  ShieldCheck,
+  Smartphone,
+  Sparkles,
   Sun,
   Target,
   Trophy,
@@ -34,13 +36,14 @@ import {
 import { AdminDashboardModal } from "./components/AdminDashboardModal";
 import { CertificateModal } from "./components/CertificateModal";
 import { CreatorFeedbackSection } from "./components/CreatorFeedbackSection";
+import { CreatorPortalHub, type CreatorHubMode } from "./components/CreatorPortalHub";
 import { HeroBroadcastCarousel } from "./components/HeroBroadcastCarousel";
+import { HostTrainingCenterView } from "./components/HostTrainingCenterView";
 import { HubPreviewModal, type HubModalKind } from "./components/HubPreviewModal";
 import { NocPortalSection } from "./components/NocPortalSection";
 import {
   OfflineIndicator,
   PWAInstallBanner,
-  PWAInstallHeaderButton,
 } from "./components/PWAInstallUI";
 import { SlotArcadeView } from "./components/SlotArcadeView";
 import { SlotSymbolGraphic } from "./components/SlotArtwork";
@@ -51,7 +54,7 @@ import {
   CREATOR_ACADEMY_IMAGE,
   createDefaultPortalDatabase,
 } from "./data/defaults";
-import { useStudioNotifications } from "./hooks/usePWAInstall";
+import { usePWAInstall } from "./hooks/usePWAInstall";
 import {
   adminLoginRequest,
   adminLogoutRequest,
@@ -186,7 +189,8 @@ function buildFallbackPublicData(): PublicPortalData {
 
 export default function App() {
   const prefersReducedMotion = useReducedMotion();
-  const { notify: sendStudioNotification } = useStudioNotifications();
+  const { isInstallable: pwaInstallable, isInstalled: pwaInstalled, install: triggerPwaInstall } =
+    usePWAInstall();
 
   const [portalData, setPortalData] = useState<PublicPortalData>(() => {
     const base = buildFallbackPublicData();
@@ -240,6 +244,11 @@ export default function App() {
   const [openNewsModal, setOpenNewsModal] = useState<NewsItem | null>(null);
   const [openFaqId, setOpenFaqId] = useState<string>("faq_1");
   const [hubModalKind, setHubModalKind] = useState<HubModalKind>(null);
+  const [creatorHubOpen, setCreatorHubOpen] = useState(false);
+  const [creatorHubMode, setCreatorHubMode] = useState<CreatorHubMode>("dashboard");
+  const [trainingOpen, setTrainingOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const [arcadeOpen, setArcadeOpen] = useState(false);
   const [activeCertificate, setActiveCertificate] = useState<NocRequestRecord | null>(null);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
@@ -290,6 +299,25 @@ export default function App() {
     const timer = window.setTimeout(() => setToastMessage(""), 3000);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
+
+  // Close 3-dot header menu on outside click or Escape key
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(event.target as Node)) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setHeaderMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [headerMenuOpen]);
 
   // Reset logo fallback flag whenever Admin updates LOGO_URL
   useEffect(() => {
@@ -602,12 +630,47 @@ export default function App() {
 
   const currentNews = portalData.news[activeNewsIdx] || portalData.news[0];
   const heroDownloadLink = classifyPortalLink(cfg.DOWNLOAD_URL);
-  const supportAcademyLink = classifyPortalLink(cfg.SUPPORT_URL);
   const galleryActionLink = classifyPortalLink(cfg.GALLERY_URL || "#gallerySection");
-  const primaryDashboardLink = classifyPortalLink(
-    portalData.buttons[0]?.url || "https://livedatahost.netlify.app/"
-  );
   const openNewsLink = openNewsModal ? classifyPortalLink(openNewsModal.link) : null;
+
+  // Filter out legacy external Creator Dashboard, Previous Record & old Host Training Center cards now built directly into the portal
+  const filteredHubButtons = useMemo(() => {
+    return portalData.buttons.filter((btn) => {
+      const urlLower = String(btn.url || "").toLowerCase();
+      const titleLower = String(btn.title_en || "").toLowerCase().trim();
+      if (
+        urlLower.includes("livedatahost.netlify.app") ||
+        urlLower.includes("hostincomehistory.netlify.app") ||
+        urlLower.includes("sites.google.com/view/guidance280")
+      ) {
+        return false;
+      }
+      if (
+        titleLower === "creator dashboard" ||
+        titleLower === "current month record" ||
+        titleLower === "previous month records" ||
+        titleLower === "previous records" ||
+        titleLower === "host training center" ||
+        titleLower === "creator training center"
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [portalData.buttons]);
+
+  const openCreatorHub = useCallback((targetMode: CreatorHubMode) => {
+    setCreatorHubMode(targetMode);
+    setHeaderMenuOpen(false);
+    setTrainingOpen(false);
+    setCreatorHubOpen(true);
+  }, []);
+
+  const openTrainingCenter = useCallback(() => {
+    setHeaderMenuOpen(false);
+    setCreatorHubOpen(false);
+    setTrainingOpen(true);
+  }, []);
 
   const heroMetrics = useMemo(
     () => [
@@ -635,31 +698,37 @@ export default function App() {
         <div className="studio-orb-3 absolute bottom-[-120px] left-1/3 h-[430px] w-[430px] rounded-full bg-gradient-to-tr from-[#F2E2CC]/55 via-[#FAF2E8]/40 to-transparent blur-[115px] dark:from-amber-400/8 dark:to-transparent" />
       </div>
 
-      {/* SUBTLY ANIMATED LUXURY GLASSMORPHISM HEADER */}
+      {/* COMPACT, BOLD ANIMATED HEADER WITH 3-DOT UTILITY MENU */}
       <motion.header
-        initial={prefersReducedMotion ? false : { y: -14, opacity: 0 }}
+        initial={prefersReducedMotion ? false : { y: -12, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
         className={`sticky top-0 z-30 border-b transition-all duration-300 ${
           headerElevated
-            ? "border-[#DFCBB3]/90 bg-[#FFFDF9]/90 shadow-[0_10px_30px_-20px_rgba(120,78,42,0.28)] backdrop-blur-xl dark:border-white/12 dark:bg-[#16141A]/92"
-            : "border-[#EAE0D2]/75 bg-[#FFFDF9]/76 backdrop-blur-lg dark:border-white/8 dark:bg-[#16141A]/80"
+            ? "border-[#DFCBB3]/90 bg-[#FFFDF9]/94 shadow-[0_10px_28px_-20px_rgba(120,78,42,0.28)] backdrop-blur-xl dark:border-white/12 dark:bg-[#16141A]/94"
+            : "border-[#EAE0D2]/75 bg-[#FFFDF9]/82 backdrop-blur-lg dark:border-white/8 dark:bg-[#16141A]/84"
         }`}
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5 sm:px-6">
-          {/* Zone 1: Single-line Brand Wordmark */}
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
+          {/* Bold Animated TEAM UDAN Brand Wordmark */}
           <motion.a
-            whileHover={{ scale: 1.015 }}
+            whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.98 }}
             href="#"
             onClick={(e) => {
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
-            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-stone-950 focus-visible:outline-none dark:text-white"
+            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap focus-visible:outline-none"
           >
             {cfg.LOGO_TYPE === "IMAGE" && cfg.LOGO_URL && !logoImgFailed ? (
-              <img
+              <motion.img
+                animate={prefersReducedMotion ? undefined : { rotate: [0, 3, -3, 0] }}
+                transition={
+                  prefersReducedMotion
+                    ? undefined
+                    : { duration: 6, repeat: Infinity, ease: "easeInOut" }
+                }
                 src={cfg.LOGO_URL || BRAND_EMBLEM_IMAGE}
                 alt={cfg.AGENCY_NAME}
                 referrerPolicy="no-referrer"
@@ -668,28 +737,62 @@ export default function App() {
                 width={32}
                 height={32}
                 onError={() => setLogoImgFailed(true)}
-                className="h-8 w-8 rounded-lg border border-[#D7A34D]/60 object-cover shadow-xs"
+                className="h-8 w-8 rounded-lg border border-[#D7A34D]/75 object-cover shadow-xs"
               />
             ) : (
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#881337] to-[#C8923E] text-white">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#881337] to-[#C8923E] text-white shadow-xs">
                 <Radio className="h-4 w-4" />
               </span>
             )}
-            <span className="font-display text-lg font-extrabold tracking-tight">
+            <span className="brand-animated-text font-display text-xl font-black tracking-tight uppercase sm:text-2xl">
               {cfg.AGENCY_NAME || "TEAM UDAN"}
             </span>
           </motion.a>
 
-          {/* Zone 2: 5 Concise Single-Line Nav Links with Smooth Animated Underlines */}
+          {/* Compact Single-Line Primary Navigation */}
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-7 text-sm font-medium text-stone-700 dark:text-stone-300 lg:flex"
+            className="hidden items-center gap-6 text-[13px] font-bold text-stone-700 dark:text-stone-200 lg:flex"
           >
+            <button
+              type="button"
+              onClick={() => openCreatorHub("dashboard")}
+              className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-300"
+            >
+              <span>Dashboard</span>
+              <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#9F1239] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCreatorHub("records")}
+              className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-300"
+            >
+              <span>Previous Records</span>
+              <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#9F1239] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
+            </button>
+
+            <button
+              type="button"
+              onClick={openTrainingCenter}
+              className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-300"
+            >
+              <span>Training</span>
+              <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#0F766E] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setArcadeOpen(true)}
+              className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-300"
+            >
+              <span>3D Slot</span>
+              <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#9F1239] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
+            </button>
+
             {[
-              { href: "#hubSection", label: "Command Hub" },
-              { href: "#gallerySection", label: "Gallery" },
               { href: "#nocSection", label: "NOC Policy" },
-              { href: "#feedbackSection", label: "Feedback" },
+              { href: "#gallerySection", label: "Gallery" },
               { href: "#faqSection", label: "FAQ" },
             ].map((item) => (
               <a
@@ -699,54 +802,207 @@ export default function App() {
                   e.preventDefault();
                   smoothJumpToSection(item.href);
                 }}
-                className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-200"
+                className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-300"
               >
                 <span>{item.label}</span>
-                <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[1.5px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#9F1239] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
+                <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#9F1239] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
               </a>
             ))}
           </nav>
 
-          {/* Zone 3: PWA Install + Theme Toggle + Sleek Admin Action */}
-          <div className="flex shrink-0 items-center gap-2">
-            <PWAInstallHeaderButton
-              agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
-              onToast={showToast}
-            />
-
+          {/* Compact 3-Dot Utility Menu */}
+          <div ref={headerMenuRef} className="relative flex shrink-0 items-center">
             <motion.button
-              whileHover={{ y: -1.5, scale: 1.02 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.95 }}
               type="button"
-              onClick={handleToggleTheme}
-              aria-label={theme === "dark" ? "Switch to pearl light theme" : "Switch to dark theme"}
-              aria-pressed={theme === "dark"}
-              title={theme === "dark" ? "Switch to Pearl Light Mode" : "Switch to Dark Mode"}
-              className="btn-luxury-glass inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] whitespace-nowrap"
+              onClick={() => setHeaderMenuOpen((v) => !v)}
+              aria-label="Open portal options menu"
+              aria-haspopup="menu"
+              aria-expanded={headerMenuOpen}
+              className="btn-luxury-glass inline-flex h-9 w-9 items-center justify-center rounded-xl text-stone-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] dark:text-stone-100"
             >
-              {theme === "dark" ? (
-                <>
-                  <Sun className="h-3.5 w-3.5 text-amber-300" />
-                  <span className="hidden sm:inline">Pearl</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="h-3.5 w-3.5 text-[#9F1239]" />
-                  <span className="hidden sm:inline">Dark</span>
-                </>
+              <MoreVertical className="h-4 w-4" />
+            </motion.button>
+
+            <AnimatePresence>
+              {headerMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  role="menu"
+                  aria-label="Portal settings and navigation"
+                  className="absolute top-11 right-0 z-50 w-64 origin-top-right overflow-hidden rounded-2xl border border-[#E2D3BE] bg-[#FFFDF9]/98 p-2.5 shadow-[0_24px_56px_-18px_rgba(68,40,18,0.34)] backdrop-blur-xl dark:border-white/14 dark:bg-[#191620]/98 dark:shadow-2xl"
+                >
+                  {/* Mobile Quick Navigation */}
+                  <div className="mb-2 border-b border-[#EFE3D2] pb-2 dark:border-white/10 lg:hidden">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openCreatorHub("dashboard")}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <Gauge className="h-4 w-4 text-[#9F1239] dark:text-rose-400" />
+                      <span>Creator Dashboard</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openCreatorHub("records")}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <History className="h-4 w-4 text-[#A16E24] dark:text-amber-300" />
+                      <span>Previous Records</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={openTrainingCenter}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <GraduationCap className="h-4 w-4 text-teal-600 dark:text-teal-300" />
+                      <span>Host Training Center</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setArcadeOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-300" />
+                      <span>Play 3D Royal Slot</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        smoothJumpToSection("#nocSection");
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <FileSignature className="h-4 w-4 text-stone-500 dark:text-stone-400" />
+                      <span>NOC Policy</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        smoothJumpToSection("#gallerySection");
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <Images className="h-4 w-4 text-stone-500 dark:text-stone-400" />
+                      <span>Gallery</span>
+                    </button>
+                  </div>
+
+                  {/* Theme Switcher */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleToggleTheme();
+                      setHeaderMenuOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-xs font-bold text-stone-800 transition-colors hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {theme === "dark" ? (
+                        <Sun className="h-4 w-4 text-amber-400" />
+                      ) : (
+                        <Moon className="h-4 w-4 text-[#9F1239]" />
+                      )}
+                      <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+                    </span>
+                    <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-extrabold text-stone-600 dark:bg-white/10 dark:text-stone-300">
+                      {theme === "dark" ? "DARK" : "LIGHT"}
+                    </span>
+                  </button>
+
+                  {/* Language Switcher */}
+                  <div className="mt-1 rounded-xl px-2.5 py-2">
+                    <div className="mb-1.5 flex items-center gap-2 text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>Language</span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Language selection"
+                      className="grid grid-cols-3 gap-1 rounded-xl border border-[#E6D9C6] bg-[#FAF4EC] p-1 dark:border-white/10 dark:bg-[#121017]"
+                    >
+                      {(
+                        [
+                          { code: "en", label: "EN" },
+                          { code: "hi", label: "हिंदी" },
+                          { code: "hinglish", label: "Hinglish" },
+                        ] as const
+                      ).map((item) => (
+                        <button
+                          key={item.code}
+                          type="button"
+                          onClick={() => {
+                            handleLanguageChange(item.code);
+                            setHeaderMenuOpen(false);
+                          }}
+                          className={`rounded-lg py-1.5 text-[11px] font-extrabold transition-colors ${
+                            lang === item.code
+                              ? "bg-[#9F1239] text-white shadow-xs"
+                              : "text-stone-600 hover:text-stone-950 dark:text-stone-400 dark:hover:text-white"
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* PWA Install Option */}
+                  {!pwaInstalled && pwaInstallable && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setHeaderMenuOpen(false);
+                        const ok = await triggerPwaInstall();
+                        if (ok) {
+                          showToast(`${cfg.AGENCY_NAME || "TEAM UDAN"} installed on your device`);
+                        }
+                      }}
+                      className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-xs font-bold text-stone-800 transition-colors hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <Smartphone className="h-4 w-4 text-[#A16E24] dark:text-amber-300" />
+                      <span>Install App</span>
+                    </button>
+                  )}
+
+                  {/* Admin Control Entry */}
+                  <div className="mt-2 border-t border-[#EFE3D2] pt-2 dark:border-white/10">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        handleOpenAdminEntry();
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl bg-stone-900 px-3 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-stone-800 dark:bg-white dark:text-stone-950 dark:hover:bg-stone-200"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Shield className="h-4 w-4" />
+                        <span>{adminToken ? "Open Admin Panel" : "Admin Login"}</span>
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 opacity-75" />
+                    </button>
+                  </div>
+                </motion.div>
               )}
-            </motion.button>
-
-            <motion.button
-              whileHover={{ y: -1.5, scale: 1.02 }}
-              whileTap={{ scale: 0.96 }}
-              type="button"
-              onClick={handleOpenAdminEntry}
-              className="btn-shimmer btn-luxury-ink inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              <span>Admin</span>
-            </motion.button>
+            </AnimatePresence>
           </div>
         </div>
         {/* Subtle Animated Champagne Shimmer Hairline */}
@@ -758,49 +1014,7 @@ export default function App() {
       {/* MAIN PORTAL CONTENT */}
       <main className="relative z-10 mx-auto max-w-6xl px-5 pb-24 sm:px-6">
         {/* HERO BROADCAST STAGE */}
-        <section className="pt-8 sm:pt-11">
-          {/* Utility Row: Clean Unboxed Agency Metadata + Interactive Language Switcher */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-rose-200/60 pb-4 dark:border-white/8">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400">
-              <span className="font-semibold text-rose-700 dark:text-rose-400">
-                {tr("brand_sub")}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>Official Poppo Live Partner</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-tabular font-semibold text-amber-800 dark:text-amber-300">
-                Agency ID {cfg.AGENCY_ID || "2931185"}
-              </span>
-            </div>
-
-            <div
-              role="group"
-              aria-label="Language selection"
-              className="inline-flex items-center rounded-xl border border-rose-200/75 bg-white/85 p-1 shadow-xs backdrop-blur-md dark:border-white/10 dark:bg-[#171826]"
-            >
-              {(
-                [
-                  { code: "en", label: "EN" },
-                  { code: "hi", label: "हिंदी" },
-                  { code: "hinglish", label: "Hinglish" },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => handleLanguageChange(item.code)}
-                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    lang === item.code
-                      ? "bg-gradient-to-r from-rose-600 to-rose-500 text-white shadow-xs"
-                      : "text-slate-600 hover:text-slate-950 dark:text-slate-400 dark:hover:text-white"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
+        <section className="pt-6 sm:pt-9">
           <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
             {/* Hero Text Column with Subtle Floating Motion */}
             <motion.div
@@ -826,97 +1040,125 @@ export default function App() {
               }
               className="flex flex-col justify-center lg:col-span-6"
             >
-              <h1 className="font-display text-balance-headline text-4xl font-extrabold leading-[1.08] tracking-tight text-slate-950 dark:text-white sm:text-5xl lg:text-[3.35rem]">
+              <h1 className="font-display text-balance-headline text-4xl font-extrabold leading-[1.08] tracking-tight text-slate-950 dark:text-white sm:text-5xl lg:text-[3.25rem]">
                 {tr("hero_headline")}
               </h1>
 
-              <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-700 dark:text-slate-300">
                 {tr("hero_sub")}
               </p>
 
-              {/* Sleek Luxury Primary Action Buttons */}
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                {/* Special Highlighted Built-In 3D Slot Game Launch Button */}
+              {/* Cleanly Mapped Primary Portal App Launchers (Full-Screen Pages) */}
+              <div className="mt-7 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <motion.button
+                  whileHover={{ y: -2, scale: 1.015 }}
+                  whileTap={{ scale: 0.975 }}
+                  transition={{ duration: 0.16 }}
+                  type="button"
+                  onClick={() => openCreatorHub("dashboard")}
+                  className="btn-shimmer btn-luxury-primary flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-extrabold text-white shadow-sm whitespace-nowrap"
+                >
+                  <Gauge className="h-4 w-4 shrink-0" />
+                  <span>Creator Dashboard</span>
+                </motion.button>
+
+                <motion.button
+                  whileHover={{ y: -2, scale: 1.015 }}
+                  whileTap={{ scale: 0.975 }}
+                  transition={{ duration: 0.16 }}
+                  type="button"
+                  onClick={() => openCreatorHub("records")}
+                  className="btn-shimmer btn-luxury-gold flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-extrabold whitespace-nowrap"
+                >
+                  <History className="h-4 w-4 shrink-0" />
+                  <span>Previous Records</span>
+                </motion.button>
+
                 <motion.button
                   whileHover={{ y: -2.5, scale: 1.02 }}
                   whileTap={{ scale: 0.975 }}
                   transition={{ duration: 0.16 }}
                   type="button"
-                  onClick={() => setArcadeOpen(true)}
-                  className="btn-shimmer group relative inline-flex items-center justify-center gap-2.5 overflow-hidden rounded-xl border-2 border-[#E2B257] bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-5 py-3 text-sm font-extrabold text-[#FFFDF8] shadow-[0_16px_34px_-12px_rgba(157,43,72,0.58)] ring-2 ring-[#E5B869]/35 whitespace-nowrap"
+                  onClick={openTrainingCenter}
+                  className="btn-shimmer btn-training-animated group flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-extrabold whitespace-nowrap"
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#FFF9EB]/95 p-0.5 shadow-xs">
-                    <SlotSymbolGraphic symbol="crown" size="sm" />
-                  </span>
-                  <span>Play 3D Royal Slot</span>
-                  <span className="rounded-md bg-[#FFF7DF] px-2 py-0.5 text-[10px] font-black tracking-wide text-[#7E1D37] uppercase">
-                    Free · 1L Daily
-                  </span>
+                  <motion.span
+                    animate={
+                      prefersReducedMotion
+                        ? undefined
+                        : { y: [0, -2, 0], rotate: [0, -7, 6, 0] }
+                    }
+                    transition={
+                      prefersReducedMotion
+                        ? undefined
+                        : { duration: 3.2, repeat: Infinity, ease: "easeInOut" }
+                    }
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/18 ring-1 ring-amber-200/50 backdrop-blur-xs"
+                  >
+                    <GraduationCap className="h-3.5 w-3.5 text-[#FEF3C7]" />
+                  </motion.span>
+                  <span>Host Training Center</span>
+                  <motion.span
+                    animate={
+                      prefersReducedMotion
+                        ? undefined
+                        : { scale: [1, 1.25, 1], opacity: [0.75, 1, 0.75] }
+                    }
+                    transition={
+                      prefersReducedMotion
+                        ? undefined
+                        : { duration: 2.2, repeat: Infinity, ease: "easeInOut" }
+                    }
+                    className="shrink-0 text-[#FDE68A]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </motion.span>
                 </motion.button>
 
+                <motion.button
+                  whileHover={{ y: -2, scale: 1.015 }}
+                  whileTap={{ scale: 0.975 }}
+                  transition={{ duration: 0.16 }}
+                  type="button"
+                  onClick={() => setArcadeOpen(true)}
+                  className="btn-shimmer flex items-center justify-center gap-2 rounded-xl border border-[#E2B257] bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-4 py-3.5 text-sm font-extrabold text-[#FFFDF8] shadow-[0_14px_30px_-12px_rgba(157,43,72,0.52)] whitespace-nowrap"
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#FFF9EB]/95 p-0.5">
+                    <SlotSymbolGraphic symbol="crown" size="sm" />
+                  </span>
+                  <span>Play 3D Slot</span>
+                </motion.button>
+              </div>
+
+              {/* Clean Compact Utility Links Row */}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 {cfg.SHOW_DOWNLOAD !== "NO" && heroDownloadLink.kind !== "empty" && (
                   <motion.a
-                    whileHover={{ y: -2, scale: 1.015 }}
-                    whileTap={{ scale: 0.975 }}
-                    transition={{ duration: 0.16 }}
+                    whileHover={{ y: -1.5, scale: 1.01 }}
+                    whileTap={{ scale: 0.97 }}
                     href={heroDownloadLink.href}
                     target={heroDownloadLink.kind === "external" ? "_blank" : undefined}
                     rel={heroDownloadLink.kind === "external" ? "noopener noreferrer" : undefined}
-                    className="btn-shimmer btn-luxury-primary group inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-sm font-bold whitespace-nowrap"
+                    className="btn-luxury-glass inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
                   >
-                    <Download className="h-4 w-4 transition-transform duration-200 group-hover:-translate-y-0.5" />
+                    <Download className="h-3.5 w-3.5 text-[#9F1239] dark:text-rose-400" />
                     <span>{tr("btn_download")}</span>
                   </motion.a>
                 )}
 
-                {primaryDashboardLink.kind === "external" && (
-                  <motion.a
-                    whileHover={{ y: -2, scale: 1.015 }}
-                    whileTap={{ scale: 0.975 }}
-                    transition={{ duration: 0.16 }}
-                    href={primaryDashboardLink.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-shimmer btn-luxury-gold group inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-bold whitespace-nowrap"
-                  >
-                    <Gauge className="h-4 w-4" />
-                    <span>Creator Dashboard</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                  </motion.a>
-                )}
-
                 <motion.a
-                  whileHover={{ y: -2, scale: 1.015 }}
-                  whileTap={{ scale: 0.975 }}
-                  transition={{ duration: 0.16 }}
+                  whileHover={{ y: -1.5, scale: 1.01 }}
+                  whileTap={{ scale: 0.97 }}
                   href="#nocSection"
                   onClick={(e) => {
                     e.preventDefault();
                     smoothJumpToSection("#nocSection");
                   }}
-                  className="btn-shimmer btn-luxury-glass inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-semibold whitespace-nowrap"
+                  className="btn-luxury-glass inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
                 >
-                  <FileSignature className="h-4 w-4 text-[#9F1239] dark:text-rose-400" />
+                  <FileSignature className="h-3.5 w-3.5 text-[#9F1239] dark:text-rose-400" />
                   <span>{tr("btn_noc_jump")}</span>
                 </motion.a>
-              </div>
-
-              {/* Sleek Secondary Portal Action Strip (Support & Dynamic Gallery) */}
-              <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
-                {supportAcademyLink.kind !== "empty" && (
-                  <motion.a
-                    whileHover={{ y: -1.5, scale: 1.01 }}
-                    whileTap={{ scale: 0.97 }}
-                    href={supportAcademyLink.href}
-                    target={supportAcademyLink.kind === "external" ? "_blank" : undefined}
-                    rel={supportAcademyLink.kind === "external" ? "noopener noreferrer" : undefined}
-                    className="btn-luxury-glass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap"
-                  >
-                    <Headphones className="h-3.5 w-3.5 text-[#A16E24] dark:text-amber-300" />
-                    <span>Host Training &amp; Support</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-stone-400" />
-                  </motion.a>
-                )}
 
                 {galleryActionLink.kind === "external" ? (
                   <motion.a
@@ -925,11 +1167,11 @@ export default function App() {
                     href={galleryActionLink.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn-luxury-glass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap"
+                    className="btn-luxury-glass inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
                   >
                     <Images className="h-3.5 w-3.5 text-[#9F1239] dark:text-rose-400" />
-                    <span>Studio Gallery</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-stone-400" />
+                    <span>Gallery</span>
+                    <ArrowUpRight className="h-3 w-3 text-stone-400" />
                   </motion.a>
                 ) : (
                   <motion.button
@@ -937,11 +1179,10 @@ export default function App() {
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={() => smoothJumpToSection(galleryActionLink.href || "#gallerySection")}
-                    className="btn-luxury-glass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap"
+                    className="btn-luxury-glass inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
                   >
                     <Images className="h-3.5 w-3.5 text-[#9F1239] dark:text-rose-400" />
-                    <span>Studio Gallery</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-stone-400" />
+                    <span>Gallery</span>
                   </motion.button>
                 )}
               </div>
@@ -1029,126 +1270,87 @@ export default function App() {
           </section>
         )}
 
-        {/* CREATOR COMMAND HUB */}
-        <motion.section
-          id="hubSection"
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.12 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-          className="scroll-mt-24 pt-14"
-        >
-          <div className="mb-6">
-            <p className="text-xs font-semibold text-rose-700 dark:text-rose-400">
-              Live Operations · Quick Access
-            </p>
-            <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-slate-950 dark:text-white sm:text-3xl">
-              {tr("sec_quick")}
-            </h2>
-          </div>
+        {/* EXTRA CUSTOM ADMIN HUB LINKS (ONLY IF CONFIGURED; NO EXTRA GAME BANNER) */}
+        {filteredHubButtons.length > 0 && (
+          <motion.section
+            id="hubSection"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.12 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="scroll-mt-24 pt-10"
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredHubButtons.map((btn) => {
+                const title =
+                  btn[`title_${lang}` as "title_en" | "title_hi" | "title_hinglish"] || btn.title_en;
+                const sub =
+                  btn[`sub_${lang}` as "sub_en" | "sub_hi" | "sub_hinglish"] || btn.sub_en;
+                const link = classifyPortalLink(btn.url);
+                const isExternal = link.kind === "external";
 
-          {/* Highlighted 3D Royal Slot Lounge Feature Card */}
-          <div className="mb-5 flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#D4A85B]/75 bg-gradient-to-r from-[#FFFDF8] via-[#FAF0DC] to-[#FCECEF] p-5 shadow-[0_16px_40px_-24px_rgba(157,43,72,0.35)] dark:border-amber-400/35 dark:from-[#211C24] dark:via-[#261E29] dark:to-[#2B1D28] sm:flex-row sm:items-center">
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#D4A85B]/70 bg-white shadow-xs">
-                <SlotSymbolGraphic symbol="crown" size="md" />
-              </div>
-              <div>
-                <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-[#9D2B48] uppercase dark:text-amber-300">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>Built-In Free-to-Play 3D Arcade · Zero Real Money</span>
-                </p>
-                <h3 className="font-display mt-0.5 text-lg font-bold text-stone-950 dark:text-white">
-                  Reef Treasures 5×3 Fish Slot &amp; Daily 12 AM IST Leaderboard
-                </h3>
-                <p className="mt-0.5 text-xs leading-relaxed text-stone-700 dark:text-stone-300">
-                  Compact 5×3 fish-theme arcade (12 paylines) with <strong>1,00,000 free daily credits</strong>, daily midnight IST rankings (<strong>10,000 / 8,000 / 6,000</strong> Poppo Coins), and scalable 5,000 Coins = 1,00,000 Credits exchange.
-                </p>
-              </div>
-            </div>
-
-            <motion.button
-              whileHover={{ y: -2, scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              type="button"
-              onClick={() => setArcadeOpen(true)}
-              className="btn-shimmer btn-luxury-primary inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#E5B869]/75 px-5 py-3 text-sm font-extrabold text-white shadow-md whitespace-nowrap"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              <span>Launch 3D Slot</span>
-            </motion.button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {portalData.buttons.map((btn) => {
-              const title =
-                btn[`title_${lang}` as "title_en" | "title_hi" | "title_hinglish"] || btn.title_en;
-              const sub =
-                btn[`sub_${lang}` as "sub_en" | "sub_hi" | "sub_hinglish"] || btn.sub_en;
-              const link = classifyPortalLink(btn.url);
-              const isExternal = link.kind === "external";
-
-              const innerContent = (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200/80 bg-gradient-to-br from-rose-50 to-amber-50 text-rose-700 transition-colors group-hover:border-rose-400 group-hover:text-rose-800 dark:border-white/10 dark:from-white/6 dark:to-white/4 dark:text-rose-400 dark:group-hover:border-rose-500/40 dark:group-hover:text-amber-300">
-                      {renderHubIcon(btn.icon)}
-                    </div>
-                    {btn.badge && (
-                      <span className="font-mono-tabular text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        {btn.badge}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-5">
-                    <div className="font-display flex items-center justify-between gap-2 text-base font-bold text-slate-950 dark:text-white">
-                      <span>{title}</span>
-                      {isExternal ? (
-                        <ArrowUpRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-amber-700 dark:text-slate-500 dark:group-hover:text-amber-300" />
-                      ) : (
-                        <ArrowRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-rose-600 dark:text-slate-500 dark:group-hover:text-rose-400" />
+                const innerContent = (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200/80 bg-gradient-to-br from-rose-50 to-amber-50 text-rose-700 transition-colors group-hover:border-rose-400 group-hover:text-rose-800 dark:border-white/10 dark:from-white/6 dark:to-white/4 dark:text-rose-400 dark:group-hover:border-rose-500/40 dark:group-hover:text-amber-300">
+                        {renderHubIcon(btn.icon)}
+                      </div>
+                      {btn.badge && (
+                        <span className="font-mono-tabular text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          {btn.badge}
+                        </span>
                       )}
                     </div>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      {sub}
-                    </p>
-                  </div>
-                </>
-              );
+                    <div className="mt-5">
+                      <div className="font-display flex items-center justify-between gap-2 text-base font-bold text-slate-950 dark:text-white">
+                        <span>{title}</span>
+                        {isExternal ? (
+                          <ArrowUpRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-amber-700 dark:text-slate-500 dark:group-hover:text-amber-300" />
+                        ) : (
+                          <ArrowRight className="h-4 w-4 text-slate-400 transition-colors group-hover:text-rose-600 dark:text-slate-500 dark:group-hover:text-rose-400" />
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                        {sub}
+                      </p>
+                    </div>
+                  </>
+                );
 
-              if (isExternal) {
+                if (isExternal) {
+                  return (
+                    <motion.a
+                      key={btn.id}
+                      whileHover={{ y: -3 }}
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ duration: 0.16 }}
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`group flex flex-col justify-between p-5 transition-colors hover:border-rose-400/80 dark:hover:border-rose-500/40 ${surfaceCard}`}
+                    >
+                      {innerContent}
+                    </motion.a>
+                  );
+                }
+
                 return (
-                  <motion.a
+                  <motion.button
                     key={btn.id}
                     whileHover={{ y: -3 }}
                     whileTap={{ scale: 0.98 }}
                     transition={{ duration: 0.16 }}
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`group flex flex-col justify-between p-5 transition-colors hover:border-rose-400/80 dark:hover:border-rose-500/40 ${surfaceCard}`}
+                    type="button"
+                    onClick={() => handleHubCardClick(btn)}
+                    className={`group flex flex-col justify-between p-5 text-left transition-colors hover:border-rose-400/80 dark:hover:border-rose-500/40 ${surfaceCard}`}
                   >
                     {innerContent}
-                  </motion.a>
+                  </motion.button>
                 );
-              }
-
-              return (
-                <motion.button
-                  key={btn.id}
-                  whileHover={{ y: -3 }}
-                  whileTap={{ scale: 0.98 }}
-                  transition={{ duration: 0.16 }}
-                  type="button"
-                  onClick={() => handleHubCardClick(btn)}
-                  className={`group flex flex-col justify-between p-5 text-left transition-colors hover:border-rose-400/80 dark:hover:border-rose-500/40 ${surfaceCard}`}
-                >
-                  {innerContent}
-                </motion.button>
-              );
-            })}
-          </div>
-        </motion.section>
+              })}
+            </div>
+          </motion.section>
+        )}
 
         {/* INDUSTRY STUDIO & LIVE CREATOR SHOWCASE GALLERY */}
         <StudioGallerySection
@@ -1315,15 +1517,9 @@ export default function App() {
             lang={lang}
             title={tr("sec_noc")}
             subtitle={tr("noc_sub")}
+            agencyId={cfg.AGENCY_ID || "2931185"}
             tiers={portalData.nocPolicy}
-            onOpenCertificate={(rec) => {
-              setActiveCertificate(rec);
-              sendStudioNotification(
-                "Digital Leave Certificate Ready",
-                `Certificate ${rec.certificate_no} for ${rec.host_name} is ready to download.`
-              );
-            }}
-            onToast={showToast}
+            onCopyAgencyId={() => void handleCopyAgencyId()}
           />
         )}
 
@@ -1404,19 +1600,17 @@ export default function App() {
                   {tr("support_text")}
                 </p>
               </div>
-              {supportAcademyLink.kind !== "empty" && (
-                <motion.a
-                  whileHover={{ y: -2, scale: 1.015 }}
-                  whileTap={{ scale: 0.975 }}
-                  href={supportAcademyLink.href}
-                  target={supportAcademyLink.kind === "external" ? "_blank" : undefined}
-                  rel={supportAcademyLink.kind === "external" ? "noopener noreferrer" : undefined}
-                  className="btn-shimmer btn-luxury-gold inline-flex shrink-0 items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold whitespace-nowrap"
-                >
-                  <GraduationCap className="h-4 w-4" />
-                  <span>{tr("sup_btn")}</span>
-                </motion.a>
-              )}
+              <motion.button
+                whileHover={{ y: -2, scale: 1.02 }}
+                whileTap={{ scale: 0.975 }}
+                type="button"
+                onClick={openTrainingCenter}
+                className="btn-shimmer btn-training-animated inline-flex shrink-0 items-center gap-2 rounded-xl px-6 py-3.5 text-sm font-extrabold whitespace-nowrap"
+              >
+                <GraduationCap className="h-4 w-4 text-[#FEF3C7]" />
+                <span>{tr("sup_btn")}</span>
+                <Sparkles className="h-3.5 w-3.5 text-[#FDE68A]" />
+              </motion.button>
             </div>
           </section>
         )}
@@ -1701,6 +1895,36 @@ export default function App() {
           void openFreshLoginModal();
         }}
       />
+
+      {/* FULL-SCREEN CREATOR DASHBOARD & PREVIOUS RECORDS PAGE */}
+      <AnimatePresence>
+        {creatorHubOpen && (
+          <CreatorPortalHub
+            agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+            lang={lang}
+            mode={creatorHubMode}
+            onModeChange={setCreatorHubMode}
+            onClose={() => setCreatorHubOpen(false)}
+            onToast={showToast}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* FULL-SCREEN HOST TRAINING CENTER & CREATOR ACADEMY PAGE */}
+      <AnimatePresence>
+        {trainingOpen && (
+          <HostTrainingCenterView
+            agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+            agencyId={cfg.AGENCY_ID || "2931185"}
+            lang={lang}
+            nocPolicy={portalData.nocPolicy}
+            onCopyAgencyId={() => void handleCopyAgencyId()}
+            onOpenDashboard={() => openCreatorHub("dashboard")}
+            onOpenRecords={() => openCreatorHub("records")}
+            onClose={() => setTrainingOpen(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* FULL-SCREEN 3D FREE-TO-PLAY SLOT ARCADE */}
       <AnimatePresence>
