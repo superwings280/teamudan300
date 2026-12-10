@@ -1961,6 +1961,8 @@ export default function App() {
         {creatorHubOpen && (
           <CreatorPortalHub
             agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+            agencyId={cfg.AGENCY_ID || "2931185"}
+            logoUrl={cfg.LOGO_URL || BRAND_EMBLEM_IMAGE}
             lang={lang}
             mode={creatorHubMode}
             onModeChange={setCreatorHubMode}

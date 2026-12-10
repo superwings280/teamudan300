@@ -7,6 +7,7 @@ import {
   Calendar,
   Clock,
   Coins,
+  FileDown,
   Gamepad2,
   Gauge,
   Gift,
@@ -15,6 +16,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Target,
   TrendingUp,
@@ -27,6 +29,7 @@ import {
   fetchPreviousRecords,
   fetchPreviousRecordTabs,
 } from "../lib/api";
+import { downloadOfficialStatementPdf } from "../lib/statementPdf";
 import type {
   CreatorDashboardResponse,
   CreatorMonthlyRecord,
@@ -40,6 +43,8 @@ export type DashboardSubTab = "tomorrow" | "current_month";
 
 interface CreatorPortalHubProps {
   agencyName: string;
+  agencyId: string;
+  logoUrl?: string;
   lang: LanguageCode;
   mode: CreatorHubMode;
   onModeChange: (next: CreatorHubMode) => void;
@@ -127,7 +132,15 @@ function formatInrAmount(amount: number): string {
   )}`;
 }
 
-function MonthlyStatementCard({ record }: { record: CreatorMonthlyRecord }) {
+function MonthlyStatementCard({
+  record,
+  onDownloadPdf,
+  downloadingPdf,
+}: {
+  record: CreatorMonthlyRecord;
+  onDownloadPdf?: () => void;
+  downloadingPdf?: boolean;
+}) {
   return (
     <div className="rounded-2xl border border-[#E8DAC6]/85 bg-white/95 p-5 shadow-xs transition-colors hover:border-[#C8923E]/70 dark:border-white/10 dark:bg-[#1A1721]/95 dark:hover:border-amber-400/35">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFE3D2] pb-3.5 dark:border-white/8">
@@ -144,13 +157,31 @@ function MonthlyStatementCard({ record }: { record: CreatorMonthlyRecord }) {
           </p>
         </div>
 
-        <div className="text-right">
-          <div className="font-mono-tabular inline-flex items-center gap-1.5 rounded-xl border border-amber-300/70 bg-amber-50/90 px-3 py-1.5 text-xs font-extrabold text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300">
-            <Coins className="h-3.5 w-3.5" />
-            <span>{formatIndianNumber(record.totalReceivedPoints)} Pts</span>
+        <div className="flex flex-col items-end gap-2 text-right">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="font-mono-tabular inline-flex items-center gap-1.5 rounded-xl border border-amber-300/70 bg-amber-50/90 px-3 py-1.5 text-xs font-extrabold text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300">
+              <Coins className="h-3.5 w-3.5" />
+              <span>{formatIndianNumber(record.totalReceivedPoints)} Pts</span>
+            </div>
+
+            {onDownloadPdf && (
+              <button
+                type="button"
+                disabled={downloadingPdf}
+                onClick={onDownloadPdf}
+                className="btn-shimmer inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#8E1E3B] to-[#B42A4E] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition-transform hover:-translate-y-0.5 active:scale-95 disabled:opacity-60 whitespace-nowrap"
+              >
+                {downloadingPdf ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" />
+                )}
+                <span>{downloadingPdf ? "PDF..." : "Official PDF"}</span>
+              </button>
+            )}
           </div>
           {record.lastUpdate && (
-            <p className="font-mono-tabular mt-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+            <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
               Updated: {record.lastUpdate}
             </p>
           )}
@@ -204,6 +235,8 @@ function MonthlyStatementCard({ record }: { record: CreatorMonthlyRecord }) {
 
 export function CreatorPortalHub({
   agencyName,
+  agencyId,
+  logoUrl,
   lang,
   mode,
   onModeChange,
@@ -234,6 +267,7 @@ export function CreatorPortalHub({
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [recordsError, setRecordsError] = useState("");
   const [recordsResult, setRecordsResult] = useState<PreviousRecordsResponse | null>(null);
+  const [pdfExportKey, setPdfExportKey] = useState<string | null>(null);
 
   // Lock background scroll and allow Escape key to return to portal
   useEffect(() => {
@@ -384,6 +418,35 @@ export function CreatorPortalHub({
       } else {
         onToast("Monthly list updated");
       }
+    }
+  };
+
+  const handleDownloadStatementPdf = async (
+    recordsToExport: CreatorMonthlyRecord[],
+    periodLabel: string,
+    exportKey: string
+  ) => {
+    if (!recordsResult || recordsToExport.length === 0) return;
+    setPdfExportKey(exportKey);
+    try {
+      await downloadOfficialStatementPdf({
+        agencyName: agencyName || "TEAM UDAN",
+        agencyId: agencyId || "2931185",
+        hostId: recordsResult.hostId,
+        hostName: recordsResult.hostName || "Verified Creator",
+        periodLabel,
+        records: recordsToExport,
+        logoUrl,
+      });
+      onToast(
+        lang === "hinglish" || lang === "hi"
+          ? "Official 3D PDF Statement (Muhar & Watermark ke saath) download ho gaya"
+          : "Official 3D PDF Statement downloaded with Team Udan seal & watermark"
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Unable to generate PDF right now.");
+    } finally {
+      setPdfExportKey(null);
     }
   };
 
@@ -897,58 +960,116 @@ export function CreatorPortalHub({
                     </div>
                   ) : (
                     <>
-                      {/* Cumulative Summary Strip */}
-                      <div className="champagne-glass grid grid-cols-2 gap-4 rounded-3xl p-5 sm:grid-cols-4">
-                        <div>
-                          <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
-                            Creator
-                          </p>
-                          <p className="font-display mt-1 truncate text-base font-extrabold text-stone-950 dark:text-white">
-                            {recordsResult.hostName}
-                          </p>
-                          <p className="font-mono-tabular text-xs font-semibold text-stone-500 dark:text-stone-400">
-                            ID {recordsResult.hostId}
-                          </p>
+                      {/* Cumulative Summary Strip + Official 3D PDF Download Bar */}
+                      <div className="champagne-glass rounded-3xl p-5">
+                        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                          <div>
+                            <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
+                              Creator
+                            </p>
+                            <p className="font-display mt-1 truncate text-base font-extrabold text-stone-950 dark:text-white">
+                              {recordsResult.hostName}
+                            </p>
+                            <p className="font-mono-tabular text-xs font-semibold text-stone-500 dark:text-stone-400">
+                              ID {recordsResult.hostId}
+                            </p>
+                          </div>
+
+                          <div>
+                            <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
+                              Total Earned
+                            </p>
+                            <p className="font-mono-tabular mt-1 flex items-center text-lg font-black text-emerald-700 dark:text-emerald-400 sm:text-xl">
+                              <IndianRupee className="mr-0.5 h-4 w-4 shrink-0" />
+                              <span>{formatIndianNumber(recordsResult.summary.totalInrNumeric)}</span>
+                            </p>
+                          </div>
+
+                          <div>
+                            <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
+                              Total Points
+                            </p>
+                            <p className="font-mono-tabular mt-1 text-lg font-black text-stone-950 dark:text-white sm:text-xl">
+                              {formatIndianNumber(recordsResult.summary.totalPointsNumeric)}
+                            </p>
+                          </div>
+
+                          <div>
+                            <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
+                              Months Found
+                            </p>
+                            <p className="font-mono-tabular mt-1 text-lg font-black text-[#9F1239] dark:text-amber-300 sm:text-xl">
+                              {recordsResult.summary.monthsCount}{" "}
+                              {recordsResult.summary.monthsCount === 1 ? "Month" : "Months"}
+                            </p>
+                          </div>
                         </div>
 
-                        <div>
-                          <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
-                            Total Earned
-                          </p>
-                          <p className="font-mono-tabular mt-1 flex items-center text-lg font-black text-emerald-700 dark:text-emerald-400 sm:text-xl">
-                            <IndianRupee className="mr-0.5 h-4 w-4 shrink-0" />
-                            <span>{formatIndianNumber(recordsResult.summary.totalInrNumeric)}</span>
-                          </p>
-                        </div>
+                        {/* Official 3D PDF Statement Download Bar */}
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE3D2] pt-4 dark:border-white/10">
+                          <div className="flex items-center gap-2 text-xs font-bold text-stone-700 dark:text-stone-300">
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span>
+                              {lang === "hinglish" || lang === "hi"
+                                ? "Official 3D PDF Statement · TEAM UDAN Muhar & Watermark ke saath"
+                                : "Official 3D PDF Statement · Includes TEAM UDAN Seal & Watermark"}
+                            </span>
+                          </div>
 
-                        <div>
-                          <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
-                            Total Points
-                          </p>
-                          <p className="font-mono-tabular mt-1 text-lg font-black text-stone-950 dark:text-white sm:text-xl">
-                            {formatIndianNumber(recordsResult.summary.totalPointsNumeric)}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-[11px] font-bold text-stone-500 uppercase dark:text-stone-400">
-                            Months Found
-                          </p>
-                          <p className="font-mono-tabular mt-1 text-lg font-black text-[#9F1239] dark:text-amber-300 sm:text-xl">
-                            {recordsResult.summary.monthsCount}{" "}
-                            {recordsResult.summary.monthsCount === 1 ? "Month" : "Months"}
-                          </p>
+                          <button
+                            type="button"
+                            disabled={pdfExportKey !== null}
+                            onClick={() => {
+                              const activeTabObj = availableTabs.find(
+                                (t) => t.gid === selectedGid
+                              );
+                              const periodLabel =
+                                selectedGid === "all"
+                                  ? `All Months (${recordsResult.records.length})`
+                                  : activeTabObj?.label ||
+                                    recordsResult.records[0]?.month ||
+                                    "Monthly Statement";
+                              void handleDownloadStatementPdf(
+                                recordsResult.records,
+                                periodLabel,
+                                "all"
+                              );
+                            }}
+                            className="btn-shimmer btn-training-animated inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold shadow-sm transition-transform hover:-translate-y-0.5 active:scale-95 disabled:opacity-60 whitespace-nowrap"
+                          >
+                            {pdfExportKey === "all" ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <FileDown className="h-4 w-4" />
+                            )}
+                            <span>
+                              {pdfExportKey === "all"
+                                ? "Generating 3D PDF..."
+                                : "Download Official 3D PDF"}
+                            </span>
+                          </button>
                         </div>
                       </div>
 
                       {/* Month-by-Month Statement Cards */}
                       <div className="space-y-4">
-                        {recordsResult.records.map((rec, idx) => (
-                          <MonthlyStatementCard
-                            key={`${rec.gid || rec.month}-${rec.userId}-${idx}`}
-                            record={rec}
-                          />
-                        ))}
+                        {recordsResult.records.map((rec, idx) => {
+                          const rowKey = `${rec.gid || rec.month}-${rec.userId}-${idx}`;
+                          return (
+                            <MonthlyStatementCard
+                              key={rowKey}
+                              record={rec}
+                              downloadingPdf={pdfExportKey === rowKey}
+                              onDownloadPdf={() =>
+                                void handleDownloadStatementPdf(
+                                  [rec],
+                                  rec.month || rec.tabName || "Monthly Statement",
+                                  rowKey
+                                )
+                              }
+                            />
+                          );
+                        })}
                       </div>
                     </>
                   )}
