@@ -104,6 +104,28 @@ type ReelPhases5 = [
 ];
 
 const STORAGE_MUTED_KEY = "UDAN_SLOT_AUDIO_MUTED";
+const STORAGE_SESSION_TOKEN_KEY = "UDAN_SLOT_PLAYER_SESSION_TOKEN";
+
+function readSavedPlayerToken(): string {
+  try {
+    return (localStorage.getItem(STORAGE_SESSION_TOKEN_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function writeSavedPlayerToken(token: string): void {
+  try {
+    const trimmed = token.trim();
+    if (trimmed) {
+      localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, trimmed);
+    } else {
+      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private-mode restriction
+  }
+}
 
 // 5 columns x 3 rows = 15 compact square 3D marine tiles
 const INITIAL_GRID: Grid5x3 = [
@@ -144,11 +166,13 @@ export function SlotArcadeView({
   onClose,
   onToast,
 }: SlotArcadeViewProps) {
-  // Player auth token kept strictly in JS/React memory (HttpOnly cookie restores returning sessions across reloads)
-  const playerTokenRef = useRef<string>("");
+  // Persist player auth token in browser localStorage so navigating Back or reopening keeps the player signed in until explicit Logout
+  const playerTokenRef = useRef<string>(readSavedPlayerToken());
 
   const updatePlayerToken = useCallback((nextToken: string) => {
-    playerTokenRef.current = nextToken;
+    const clean = nextToken.trim();
+    playerTokenRef.current = clean;
+    writeSavedPlayerToken(clean);
   }, []);
 
   const [muted, setMuted] = useState<boolean>(() => {
@@ -354,8 +378,11 @@ export function SlotArcadeView({
         if (!mountedRef.current) return;
         setConfig(res.config);
         setProfile(res.profile);
-        if (res.sessionToken) {
+        if (res.profile && res.sessionToken) {
           updatePlayerToken(res.sessionToken);
+        } else if (!res.profile && playerTokenRef.current) {
+          // Clear expired or revoked token only when server confirms session is no longer valid
+          updatePlayerToken("");
         }
         setLeaderboard(res.leaderboard);
         if (Array.isArray(res.recentTop3Winners)) {
@@ -1685,7 +1712,7 @@ export function SlotArcadeView({
                     Top Fun Credit Wallet Holders
                   </h2>
                   <p className="mt-0.5 text-[11px] font-medium text-stone-600">
-                    Ranked strictly by current Fun Credit wallet balance among active players today.
+                    Only players who spin today appear here, ranked by live Fun Credit wallet balance.
                   </p>
                 </div>
                 <button
@@ -1701,7 +1728,7 @@ export function SlotArcadeView({
               <div className="mt-3 rounded-2xl border border-[#D4A85B]/45 bg-gradient-to-r from-[#FFF9EB] via-[#FAF0DC] to-[#EEF8F7] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
                   <span className="text-[#8A5D1B] uppercase">
-                    Auto-Paid Daily Top 3 Rewards
+                    Daily Top 3 Rewards (Admin Verified)
                   </span>
                   <span className="font-mono-tabular inline-flex items-center gap-1 text-[#0F766E]">
                     <Clock className="h-3.5 w-3.5" />
@@ -1845,7 +1872,7 @@ export function SlotArcadeView({
                         );
                       })}
                       <p className="pt-1 text-center text-[10px] font-medium text-stone-500">
-                        Top 3 winners are archived permanently &amp; Poppo Coins auto-credit at 12:00 AM IST.
+                        Only players who play today appear in ranking. Top 3 lock at 12:00 AM IST for Admin verification &amp; payout.
                       </p>
                     </>
                   )
@@ -1855,7 +1882,7 @@ export function SlotArcadeView({
                       No completed daily Top 3 archive yet
                     </p>
                     <p className="mt-1 text-[11px] text-stone-500">
-                      Tonight&apos;s Top 3 wallet leaders will automatically lock here and receive their Poppo Coins at 12:00 AM IST.
+                      Tonight&apos;s Top 3 active players will lock here at 12:00 AM IST for Admin verification &amp; Poppo Coin payout.
                     </p>
                   </div>
                 ) : (
@@ -1916,7 +1943,7 @@ export function SlotArcadeView({
                                     <CheckCircle2 className="h-2.5 w-2.5" />
                                   )}
                                   <span>
-                                    {rec.payoutStatus === "PAID" ? "Auto-Paid" : "Pending"}
+                                    {rec.payoutStatus === "PAID" ? "Paid" : "Pending"}
                                   </span>
                                 </span>
                               </div>

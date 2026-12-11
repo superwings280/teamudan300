@@ -423,6 +423,10 @@ export function buildIstLeaderboardForDay(
         : "");
     if (entryDayKey !== targetIstDayKey) continue;
 
+    const entrySpins = typeof entry.spinsCount === "number" ? Math.round(entry.spinsCount) : 0;
+    const entryBet = Math.max(0, Number(entry.betCredits || 0));
+    if (entrySpins <= 0 && entryBet <= 0) continue;
+
     const currentProfile = profileById.get(entry.poppoId);
     const liveWalletCredits = currentProfile
       ? Math.max(0, Math.round(currentProfile.credits || 0))
@@ -441,12 +445,10 @@ export function buildIstLeaderboardForDay(
 
     existing.currentCredits = liveWalletCredits;
     existing.totalScore = liveWalletCredits;
-    if (typeof entry.spinsCount === "number" && entry.spinsCount > 0) {
-      existing.spinsToday = Math.max(existing.spinsToday, Math.round(entry.spinsCount));
-    } else if (Number(entry.betCredits || 0) > 0) {
+    if (entrySpins > 0) {
+      existing.spinsToday = Math.max(existing.spinsToday, entrySpins);
+    } else if (entryBet > 0) {
       existing.spinsToday += 1;
-    } else if (existing.spinsToday === 0) {
-      existing.spinsToday = 1;
     }
     existing.bestWinToday = Math.max(
       existing.bestWinToday,

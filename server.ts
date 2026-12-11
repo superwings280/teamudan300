@@ -55,9 +55,26 @@ const DB_FILE = path.join(DATA_DIR, "udan-portal.json");
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const PLAYER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PLAYER_COOKIE_NAME = "udan_player_session";
-const PLAYER_SESSION_SECRET =
-  String(process.env.PLAYER_SESSION_SECRET || "").trim() ||
-  crypto.randomBytes(32).toString("hex");
+const PLAYER_SESSION_SECRET_FILE = path.join(DATA_DIR, ".player-session-secret");
+
+function resolvePersistentPlayerSessionSecret(): string {
+  const fromEnv = String(process.env.PLAYER_SESSION_SECRET || "").trim();
+  if (fromEnv) return fromEnv;
+  try {
+    if (fs.existsSync(PLAYER_SESSION_SECRET_FILE)) {
+      const saved = fs.readFileSync(PLAYER_SESSION_SECRET_FILE, "utf8").trim();
+      if (saved.length >= 32) return saved;
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const generated = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(PLAYER_SESSION_SECRET_FILE, generated, { encoding: "utf8", mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString("hex");
+  }
+}
+
+const PLAYER_SESSION_SECRET = resolvePersistentPlayerSessionSecret();
 
 interface AdminSession {
   username: string;
@@ -1264,17 +1281,16 @@ function applyPulledSheetState(
         syncPlayerIdentityAcrossRecords(slotData, profile);
       }
 
-      // Immediately reflect cross-instance spins on Today's 24h Leaderboard even if older Apps Script returned empty rankingHistory
-      if (spunOnAnotherInstance) {
-        const spinTs = !Number.isNaN(sheetUpdatedTs) ? sheetUpdatedTs : Date.now();
-        const spinIstDay = getIstDateKey(spinTs);
+      // Reflect genuine cross-instance spins on Today's 24h Leaderboard only if sheetUpdatedTs is a valid today IST timestamp
+      if (spunOnAnotherInstance && !Number.isNaN(sheetUpdatedTs)) {
+        const spinIstDay = getIstDateKey(sheetUpdatedTs);
         if (spinIstDay === getIstDateKey()) {
           upsertDailyRankingEntry(slotData, profile, {
             betCredits: 500,
             winCredits: profile.biggestWin || 0,
             winTier: "NORMAL",
             istDayKey: spinIstDay,
-            nowIso: !Number.isNaN(sheetUpdatedTs) ? sheetUpdatedAtIso : nowIso,
+            nowIso: sheetUpdatedAtIso,
           });
         }
       }
@@ -1326,7 +1342,8 @@ function applyPulledSheetState(
         String(rawRow.istDayKey || "").trim() ||
         (!Number.isNaN(Date.parse(createdAtIso))
           ? getIstDateKey(Date.parse(createdAtIso))
-          : getIstDateKey());
+          : "");
+      if (!istDayKey || istDayKey !== getIstDateKey()) continue;
       const prof = profileByKey.get(poppoKey);
       const mapKey = `${istDayKey}::${poppoKey}`;
       const existing = existingByDayPlayer.get(mapKey);
@@ -1334,6 +1351,7 @@ function applyPulledSheetState(
       const sheetCredits = Math.max(0, Math.round(Number(rawRow.scoreDelta || 0)));
       const sheetWin = Math.max(0, Math.round(Number(rawRow.winCredits || 0)));
       const sheetBet = Math.max(0, Math.round(Number(rawRow.betCredits || 0)));
+      if (sheetBet <= 0) continue;
       const rawTier = String(rawRow.winTier || "NORMAL").toUpperCase();
       const sheetTier: SlotWinTier = (
         ["NONE", "NORMAL", "BIG", "MEGA", "JACKPOT"].includes(rawTier) ? rawTier : "NORMAL"
@@ -1347,7 +1365,7 @@ function applyPulledSheetState(
           dp: prof?.dp || "avatar:champagne-crown",
           scoreDelta: prof ? prof.credits : sheetCredits,
           winCredits: sheetWin,
-          betCredits: Math.max(500, sheetBet),
+          betCredits: sheetBet,
           spinsCount: 1,
           winTier: sheetTier,
           istDayKey,
@@ -1442,8 +1460,7 @@ function applyPulledSheetState(
     });
   }
 
-  // Ensure all players active today stay on Today's 24h leaderboard & roll over any completed past IST days automatically
-  changes += backfillTodayActivePlayersIntoRankingHistory(slotData, getIstDateKey());
+  // Roll over completed past IST days cleanly (only players who actually spun today stay on Today's leaderboard)
   changes += pruneSlotRankingHistoryInPlace(slotData);
 
   return changes;
@@ -1823,12 +1840,10 @@ function ensureDatabase(): StoredPortalDatabase {
           : PROGRESSIVE_JACKPOT_SEED,
     };
 
-    // Compact daily per-player entries, restore active-today players, and auto-archive + auto-pay any completed past IST day before pruning
-    const todayIstKey = getIstDateKey();
+    // Compact daily per-player entries and roll over any completed past IST days (no inactive-player backfill, no auto coin payout)
     const compactedCount = compactRankingHistoryInPlace(mergedSlot);
-    const backfilledCount = backfillTodayActivePlayersIntoRankingHistory(mergedSlot, todayIstKey);
     const rolledOverCount = pruneSlotRankingHistoryInPlace(mergedSlot);
-    if (compactedCount > 0 || backfilledCount > 0 || rolledOverCount > 0) {
+    if (compactedCount > 0 || rolledOverCount > 0) {
       migrated = true;
     }
 
@@ -2087,53 +2102,7 @@ function compactRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
   return Math.max(0, before - slotData.rankingHistory.length);
 }
 
-/**
- * Resilience backfill: if any player in SlotProfiles spun today IST (totalSpins > 0 and updatedAtIso on todayIstKey)
- * and is missing from today's rankingHistory (e.g., after an old sync or restart), restore them automatically.
- */
-function backfillTodayActivePlayersIntoRankingHistory(
-  slotData: SlotDatabaseSlice,
-  todayIstKey: string
-): number {
-  const presentKeys = new Set<string>();
-  for (const entry of slotData.rankingHistory) {
-    const entryDay =
-      entry.istDayKey ||
-      (!Number.isNaN(Date.parse(entry.createdAtIso))
-        ? getIstDateKey(Date.parse(entry.createdAtIso))
-        : "");
-    if (entryDay === todayIstKey) {
-      presentKeys.add(normalizePoppoIdKey(entry.poppoId));
-    }
-  }
-
-  let added = 0;
-  for (const prof of slotData.profiles) {
-    const poppoKey = normalizePoppoIdKey(prof.poppoId);
-    if (!poppoKey || presentKeys.has(poppoKey)) continue;
-    if ((prof.totalSpins || 0) <= 0) continue;
-    const updTs = Date.parse(prof.updatedAtIso || "");
-    if (Number.isNaN(updTs)) continue;
-    if (getIstDateKey(updTs) !== todayIstKey) continue;
-
-    slotData.rankingHistory.push({
-      entryId: `DAY-${todayIstKey}-${prof.poppoId}`,
-      poppoId: prof.poppoId,
-      name: prof.name,
-      dp: prof.dp,
-      scoreDelta: Math.max(0, Math.round(prof.credits || 0)),
-      winCredits: Math.max(0, Math.round(prof.biggestWin || 0)),
-      betCredits: 500,
-      spinsCount: 1,
-      winTier: "NORMAL",
-      istDayKey: todayIstKey,
-      createdAtIso: prof.updatedAtIso,
-    });
-    presentKeys.add(poppoKey);
-    added++;
-  }
-  return added;
-}
+// Inactive players are NEVER auto-backfilled into Today's leaderboard — a player ranks ONLY on days they actually spin.
 
 function snapshotTop3ArchiveForDay(
   slotData: SlotDatabaseSlice,
@@ -2242,17 +2211,17 @@ function getSlotSlice(db: StoredPortalDatabase): SlotDatabaseSlice {
 }
 
 /**
- * Autonomous 12:00 AM IST Midnight Rollover Engine (zero Admin login required):
- * 1. Detects any completed past IST day(s) in rankingHistory (or yesterday's active profiles if server slept past midnight).
- * 2. Permanently archives the Top 3 winners AND automatically credits their Poppo Coins (strictly once per archiveId).
- * 3. Clears ONLY previous-day rows from SlotRankingHistory so Today's 24h leaderboard starts clean at 12:00 AM IST.
+ * 12:00 AM IST Midnight Rollover Engine:
+ * 1. Detects completed past IST day(s) that actually have real spin entries in rankingHistory.
+ * 2. Archives the Top 3 real players as PENDING (NEVER auto-credits Poppo Coins without Admin approval).
+ * 3. Clears previous-day rows from rankingHistory so Today's 24h leaderboard starts completely empty at 12:00 AM IST
+ *    until a player actually comes and spins today.
  */
 function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
   const nowMs = Date.now();
   const todayIstKey = getIstDateKey(nowMs);
-  const yesterdayIstKey = getIstDateKey(nowMs - 24 * 60 * 60 * 1000);
 
-  // Detect any previous IST day(s) present in rankingHistory & auto-archive + auto-pay their Top 3 permanently
+  // Detect any previous IST day(s) with real spin entries in rankingHistory & archive Top 3 as PENDING (no auto coin payout)
   const pastDayKeys = new Set<string>();
   for (const entry of slotData.rankingHistory) {
     const entryKey =
@@ -2260,45 +2229,19 @@ function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
       (!Number.isNaN(Date.parse(entry.createdAtIso))
         ? getIstDateKey(Date.parse(entry.createdAtIso))
         : "");
-    if (entryKey && entryKey !== todayIstKey) {
+    const hasRealSpin =
+      (typeof entry.spinsCount === "number" && entry.spinsCount > 0) ||
+      Number(entry.betCredits || 0) > 0;
+    if (entryKey && entryKey !== todayIstKey && hasRealSpin) {
       pastDayKeys.add(entryKey);
-    }
-  }
-
-  // Fallback if server slept overnight past 12:00 AM IST and yesterday had active players not yet archived
-  const hasYesterdayArchive = (slotData.dailyTop3Archive || []).some(
-    (rec) => rec.istDayKey === yesterdayIstKey
-  );
-  if (!hasYesterdayArchive && !pastDayKeys.has(yesterdayIstKey)) {
-    const yesterdayPlayers = slotData.profiles.filter((prof) => {
-      if ((prof.totalSpins || 0) <= 0) return false;
-      const ts = Date.parse(prof.updatedAtIso || "");
-      return !Number.isNaN(ts) && getIstDateKey(ts) === yesterdayIstKey;
-    });
-    if (yesterdayPlayers.length > 0) {
-      for (const prof of yesterdayPlayers) {
-        slotData.rankingHistory.push({
-          entryId: `DAY-${yesterdayIstKey}-${prof.poppoId}`,
-          poppoId: prof.poppoId,
-          name: prof.name,
-          dp: prof.dp,
-          scoreDelta: Math.max(0, Math.round(prof.credits || 0)),
-          winCredits: Math.max(0, Math.round(prof.biggestWin || 0)),
-          betCredits: 500,
-          spinsCount: 1,
-          winTier: "NORMAL",
-          istDayKey: yesterdayIstKey,
-          createdAtIso: prof.updatedAtIso,
-        });
-      }
-      pastDayKeys.add(yesterdayIstKey);
     }
   }
 
   const sortedPastDays = Array.from(pastDayKeys).sort();
   let archivedCount = 0;
   for (const pastDay of sortedPastDays) {
-    archivedCount += snapshotTop3ArchiveForDay(slotData, pastDay, false, true);
+    // Strictly autoPayCoins = false: archive as PENDING so Admin reviews and credits manually
+    archivedCount += snapshotTop3ArchiveForDay(slotData, pastDay, false, false);
   }
 
   const before = slotData.rankingHistory.length;
@@ -2308,7 +2251,10 @@ function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
       (!Number.isNaN(Date.parse(entry.createdAtIso))
         ? getIstDateKey(Date.parse(entry.createdAtIso))
         : "");
-    return entryKey === todayIstKey;
+    const hasRealSpin =
+      (typeof entry.spinsCount === "number" && entry.spinsCount > 0) ||
+      Number(entry.betCredits || 0) > 0;
+    return entryKey === todayIstKey && hasRealSpin;
   });
   const pruned = before - slotData.rankingHistory.length;
   return pruned + archivedCount;
@@ -3344,15 +3290,12 @@ async function startServer(): Promise<void> {
     }
     const db = ensureDatabase();
     const slotData = getSlotSlice(db);
-    const backfilledCount = backfillTodayActivePlayersIntoRankingHistory(slotData, getIstDateKey());
     const prunedCount = pruneSlotRankingHistoryInPlace(slotData);
-    if (backfilledCount > 0 || prunedCount > 0) {
+    if (prunedCount > 0) {
       saveDatabase(db);
-      if (prunedCount > 0) {
-        broadcastPortalUpdate(db);
-        if (getEffectiveSheetWebhookUrl(db)) {
-          void pushFullStateToSheetNow(db);
-        }
+      broadcastPortalUpdate(db);
+      if (getEffectiveSheetWebhookUrl(db)) {
+        void pushFullStateToSheetNow(db);
       }
     }
 
@@ -3891,18 +3834,20 @@ async function startServer(): Promise<void> {
 
     const combinedWinCredits = evaluation.totalWinCredits + jackpotWonCredits;
 
+    const nowMs = Date.now();
+    const todayIstKey = getIstDateKey(nowMs);
     profile.credits = Math.max(0, profile.credits - betCredits + combinedWinCredits);
     profile.totalSpins += 1;
     profile.totalWonCredits += combinedWinCredits;
     if (combinedWinCredits > profile.biggestWin) {
       profile.biggestWin = combinedWinCredits;
     }
+    profile.lastSpinAtIso = nowIso;
+    profile.lastSpinDayIst = todayIstKey;
     profile.updatedAtIso = nowIso;
     profile.sheetSynced = false;
 
-    // Maintain 1 compact daily leaderboard row per active player per IST day (prevents overflow or losing earlier players)
-    const nowMs = Date.now();
-    const todayIstKey = getIstDateKey(nowMs);
+    // Maintain 1 compact daily leaderboard row per active player per IST day (only players who actually spin today)
     const roundId = `RND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const rankingEntry = upsertDailyRankingEntry(slotData, profile, {
       betCredits,

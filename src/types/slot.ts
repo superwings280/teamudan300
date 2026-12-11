@@ -66,6 +66,8 @@ export interface SlotPlayerProfile {
   biggestWin: number;
   lastDailyClaimIso: string;
   lastLuckyDropIso?: string;
+  lastSpinAtIso?: string;
+  lastSpinDayIst?: string;
   createdAtIso: string;
   updatedAtIso: string;
   sheetSynced?: boolean;

@@ -1,26 +1,11 @@
 import type { StoredPortalDatabase } from "../types/portal.ts";
 import type { SlotDatabaseSlice } from "../types/slot.ts";
-import { getIstDateKey } from "../lib/slotEngine.ts";
 
 export const HERO_STUDIO_IMAGE = "/images/hero_broadcast_studio.webp";
 export const BRAND_EMBLEM_IMAGE = "/images/udan_brand_emblem.webp";
 export const CREATOR_ACADEMY_IMAGE = "/images/creator_academy_setup.webp";
 
 export function createDefaultSlotData(): SlotDatabaseSlice {
-  const nowMs = Date.now();
-  const todayIstKey = getIstDateKey(nowMs);
-  const minsAgo = (m: number) => new Date(nowMs - m * 60000).toISOString();
-  const hoursAgo = (h: number) => new Date(nowMs - h * 3600000).toISOString();
-  const daysAgoLabel = (d: number) =>
-    new Date(nowMs - d * 86400000).toLocaleString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
-
   return {
     config: {
       dailyRewardCredits: 100000,
@@ -33,158 +18,10 @@ export function createDefaultSlotData(): SlotDatabaseSlice {
       minRedeemCoins: 500,
       rankingRetentionDays: 1,
     },
-    profiles: [
-      {
-        poppoId: "49201844",
-        name: "Meera Nair",
-        phone: "+91 98765 41021",
-        dp: "avatar:champagne-crown",
-        credits: 248500,
-        poppoCoins: 12500,
-        totalSpins: 42,
-        totalWonCredits: 312000,
-        biggestWin: 55000,
-        lastDailyClaimIso: hoursAgo(6),
-        createdAtIso: hoursAgo(120),
-        updatedAtIso: minsAgo(15),
-        sheetSynced: false,
-      },
-      {
-        poppoId: "52881019",
-        name: "Kavya Joshi",
-        phone: "+91 98204 51982",
-        dp: "avatar:garnet-studio",
-        credits: 186000,
-        poppoCoins: 8400,
-        totalSpins: 35,
-        totalWonCredits: 244500,
-        biggestWin: 38000,
-        lastDailyClaimIso: hoursAgo(9),
-        createdAtIso: hoursAgo(96),
-        updatedAtIso: minsAgo(28),
-        sheetSynced: false,
-      },
-      {
-        poppoId: "48291034",
-        name: "Aanya Sharma",
-        phone: "+91 98765 41209",
-        dp: "avatar:emerald-crest",
-        credits: 154000,
-        poppoCoins: 6200,
-        totalSpins: 28,
-        totalWonCredits: 189000,
-        biggestWin: 27500,
-        lastDailyClaimIso: hoursAgo(14),
-        createdAtIso: hoursAgo(84),
-        updatedAtIso: minsAgo(42),
-        sheetSynced: false,
-      },
-      {
-        poppoId: "51904412",
-        name: "Rohan Verma",
-        phone: "+91 98112 30944",
-        dp: "avatar:sapphire-mic",
-        credits: 118500,
-        poppoCoins: 2400,
-        totalSpins: 19,
-        totalWonCredits: 121000,
-        biggestWin: 19000,
-        lastDailyClaimIso: hoursAgo(18),
-        createdAtIso: hoursAgo(60),
-        updatedAtIso: minsAgo(55),
-        sheetSynced: false,
-      },
-    ],
-    rankingHistory: [
-      {
-        entryId: "RNK-70101",
-        poppoId: "49201844",
-        name: "Meera Nair",
-        dp: "avatar:champagne-crown",
-        scoreDelta: 142000,
-        winCredits: 55000,
-        betCredits: 5000,
-        winTier: "MEGA",
-        istDayKey: todayIstKey,
-        createdAtIso: minsAgo(15),
-      },
-      {
-        entryId: "RNK-70102",
-        poppoId: "49201844",
-        name: "Meera Nair",
-        dp: "avatar:champagne-crown",
-        scoreDelta: 96000,
-        winCredits: 32000,
-        betCredits: 2500,
-        winTier: "BIG",
-        istDayKey: todayIstKey,
-        createdAtIso: minsAgo(32),
-      },
-      {
-        entryId: "RNK-70103",
-        poppoId: "52881019",
-        name: "Kavya Joshi",
-        dp: "avatar:garnet-studio",
-        scoreDelta: 184500,
-        winCredits: 38000,
-        betCredits: 5000,
-        winTier: "BIG",
-        istDayKey: todayIstKey,
-        createdAtIso: minsAgo(28),
-      },
-      {
-        entryId: "RNK-70104",
-        poppoId: "48291034",
-        name: "Aanya Sharma",
-        dp: "avatar:emerald-crest",
-        scoreDelta: 136000,
-        winCredits: 27500,
-        betCredits: 2500,
-        winTier: "BIG",
-        istDayKey: todayIstKey,
-        createdAtIso: minsAgo(42),
-      },
-      {
-        entryId: "RNK-70105",
-        poppoId: "51904412",
-        name: "Rohan Verma",
-        dp: "avatar:sapphire-mic",
-        scoreDelta: 88500,
-        winCredits: 19000,
-        betCredits: 2500,
-        winTier: "BIG",
-        istDayKey: todayIstKey,
-        createdAtIso: minsAgo(55),
-      },
-    ],
-    redemptions: [
-      {
-        redemptionId: "RDM-84102",
-        poppoId: "49201844",
-        playerName: "Meera Nair",
-        targetPoppoId: "49201844",
-        coins: 2000,
-        status: "PENDING",
-        requestedAt: daysAgoLabel(0),
-        requestedAtIso: minsAgo(90),
-        processedAt: "",
-        adminNote: "Daily Top-1 Poppo Coin reward withdrawal request.",
-        sheetSynced: false,
-      },
-      {
-        redemptionId: "RDM-84019",
-        poppoId: "52881019",
-        playerName: "Kavya Joshi",
-        targetPoppoId: "52881019",
-        coins: 1000,
-        status: "PAID",
-        requestedAt: daysAgoLabel(3),
-        requestedAtIso: hoursAgo(72),
-        processedAt: daysAgoLabel(2),
-        adminNote: "Transferred to Poppo Live ID 52881019.",
-        sheetSynced: false,
-      },
-    ],
+    profiles: [],
+    rankingHistory: [],
+    redemptions: [],
+    dailyTop3Archive: [],
   };
 }
 
