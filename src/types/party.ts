@@ -1,6 +1,12 @@
 export type PartyGender = "male" | "female" | "other";
 
-export type PartyRoomTheme = "vanijya-crown" | "imperial-ruby" | "sapphire-darbar";
+export type PartyRoomTheme =
+  | "vanijya-crown"
+  | "imperial-ruby"
+  | "sapphire-darbar"
+  | "emerald-majlis";
+
+export type PartyRoomMap = "royal-grid" | "imperial-circle" | "pk-duel";
 
 export interface PartyNotification {
   id: string;
@@ -104,6 +110,7 @@ export interface PartyChatMessage {
   senderLevel: number;
   senderCountry: string;
   text: string;
+  entryBadgeTitle?: string;
   createdAtIso: string;
 }
 
@@ -124,6 +131,7 @@ export interface PartyRoomSummary {
   hostCountry: string;
   isLocked: boolean;
   theme: PartyRoomTheme;
+  roomMap: PartyRoomMap;
   viewerCount: number;
   seatedCount: number;
   createdAtIso: string;
@@ -135,6 +143,7 @@ export interface PartyRoomSnapshot extends PartyRoomSummary {
   viewers: PartyPublicUserCard[];
   messages: PartyChatMessage[];
   mutedUsers: Record<string, PartyRoomMuteRecord>;
+  roomAdmins: string[];
 }
 
 export interface StoredPartyRoomRecord {
@@ -145,7 +154,9 @@ export interface StoredPartyRoomRecord {
   isLocked: boolean;
   pinHash?: string;
   theme: PartyRoomTheme;
+  roomMap?: PartyRoomMap;
   seatLocks: number[]; // locked seat indices
+  roomAdmins?: string[]; // partyIds promoted by host to Room Admin
   mutedUsers: Record<string, PartyRoomMuteRecord>;
   createdAtIso: string;
   isActive: boolean;

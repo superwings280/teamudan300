@@ -3,6 +3,7 @@ import type {
   PartyGender,
   PartyNotification,
   PartyPublicUserCard,
+  PartyRoomMap,
   PartyRoomSnapshot,
   PartyRoomSummary,
   PartyRoomTheme,
@@ -139,12 +140,30 @@ export async function togglePartyBlacklist(
   );
 }
 
+export async function fetchPartyConnections(
+  partyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  targetPartyId: string;
+  targetName: string;
+  followers: PartyPublicUserCard[];
+  following: PartyPublicUserCard[];
+}> {
+  return partyRequest(
+    `/api/party/user/${encodeURIComponent(partyId)}/connections`,
+    { method: "GET" },
+    token
+  );
+}
+
 export async function createPartyRoom(
   payload: {
     title: string;
     notice: string;
     pin?: string;
     theme: PartyRoomTheme;
+    roomMap?: PartyRoomMap;
   },
   token?: string
 ): Promise<{

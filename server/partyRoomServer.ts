@@ -9,6 +9,7 @@ import {
   calculateAgeFromDob,
   calculatePartyLevel,
   formatRemainingRestriction,
+  getPartyEntryBadge,
   isTimeRestrictionActive,
 } from "../src/lib/partyEngine.ts";
 import type {
@@ -17,6 +18,7 @@ import type {
   PartyGender,
   PartyNotification,
   PartyPublicUserCard,
+  PartyRoomMap,
   PartyRoomMuteRecord,
   PartyRoomSnapshot,
   PartyRoomSummary,
@@ -63,8 +65,10 @@ interface LiveRoomRuntime {
   isLocked: boolean;
   pinHash?: string;
   theme: PartyRoomTheme;
+  roomMap: PartyRoomMap;
   seats: LiveSeatRuntime[];
   viewers: Set<string>;
+  roomAdmins: Set<string>;
   mutedUsers: Record<string, PartyRoomMuteRecord>;
   messages: PartyChatMessage[];
   createdAtIso: string;
@@ -330,6 +334,25 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }, 1200);
   }
 
+  function sanitizeRoomTheme(raw: unknown): PartyRoomTheme {
+    if (
+      raw === "imperial-ruby" ||
+      raw === "sapphire-darbar" ||
+      raw === "emerald-majlis" ||
+      raw === "vanijya-crown"
+    ) {
+      return raw;
+    }
+    return "vanijya-crown";
+  }
+
+  function sanitizeRoomMap(raw: unknown): PartyRoomMap {
+    if (raw === "imperial-circle" || raw === "pk-duel" || raw === "royal-grid") {
+      return raw;
+    }
+    return "royal-grid";
+  }
+
   function hydrateRoomIntoRuntime(stored: StoredPartyRoomRecord): void {
     if (!stored.isActive || liveRooms.has(stored.roomId)) return;
     liveRooms.set(stored.roomId, {
@@ -339,9 +362,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       hostPartyId: stored.hostPartyId,
       isLocked: Boolean(stored.isLocked && stored.pinHash),
       pinHash: stored.pinHash,
-      theme: stored.theme || "vanijya-crown",
+      theme: sanitizeRoomTheme(stored.theme),
+      roomMap: sanitizeRoomMap(stored.roomMap),
       seats: createInitialSeats(stored.hostPartyId, stored.seatLocks || []),
       viewers: new Set<string>(),
+      roomAdmins: new Set<string>(Array.isArray(stored.roomAdmins) ? stored.roomAdmins : []),
       mutedUsers: stored.mutedUsers ? { ...stored.mutedUsers } : {},
       messages: [
         {
@@ -524,6 +549,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       hostCountry: host?.country || "India",
       isLocked: room.isLocked,
       theme: room.theme,
+      roomMap: room.roomMap,
       viewerCount: Math.max(room.viewers.size, seatedCount),
       seatedCount,
       createdAtIso: room.createdAtIso,
@@ -587,6 +613,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       viewers,
       messages: room.messages.slice(-MAX_ROOM_MESSAGES),
       mutedUsers: activeMutes,
+      roomAdmins: Array.from(room.roomAdmins),
     };
   }
 
@@ -601,7 +628,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       isLocked: room.isLocked,
       pinHash: room.pinHash,
       theme: room.theme,
+      roomMap: room.roomMap,
       seatLocks,
+      roomAdmins: Array.from(room.roomAdmins),
       mutedUsers: room.mutedUsers,
       createdAtIso: room.createdAtIso,
       isActive: room.isActive,
@@ -1116,6 +1145,51 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.get("/api/party/user/:partyId/connections", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    const viewer = auth?.user || null;
+    const pid = String(req.params.partyId || "").trim().toLowerCase();
+    const partyData = getPartySlice(db);
+    const target = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    if (!target) {
+      res.status(404).json({ success: false, message: "Team Party ID not found." });
+      return;
+    }
+    const userById = new Map<string, PartyUserProfile>();
+    for (const u of partyData.users) {
+      userById.set(u.partyId.toLowerCase(), u);
+    }
+    const sortCards = (cards: PartyPublicUserCard[]) =>
+      cards.sort((a, b) => {
+        const aLive = a.liveRoomId ? 1 : 0;
+        const bLive = b.liveRoomId ? 1 : 0;
+        if (bLive !== aLive) return bLive - aLive;
+        return b.level - a.level;
+      });
+
+    const followers = sortCards(
+      (Array.isArray(target.followers) ? target.followers : [])
+        .map((id) => userById.get(id.toLowerCase()))
+        .filter((u): u is PartyUserProfile => Boolean(u))
+        .map((u) => buildPublicUserCard(u, viewer))
+    );
+    const following = sortCards(
+      (Array.isArray(target.following) ? target.following : [])
+        .map((id) => userById.get(id.toLowerCase()))
+        .filter((u): u is PartyUserProfile => Boolean(u))
+        .map((u) => buildPublicUserCard(u, viewer))
+    );
+
+    res.json({
+      success: true,
+      targetPartyId: target.partyId,
+      targetName: target.name,
+      followers,
+      following,
+    });
+  });
+
   app.post("/api/party/blacklist", (req, res) => {
     const db = ensureDatabase();
     const auth = resolvePartyAuth(req, db);
@@ -1361,6 +1435,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       notice?: string;
       pin?: string;
       theme?: PartyRoomTheme;
+      roomMap?: PartyRoomMap;
     };
     const title = String(body.title || `${user.name}'s Royal Lounge`)
       .trim()
@@ -1379,10 +1454,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       });
       return;
     }
-    const theme: PartyRoomTheme =
-      body.theme === "imperial-ruby" || body.theme === "sapphire-darbar"
-        ? body.theme
-        : "vanijya-crown";
+    const theme: PartyRoomTheme = sanitizeRoomTheme(body.theme);
+    const roomMap: PartyRoomMap = sanitizeRoomMap(body.roomMap);
 
     // Reuse or replace any previous active room owned by the same host
     let existingRoom: LiveRoomRuntime | null = null;
@@ -1398,6 +1471,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       existingRoom.title = title;
       existingRoom.notice = notice;
       existingRoom.theme = theme;
+      existingRoom.roomMap = roomMap;
       existingRoom.isLocked = Boolean(rawPin);
       existingRoom.pinHash = rawPin ? hashRoomPin(rawPin) : undefined;
       persistRoomMetadata(existingRoom, db);
@@ -1422,8 +1496,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       isLocked: Boolean(rawPin),
       pinHash: rawPin ? hashRoomPin(rawPin) : undefined,
       theme,
+      roomMap,
       seats: createInitialSeats(user.partyId),
       viewers: new Set<string>([user.partyId]),
+      roomAdmins: new Set<string>(),
       mutedUsers: {},
       messages: [
         {
@@ -1967,6 +2043,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
         if (!alreadyIn) {
           const levelMeta = calculatePartyLevel(actor.xp);
+          const entryBadge = getPartyEntryBadge(levelMeta.level);
           appendRoomMessage(room, {
             id: `ENT-${crypto.randomBytes(4).toString("hex")}`,
             roomId: room.roomId,
@@ -1976,10 +2053,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             senderDp: actor.dp,
             senderLevel: levelMeta.level,
             senderCountry: actor.country,
-            text:
-              levelMeta.level >= 10
-                ? `👑 Royal Lv.${levelMeta.level} ${levelMeta.badgeTitle} entered the room!`
-                : `entered the Party Room`,
+            entryBadgeTitle: entryBadge.title,
+            text: `${entryBadge.icon} [${entryBadge.title}] entered the Party Room!`,
             createdAtIso: new Date().toISOString(),
           });
         }
@@ -2050,7 +2125,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             s.isSelfMuted = true;
           }
         }
-        chosenSeat.isLocked = false;
+        // Keep chosenSeat.isLocked intact so invited speakers can sit on LOCKED seats
+        // without opening the seat to uninvited users!
         chosenSeat.occupantPartyId = actor.partyId;
         chosenSeat.isMutedByHost = false;
         chosenSeat.isSelfMuted = false;
@@ -2097,6 +2173,207 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       const room = liveRooms.get(client.roomId);
       if (!room || !room.isActive) return;
       const isHost = room.hostPartyId === actor.partyId;
+      const isRoomAdmin = !isHost && room.roomAdmins.has(actor.partyId);
+      const actorLevel = calculatePartyLevel(actor.xp).level;
+
+      // Helper enforcing Host & Room Admin level hierarchy:
+      // - Host can moderate anyone except self.
+      // - Room Admin can NEVER moderate Host, and MUST have strictly higher level than target!
+      const checkModerationPermission = (
+        targetPartyId: string
+      ): { ok: true; targetUser?: PartyUserProfile } | { ok: false; error: string } => {
+        if (!targetPartyId || targetPartyId === actor.partyId) {
+          return { ok: false, error: "Invalid moderation target." };
+        }
+        if (targetPartyId === room.hostPartyId) {
+          return { ok: false, error: "Room Host cannot be muted or kicked!" };
+        }
+        const targetUser = partyData.users.find(
+          (u) => u.partyId.toLowerCase() === targetPartyId.toLowerCase()
+        );
+        if (isHost) {
+          return { ok: true, targetUser };
+        }
+        if (!isRoomAdmin) {
+          return { ok: false, error: "Only the Room Host or Room Admin can perform this action." };
+        }
+        const targetLevel = targetUser ? calculatePartyLevel(targetUser.xp).level : 1;
+        if (actorLevel <= targetLevel) {
+          return {
+            ok: false,
+            error: `Level restriction: Your level (Lv.${actorLevel}) must be higher than ${
+              targetUser?.name || targetPartyId
+            } (Lv.${targetLevel}).`,
+          };
+        }
+        return { ok: true, targetUser };
+      };
+
+      if (type === "host_lock_all_seats") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can lock or unlock all seats." });
+          return;
+        }
+        const shouldLock = Boolean(msg.lock);
+        for (const s of room.seats) {
+          if (s.seatIndex >= 1) {
+            s.isLocked = shouldLock;
+          }
+        }
+        persistRoomMetadata(room, db);
+        appendRoomMessage(room, {
+          id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: room.roomId,
+          type: "system",
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel: actorLevel,
+          senderCountry: actor.country,
+          text: shouldLock
+            ? "🔒 Host locked all Crown Seats (Invite-Only Mode — Host can still invite guests onto locked seats)."
+            : "🔓 Host unlocked all Crown Seats! Audience can take open seats freely.",
+          createdAtIso: new Date().toISOString(),
+        });
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "host_toggle_admin") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can assign Room Admins." });
+          return;
+        }
+        const targetPartyId = String(msg.targetPartyId || "").trim();
+        const makeAdmin = Boolean(msg.isAdmin);
+        if (!targetPartyId || targetPartyId === room.hostPartyId) {
+          sendWs(ws, { type: "error", message: "Invalid user for Room Admin." });
+          return;
+        }
+        const targetUser = partyData.users.find(
+          (u) => u.partyId.toLowerCase() === targetPartyId.toLowerCase()
+        );
+        if (!targetUser) {
+          sendWs(ws, { type: "error", message: "User not found." });
+          return;
+        }
+        if (makeAdmin) {
+          if (room.roomAdmins.size >= 10 && !room.roomAdmins.has(targetUser.partyId)) {
+            sendWs(ws, { type: "error", message: "Maximum 10 Room Admins allowed per room." });
+            return;
+          }
+          room.roomAdmins.add(targetUser.partyId);
+        } else {
+          room.roomAdmins.delete(targetUser.partyId);
+        }
+        persistRoomMetadata(room, db);
+        appendRoomMessage(room, {
+          id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: room.roomId,
+          type: "system",
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel: actorLevel,
+          senderCountry: actor.country,
+          text: makeAdmin
+            ? `🛡️ Host promoted ${targetUser.name} to Room Admin! (Can moderate lower-level audience)`
+            : `🛡️ Host removed Room Admin role from ${targetUser.name}.`,
+          createdAtIso: new Date().toISOString(),
+        });
+        sendToPartyUser(targetUser.partyId, {
+          type: "info",
+          message: makeAdmin
+            ? `You are now a Room Admin in "${room.title}"! You can kick/mute users below your level.`
+            : `Your Room Admin role in "${room.title}" was removed by the Host.`,
+        });
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "host_update_room_style") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can change Party Theme or Map." });
+          return;
+        }
+        let changed = false;
+        if (typeof msg.theme === "string") {
+          const nextTheme = sanitizeRoomTheme(msg.theme);
+          if (nextTheme !== room.theme) {
+            room.theme = nextTheme;
+            changed = true;
+          }
+        }
+        if (typeof msg.roomMap === "string") {
+          const nextMap = sanitizeRoomMap(msg.roomMap);
+          if (nextMap !== room.roomMap) {
+            room.roomMap = nextMap;
+            changed = true;
+          }
+        }
+        if (changed) {
+          persistRoomMetadata(room, db);
+          appendRoomMessage(room, {
+            id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "system",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: actorLevel,
+            senderCountry: actor.country,
+            text: "✨ Host updated the Party Room Theme & Stage Map!",
+            createdAtIso: new Date().toISOString(),
+          });
+          broadcastRoomSnapshot(room);
+        }
+        return;
+      }
+
+      if (type === "room_kick_user") {
+        const targetPartyId = String(msg.targetPartyId || "").trim();
+        const perm = checkModerationPermission(targetPartyId);
+        if (!perm.ok) {
+          sendWs(ws, { type: "error", message: perm.error });
+          return;
+        }
+        const resolvedId = perm.targetUser?.partyId || targetPartyId;
+        const targetName = perm.targetUser?.name || resolvedId;
+        const roleLabel = isHost ? "Room Host" : `Room Admin ${actor.name}`;
+        let kickedAny = false;
+        for (const c of Array.from(connectedClients)) {
+          if (c.roomId === room.roomId && c.partyId === resolvedId) {
+            removeUserFromRoom(c, `You were kicked from "${room.title}" by ${roleLabel}.`);
+            kickedAny = true;
+          }
+        }
+        // Also ensure removed from viewers/seats even if socket already closed
+        if (!kickedAny) {
+          room.viewers.delete(resolvedId);
+          for (const s of room.seats) {
+            if (s.occupantPartyId === resolvedId) {
+              s.occupantPartyId = null;
+              s.isSpeaking = false;
+              s.isMutedByHost = false;
+              s.isSelfMuted = true;
+            }
+          }
+        }
+        appendRoomMessage(room, {
+          id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: room.roomId,
+          type: "system",
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel: actorLevel,
+          senderCountry: actor.country,
+          text: `🚫 ${targetName} was kicked from the room by ${roleLabel}.`,
+          createdAtIso: new Date().toISOString(),
+        });
+        broadcastRoomSnapshot(room);
+        return;
+      }
 
       if (type === "host_invite_seat") {
         if (!isHost) {
@@ -2145,7 +2422,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           fromPartyId: actor.partyId,
           fromName: actor.name,
           fromDp: actor.dp,
-          fromLevel: calculatePartyLevel(actor.xp).level,
+          fromLevel: actorLevel,
           createdAtIso: new Date().toISOString(),
           expiresAtMs: Date.now() + 45_000,
         };
@@ -2178,7 +2455,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           type: "info",
           message:
             delivered > 0
-              ? `Seat #${seatIdx} invite sent to ${targetUser.name}! Waiting for Accept/Reject.`
+              ? `Seat #${seatIdx} invite sent to ${targetUser.name}! Works even while seat stays locked.`
               : `Invite notification sent to ${targetUser.name} (currently offline).`,
         });
         return;
@@ -2193,7 +2470,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         const targetSeat = room.seats[seatIndex];
         if (targetSeat.isLocked && !isHost) {
-          sendWs(ws, { type: "error", message: "This Crown Seat is locked by the Host." });
+          sendWs(ws, {
+            type: "error",
+            message: "This Crown Seat is locked (Invite-Only). Ask the Host for a seat invite!",
+          });
           return;
         }
         if (targetSeat.occupantPartyId && targetSeat.occupantPartyId !== actor.partyId) {
@@ -2243,7 +2523,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           return;
         }
         if (seat.isMutedByHost) {
-          sendWs(ws, { type: "error", message: "Your mic is muted by the Room Host." });
+          sendWs(ws, { type: "error", message: "Your mic is muted by the Room Host or Admin." });
           return;
         }
         seat.isSelfMuted = Boolean(msg.muted);
@@ -2269,58 +2549,67 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
 
       if (type === "host_seat_action") {
-        if (!isHost) {
-          sendWs(ws, { type: "error", message: "Only the Room Host can manage seats." });
-          return;
-        }
         const seatIndex = Number(msg.seatIndex);
         const action = String(msg.action || "");
         if (!Number.isInteger(seatIndex) || seatIndex < 1 || seatIndex >= SEAT_COUNT) return;
         const seat = room.seats[seatIndex];
-        if (action === "lock") {
-          if (seat.occupantPartyId) {
-            broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: seat.occupantPartyId });
-            seat.occupantPartyId = null;
+
+        if (action === "lock" || action === "unlock") {
+          if (!isHost) {
+            sendWs(ws, { type: "error", message: "Only the Room Host can lock or unlock seats." });
+            return;
           }
-          seat.isLocked = true;
-          seat.isSpeaking = false;
+          seat.isLocked = action === "lock";
           persistRoomMetadata(room, db);
-        } else if (action === "unlock") {
-          seat.isLocked = false;
-          persistRoomMetadata(room, db);
-        } else if (action === "mute") {
-          seat.isMutedByHost = true;
-          seat.isSpeaking = false;
-        } else if (action === "unmute") {
-          seat.isMutedByHost = false;
-        } else if (action === "kick") {
-          if (seat.occupantPartyId) {
-            broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: seat.occupantPartyId });
+          broadcastRoomSnapshot(room);
+          return;
+        }
+
+        if (action === "mute" || action === "unmute" || action === "kick") {
+          if (!seat.occupantPartyId) return;
+          const perm = checkModerationPermission(seat.occupantPartyId);
+          if (!perm.ok) {
+            sendWs(ws, { type: "error", message: perm.error });
+            return;
+          }
+          if (action === "mute") {
+            seat.isMutedByHost = true;
+            seat.isSpeaking = false;
+          } else if (action === "unmute") {
+            seat.isMutedByHost = false;
+          } else if (action === "kick") {
+            broadcastToRoom(room.roomId, {
+              type: "webrtc_peer_left",
+              partyId: seat.occupantPartyId,
+            });
             seat.occupantPartyId = null;
             seat.isMutedByHost = false;
             seat.isSelfMuted = true;
             seat.isSpeaking = false;
           }
+          broadcastRoomSnapshot(room);
+          return;
         }
-        broadcastRoomSnapshot(room);
         return;
       }
 
       if (type === "host_mute_comment") {
-        if (!isHost) {
-          sendWs(ws, { type: "error", message: "Only the Room Host can mute room comments." });
-          return;
-        }
         const targetId = String(msg.targetPartyId || "").trim();
         const duration = String(msg.duration || "1h").toLowerCase();
-        if (!targetId || targetId === room.hostPartyId) return;
+        const perm = checkModerationPermission(targetId);
+        if (!perm.ok) {
+          sendWs(ws, { type: "error", message: perm.error });
+          return;
+        }
+        const resolvedId = perm.targetUser?.partyId || targetId;
+        const roleLabel = isHost ? "Host" : `Room Admin ${actor.name}`;
 
         if (duration === "unmute") {
-          delete room.mutedUsers[targetId];
+          delete room.mutedUsers[resolvedId];
         } else if (duration === "permanent") {
-          room.mutedUsers[targetId] = {
+          room.mutedUsers[resolvedId] = {
             untilIso: "PERMANENT",
-            reason: "Muted in this room by Host.",
+            reason: `Muted in this room by ${roleLabel}.`,
             mutedBy: actor.partyId,
           };
         } else {
@@ -2331,9 +2620,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             "24h": 1440,
           };
           const mins = minsMap[duration] || 60;
-          room.mutedUsers[targetId] = {
+          room.mutedUsers[resolvedId] = {
             untilIso: new Date(Date.now() + mins * 60000).toISOString(),
-            reason: `Muted from commenting for ${duration} by Host.`,
+            reason: `Muted from commenting for ${duration} by ${roleLabel}.`,
             mutedBy: actor.partyId,
           };
         }
