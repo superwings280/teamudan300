@@ -26,6 +26,7 @@ import type {
   PartyPublicUserCard,
   PartyRoomMap,
   PartyRoomMuteRecord,
+  PartyRoomSeatedPreview,
   PartyRoomSnapshot,
   PartyRoomSummary,
   PartyRoomTheme,
@@ -562,6 +563,26 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const partyData = getPartySlice(db);
     const host = partyData.users.find((u) => u.partyId === room.hostPartyId);
     const seatedCount = room.seats.filter((s) => Boolean(s.occupantPartyId)).length;
+    const seatedUsers: PartyRoomSeatedPreview[] = room.isLocked
+      ? []
+      : room.seats
+          .filter((s) => Boolean(s.occupantPartyId))
+          .map((s) => {
+            const occ = partyData.users.find((u) => u.partyId === s.occupantPartyId);
+            return {
+              partyId: s.occupantPartyId!,
+              name: occ?.name || s.occupantPartyId!,
+              dp: occ?.dp || "avatar:champagne-crown",
+              level: occ ? calculatePartyLevel(occ.xp).level : 1,
+              seatIndex: s.seatIndex,
+              isHost: s.occupantPartyId === room.hostPartyId,
+            };
+          })
+          .sort((a, b) => {
+            if (a.isHost && !b.isHost) return -1;
+            if (!a.isHost && b.isHost) return 1;
+            return a.seatIndex - b.seatIndex;
+          });
     return {
       roomId: room.roomId,
       title: room.title,
@@ -576,6 +597,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       roomMap: room.roomMap,
       viewerCount: Math.max(room.viewers.size, seatedCount),
       seatedCount,
+      seatedUsers,
       createdAtIso: room.createdAtIso,
       isActive: room.isActive,
     };
@@ -828,6 +850,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         sendWs(client.ws, { type: "kicked", roomId, reason });
       }
       broadcastRoomSnapshot(room);
+      broadcastRoomsUpdated();
     }
   }
 
@@ -2548,6 +2571,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           });
         }
         broadcastRoomSnapshot(room);
+        broadcastRoomsUpdated(db);
         return;
       }
 
@@ -2642,6 +2666,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           message: `${actor.name} accepted your invite and took Seat #${chosenSeat.seatIndex}!`,
         });
         broadcastRoomSnapshot(targetRoom);
+        broadcastRoomsUpdated(db);
         return;
       }
 
@@ -2862,6 +2887,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           createdAtIso: new Date().toISOString(),
         });
         broadcastRoomSnapshot(room);
+        broadcastRoomsUpdated(db);
         return;
       }
 
@@ -2985,6 +3011,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         targetSeat.isSelfMuted = Boolean(msg.muted);
         targetSeat.isSpeaking = false;
         broadcastRoomSnapshot(room);
+        broadcastRoomsUpdated(db);
         return;
       }
 
@@ -3002,6 +3029,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         if (changed) {
           broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: actor.partyId });
           broadcastRoomSnapshot(room);
+          broadcastRoomsUpdated(db);
         }
         return;
       }
@@ -3078,6 +3106,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             seat.isSpeaking = false;
           }
           broadcastRoomSnapshot(room);
+          if (action === "kick") {
+            broadcastRoomsUpdated(db);
+          }
           return;
         }
         return;
@@ -3172,22 +3203,56 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
       if (type === "reaction_send") {
         const requestedId = String(msg.reactionId || "").trim().toLowerCase();
-        const requestedEmoji = String(msg.emoji || "").trim().slice(0, 8);
-        const spec =
-          PARTY_SEAT_REACTIONS.find((r) => r.id === requestedId) ||
-          PARTY_SEAT_REACTIONS.find((r) => r.emoji === requestedEmoji);
+        const spec = PARTY_SEAT_REACTIONS.find((r) => r.id === requestedId);
         if (!spec) return;
         const senderSeat = room.seats.find((s) => s.occupantPartyId === actor.partyId);
+
+        let targetSeatIndex: number | null = null;
+        let targetPartyId: string | null = null;
+        let targetName: string | null = null;
+
+        const rawTargetSeat =
+          typeof msg.targetSeatIndex === "number"
+            ? msg.targetSeatIndex
+            : msg.targetSeatIndex !== undefined && msg.targetSeatIndex !== null
+              ? Number(msg.targetSeatIndex)
+              : NaN;
+        const rawTargetPartyId = String(msg.targetPartyId || "").trim();
+
+        const targetSeat = Number.isInteger(rawTargetSeat) && rawTargetSeat >= 0 && rawTargetSeat < SEAT_COUNT
+          ? room.seats[rawTargetSeat]
+          : rawTargetPartyId
+            ? room.seats.find(
+                (s) =>
+                  s.occupantPartyId &&
+                  s.occupantPartyId.toLowerCase() === rawTargetPartyId.toLowerCase()
+              )
+            : undefined;
+
+        if (targetSeat && targetSeat.occupantPartyId) {
+          targetSeatIndex = targetSeat.seatIndex;
+          targetPartyId = targetSeat.occupantPartyId;
+          const targetUser = partyData.users.find((u) => u.partyId === targetSeat.occupantPartyId);
+          targetName = targetUser?.name || targetSeat.occupantPartyId;
+        }
+
+        const senderLevel = calculatePartyLevel(actor.xp).level;
         broadcastToRoom(room.roomId, {
           type: "reaction_burst",
           id: `RX-${crypto.randomBytes(3).toString("hex")}`,
           reactionId: spec.id,
-          emoji: spec.emoji,
           label: spec.label,
+          shortTag: spec.shortTag,
           accentHex: spec.accentHex,
+          secondaryHex: spec.secondaryHex,
           senderPartyId: actor.partyId,
           senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel,
           senderSeatIndex: senderSeat ? senderSeat.seatIndex : null,
+          targetSeatIndex,
+          targetPartyId,
+          targetName,
         });
         return;
       }

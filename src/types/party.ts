@@ -8,6 +8,27 @@ export type PartyRoomTheme =
 
 export type PartyRoomMap = "royal-grid" | "imperial-circle" | "pk-duel" | "heart-stage";
 
+export type PartyReactionId =
+  | "flying-kiss"
+  | "hii-wave"
+  | "hello-salute"
+  | "dil-love"
+  | "warm-hug"
+  | "wah-clap"
+  | "crown-salute"
+  | "fire-swag"
+  | "cute-wink"
+  | "royal-rose";
+
+export interface PartyRoomSeatedPreview {
+  partyId: string;
+  name: string;
+  dp: string;
+  level: number;
+  seatIndex: number;
+  isHost: boolean;
+}
+
 export type PartyProfileFrameId =
   | "bronze-ember"
   | "silver-wing"
@@ -171,6 +192,7 @@ export interface PartyRoomSummary {
   roomMap: PartyRoomMap;
   viewerCount: number;
   seatedCount: number;
+  seatedUsers?: PartyRoomSeatedPreview[];
   createdAtIso: string;
   isActive: boolean;
 }

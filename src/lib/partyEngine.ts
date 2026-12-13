@@ -1,6 +1,9 @@
-import type { PartyProfileFrameId } from "../types/party";
+import type {
+  PartyProfileFrameId,
+  PartyReactionId,
+} from "../types/party";
 
-export type { PartyProfileFrameId };
+export type { PartyProfileFrameId, PartyReactionId };
 
 export interface PartyLevelMeta {
   level: number;
@@ -430,21 +433,106 @@ export const PARTY_ROOM_MAPS = [
 ] as const;
 
 export interface PartySeatReactionSpec {
-  id: "kiss" | "romantic" | "agree" | "angry" | "heart" | "fire" | "crown" | "diamond";
-  emoji: string;
+  id: PartyReactionId;
   label: string;
+  shortTag: string;
   accentHex: string;
+  secondaryHex: string;
+  glowRgba: string;
+  effectStyle: "kiss" | "wave" | "crown" | "love" | "spark";
 }
 
 export const PARTY_SEAT_REACTIONS: PartySeatReactionSpec[] = [
-  { id: "kiss", emoji: "💋", label: "Kiss", accentHex: "#FB7185" },
-  { id: "romantic", emoji: "😍", label: "Romantic", accentHex: "#F472B6" },
-  { id: "agree", emoji: "👍", label: "Agree", accentHex: "#34D399" },
-  { id: "angry", emoji: "💢", label: "Angry", accentHex: "#EF4444" },
-  { id: "heart", emoji: "❤️", label: "Love", accentHex: "#E11D48" },
-  { id: "fire", emoji: "🔥", label: "Fire", accentHex: "#F59E0B" },
-  { id: "crown", emoji: "👑", label: "Royal", accentHex: "#FACC15" },
-  { id: "diamond", emoji: "💎", label: "VIP", accentHex: "#38BDF8" },
+  {
+    id: "flying-kiss",
+    label: "Kiss Dino",
+    shortTag: "KISS",
+    accentHex: "#FB7185",
+    secondaryHex: "#FEF08A",
+    glowRgba: "rgba(251,113,133,0.82)",
+    effectStyle: "kiss",
+  },
+  {
+    id: "hii-wave",
+    label: "Hii Dino",
+    shortTag: "HII!",
+    accentHex: "#34D399",
+    secondaryHex: "#FEF08A",
+    glowRgba: "rgba(52,211,153,0.78)",
+    effectStyle: "wave",
+  },
+  {
+    id: "hello-salute",
+    label: "Hello Dino",
+    shortTag: "HELLO",
+    accentHex: "#FBBF24",
+    secondaryHex: "#FEF9C3",
+    glowRgba: "rgba(251,191,36,0.82)",
+    effectStyle: "crown",
+  },
+  {
+    id: "dil-love",
+    label: "Love Dino",
+    shortTag: "LOVE",
+    accentHex: "#38BDF8",
+    secondaryHex: "#FDA4AF",
+    glowRgba: "rgba(56,189,248,0.8)",
+    effectStyle: "love",
+  },
+  {
+    id: "warm-hug",
+    label: "Hug Panda",
+    shortTag: "HUG",
+    accentHex: "#F97316",
+    secondaryHex: "#FED7AA",
+    glowRgba: "rgba(249,115,22,0.78)",
+    effectStyle: "love",
+  },
+  {
+    id: "wah-clap",
+    label: "Wah Bunny",
+    shortTag: "WAH!",
+    accentHex: "#A855F7",
+    secondaryHex: "#FDE047",
+    glowRgba: "rgba(168,85,247,0.8)",
+    effectStyle: "spark",
+  },
+  {
+    id: "crown-salute",
+    label: "Crown Cub",
+    shortTag: "KING",
+    accentHex: "#FACC15",
+    secondaryHex: "#FEF08A",
+    glowRgba: "rgba(250,204,21,0.86)",
+    effectStyle: "crown",
+  },
+  {
+    id: "fire-swag",
+    label: "Dragon Swag",
+    shortTag: "SWAG",
+    accentHex: "#EA580C",
+    secondaryHex: "#FDE047",
+    glowRgba: "rgba(234,88,12,0.84)",
+    effectStyle: "spark",
+  },
+  {
+    id: "cute-wink",
+    label: "Wink Kitty",
+    shortTag: "WINK",
+    accentHex: "#EC4899",
+    secondaryHex: "#FDE68A",
+    glowRgba: "rgba(236,72,153,0.8)",
+    effectStyle: "kiss",
+  },
+  {
+    id: "royal-rose",
+    label: "Rose Dino",
+    shortTag: "ROSE",
+    accentHex: "#E11D48",
+    secondaryHex: "#FDA4AF",
+    glowRgba: "rgba(225,29,72,0.82)",
+    effectStyle: "kiss",
+  },
 ];
 
 export interface PartyProfileFrameSpec {

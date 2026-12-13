@@ -793,152 +793,261 @@
 }
 
 /* ========================================================================== */
-/* TEAM PARTY — ANIMATED SEAT EMOJI REACTIONS (GPU COMPOSITED)                */
+/* TEAM PARTY — DINO & MASCOT DP-CIRCLE ANIMATIONS (GPU COMPOSITED)           */
 /* ========================================================================== */
+
+@keyframes tpDpMascotTakeover {
+  0% {
+    opacity: 0;
+    transform: scale(0.32) rotate(-8deg);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.16) rotate(4deg);
+  }
+  28% {
+    transform: scale(0.98) rotate(-2deg);
+  }
+  45% {
+    transform: scale(1.08) rotate(3deg);
+  }
+  65% {
+    transform: scale(1.02) rotate(-2deg);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1.06) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.45) rotate(6deg);
+  }
+}
+
+@keyframes tpMascotBodyBob {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-2.4px) scale(1.03);
+  }
+}
+
+@keyframes tpMascotArmWave {
+  0%,
+  100% {
+    transform: rotate(-10deg);
+  }
+  50% {
+    transform: rotate(22deg);
+  }
+}
+
+@keyframes tpMascotPropFloat {
+  0%,
+  100% {
+    transform: translateY(0px) scale(0.95);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translateY(-3.2px) scale(1.14);
+    opacity: 1;
+  }
+}
+
+@keyframes tpMascotFlameFlicker {
+  0%,
+  100% {
+    transform: scale(0.92) rotate(-3deg);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.14) rotate(4deg);
+    opacity: 1;
+  }
+}
 
 @keyframes tpSeatReactPop {
   0% {
     opacity: 0;
-    transform: translate(-50%, 10px) scale(0.45);
+    transform: scale(0.42);
   }
   18% {
     opacity: 1;
-    transform: translate(-50%, -4px) scale(1.18);
+    transform: scale(1.16);
   }
-  32% {
-    transform: translate(-50%, 0px) scale(1);
+  36% {
+    transform: scale(1);
   }
   82% {
     opacity: 1;
-    transform: translate(-50%, -6px) scale(1.04);
+    transform: scale(1.05);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -18px) scale(0.85);
+    transform: scale(0.6);
   }
 }
 
 @keyframes tpSeatReactKiss {
   0% {
     opacity: 0;
-    transform: translate(-50%, 12px) scale(0.5) rotate(-14deg);
+    transform: scale(0.42) rotate(-10deg);
   }
   20% {
     opacity: 1;
-    transform: translate(-50%, -4px) scale(1.25) rotate(8deg);
+    transform: scale(1.18) rotate(6deg);
   }
-  42% {
-    transform: translate(-50%, -8px) scale(1.08) rotate(-6deg);
+  45% {
+    transform: scale(1.06) rotate(-5deg);
   }
-  64% {
-    transform: translate(-50%, -10px) scale(1.2) rotate(6deg);
+  70% {
+    transform: scale(1.14) rotate(5deg);
   }
-  85% {
+  86% {
     opacity: 1;
-    transform: translate(-50%, -14px) scale(1.05) rotate(0deg);
+    transform: scale(1.04) rotate(0deg);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -26px) scale(0.85);
+    transform: scale(0.55);
   }
 }
 
-@keyframes tpSeatReactRomantic {
+@keyframes tpSeatReactWave {
   0% {
     opacity: 0;
-    transform: translate(-50%, 10px) scale(0.6);
+    transform: scale(0.45) rotate(-8deg);
   }
   22% {
     opacity: 1;
-    transform: translate(-50%, -4px) scale(1.18);
+    transform: scale(1.14) rotate(9deg);
   }
-  48% {
-    transform: translate(-50%, -9px) scale(1.24);
+  42% {
+    transform: scale(1.06) rotate(-8deg);
   }
-  72% {
-    transform: translate(-50%, -6px) scale(1.12);
+  62% {
+    transform: scale(1.12) rotate(7deg);
+  }
+  85% {
+    opacity: 1;
+    transform: scale(1.04) rotate(0deg);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -20px) scale(0.88);
+    transform: scale(0.55);
   }
 }
 
-@keyframes tpSeatReactAgree {
+@keyframes tpSeatReactCrown {
   0% {
     opacity: 0;
-    transform: translate(-50%, 10px) scale(0.5);
+    transform: scale(0.38);
   }
-  20% {
+  22% {
     opacity: 1;
-    transform: translate(-50%, -6px) scale(1.22);
+    transform: scale(1.2);
   }
-  38% {
-    transform: translate(-50%, 1px) scale(1.04);
-  }
-  56% {
-    transform: translate(-50%, -5px) scale(1.15);
+  50% {
+    transform: scale(1.08);
   }
   84% {
     opacity: 1;
-    transform: translate(-50%, -4px) scale(1.04);
+    transform: scale(1.06);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -16px) scale(0.88);
+    transform: scale(0.55);
   }
 }
 
-@keyframes tpSeatReactAngry {
+@keyframes tpDpShockwave {
   0% {
-    opacity: 0;
-    transform: translate(-50%, 8px) scale(0.55);
-  }
-  18% {
-    opacity: 1;
-    transform: translate(calc(-50% - 4px), -2px) scale(1.2);
-  }
-  30% {
-    transform: translate(calc(-50% + 4px), -2px) scale(1.2);
-  }
-  42% {
-    transform: translate(calc(-50% - 4px), -3px) scale(1.16);
-  }
-  54% {
-    transform: translate(calc(-50% + 4px), -3px) scale(1.16);
-  }
-  78% {
-    opacity: 1;
-    transform: translate(-50%, -4px) scale(1.05);
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.7);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -16px) scale(0.85);
+    transform: translate(-50%, -50%) scale(2.35);
   }
+}
+
+@keyframes tpDpParticleFly {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--px, 0px) * 0.35), calc(-50% + var(--py, -20px) * 0.35)) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--px, 0px)), calc(-50% + var(--py, -48px))) scale(0.45);
+  }
+}
+
+.tp-dp-mascot-takeover {
+  animation: tpDpMascotTakeover 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.tp-mascot-body {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: tpMascotBodyBob 0.85s ease-in-out infinite;
+  will-change: transform;
+}
+
+.tp-mascot-arm {
+  transform-box: fill-box;
+  transform-origin: 20% 70%;
+  animation: tpMascotArmWave 0.52s ease-in-out infinite;
+  will-change: transform;
+}
+
+.tp-mascot-prop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tpMascotPropFloat 0.9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.tp-mascot-flame {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: tpMascotFlameFlicker 0.42s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 .tp-seat-react-pop {
-  animation: tpSeatReactPop 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: tpSeatReactPop 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
 .tp-seat-react-kiss {
-  animation: tpSeatReactKiss 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: tpSeatReactKiss 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
-.tp-seat-react-romantic {
-  animation: tpSeatReactRomantic 2.35s ease-in-out forwards;
+.tp-seat-react-wave {
+  animation: tpSeatReactWave 2.5s ease-in-out forwards;
   will-change: transform, opacity;
 }
 
-.tp-seat-react-agree {
-  animation: tpSeatReactAgree 2.35s ease-out forwards;
+.tp-seat-react-crown {
+  animation: tpSeatReactCrown 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
-.tp-seat-react-angry {
-  animation: tpSeatReactAngry 2.35s ease-in-out forwards;
+.tp-dp-shockwave {
+  animation: tpDpShockwave 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.tp-dp-particle {
+  animation: tpDpParticleFly 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
@@ -978,11 +1087,17 @@
   .tp-frame-spin-rev,
   .tp-frame-pulse,
   .tp-frame-crown,
+  .tp-dp-mascot-takeover,
+  .tp-mascot-body,
+  .tp-mascot-arm,
+  .tp-mascot-prop,
+  .tp-mascot-flame,
   .tp-seat-react-pop,
   .tp-seat-react-kiss,
-  .tp-seat-react-romantic,
-  .tp-seat-react-agree,
-  .tp-seat-react-angry {
+  .tp-seat-react-wave,
+  .tp-seat-react-crown,
+  .tp-dp-shockwave,
+  .tp-dp-particle {
     animation: none !important;
     transition: none !important;
   }
