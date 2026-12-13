@@ -42,9 +42,13 @@ import {
   XCircle,
 } from "lucide-react";
 import royalCrownPartyBg from "../assets/images/royal_crown_party_bg_1796962861587.jpg";
-import { usePartyVoice } from "../hooks/usePartyVoice";
+import { clearSavedMicPermission, usePartyVoice } from "../hooks/usePartyVoice";
 import { compressDpImageFile } from "../lib/dpImage";
-import { signInWithGooglePopup, signOutFirebaseGoogle } from "../lib/firebase";
+import {
+  FirebaseUnauthorizedDomainError,
+  signInWithGooglePopup,
+  signOutFirebaseGoogle,
+} from "../lib/firebase";
 import {
   authPartyWithGoogle,
   claimPartyReferralXp,
@@ -94,6 +98,27 @@ interface LivePartyRoomViewProps {
 }
 
 const STORAGE_PARTY_TOKEN_KEY = "UDAN_PARTY_SESSION_TOKEN";
+const STORAGE_PARTY_NOTIF_GRANTED_KEY = "UDAN_PARTY_NOTIF_GRANTED";
+
+function readSavedNotifGranted(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_PARTY_NOTIF_GRANTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSavedNotifGranted(granted: boolean): void {
+  try {
+    if (granted) {
+      localStorage.setItem(STORAGE_PARTY_NOTIF_GRANTED_KEY, "1");
+    } else {
+      localStorage.removeItem(STORAGE_PARTY_NOTIF_GRANTED_KEY);
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 function readPartyToken(): string {
   try {
@@ -155,6 +180,10 @@ export function LivePartyRoomView({
 
   const [loading, setLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
+  const [authDomainError, setAuthDomainError] = useState<{
+    hostname: string;
+    projectId: string;
+  } | null>(null);
   const [profile, setProfile] = useState<PartyUserProfile | null>(null);
   const [rooms, setRooms] = useState<PartyRoomSummary[]>([]);
   const [blacklistedUsers, setBlacklistedUsers] = useState<PartyPublicUserCard[]>([]);
@@ -169,7 +198,15 @@ export function LivePartyRoomView({
     if (typeof window === "undefined" || typeof Notification === "undefined") {
       return "unsupported";
     }
-    return Notification.permission as "default" | "granted" | "denied";
+    if (Notification.permission === "granted") {
+      writeSavedNotifGranted(true);
+      return "granted";
+    }
+    if (Notification.permission === "denied") {
+      writeSavedNotifGranted(false);
+      return "denied";
+    }
+    return readSavedNotifGranted() ? "granted" : "default";
   });
   const [pendingSeatInvite, setPendingSeatInvite] = useState<PartySeatInvite | null>(null);
   const [inviteCountdownSec, setInviteCountdownSec] = useState(45);
@@ -299,16 +336,24 @@ export function LivePartyRoomView({
       onToastRef.current("Browser notifications are not supported on this device.");
       return;
     }
+    if (Notification.permission === "granted") {
+      writeSavedNotifGranted(true);
+      setBrowserNotifPerm("granted");
+      onToastRef.current("Notifications are already enabled & saved on this browser.");
+      return;
+    }
     try {
       const result = await Notification.requestPermission();
       setBrowserNotifPerm(result as "default" | "granted" | "denied");
       if (result === "granted") {
-        onToastRef.current("Notifications enabled! Follow & Invite alerts will pop up live.");
+        writeSavedNotifGranted(true);
+        onToastRef.current("Notifications enabled & saved! Follow & Invite alerts will pop up live.");
         fireBrowserNotification(
           "TEAM UDAN Party Room",
           "Live Follow, Room & Crown Seat Invite notifications are now active."
         );
       } else if (result === "denied") {
+        writeSavedNotifGranted(false);
         onToastRef.current(
           "Notifications blocked in browser settings. Allow notifications from your address bar."
         );
@@ -703,6 +748,7 @@ export function LivePartyRoomView({
 
   const handleGoogleLogin = async () => {
     setSigningIn(true);
+    setAuthDomainError(null);
     try {
       const gUser = await signInWithGooglePopup();
       const res = await authPartyWithGoogle(gUser.idToken);
@@ -715,9 +761,14 @@ export function LivePartyRoomView({
         setShowProfileModal(true);
       }
     } catch (err) {
-      onToast(
-        err instanceof Error ? err.message : "Google Sign-In was cancelled or failed."
-      );
+      if (err instanceof FirebaseUnauthorizedDomainError) {
+        setAuthDomainError({ hostname: err.hostname, projectId: err.projectId });
+        onToast(`Unauthorized domain: ${err.hostname}`);
+      } else {
+        onToast(
+          err instanceof Error ? err.message : "Google Sign-In was cancelled or failed."
+        );
+      }
     } finally {
       setSigningIn(false);
     }
@@ -725,7 +776,7 @@ export function LivePartyRoomView({
 
   const handleLogout = async () => {
     if (activeRoom) {
-      sendWsMessage({ type: "leave_room" });
+      sendWsMessage({ type: "leave_room", roomId: activeRoom.roomId });
       stopVoice();
       setActiveRoom(null);
     }
@@ -736,8 +787,16 @@ export function LivePartyRoomView({
     }
     await signOutFirebaseGoogle();
     updateToken("");
+    // Clear saved mic & notification permission flags ONLY when user explicitly logs out
+    clearSavedMicPermission();
+    writeSavedNotifGranted(false);
+    if (typeof window !== "undefined" && typeof Notification !== "undefined") {
+      setBrowserNotifPerm(Notification.permission as "default" | "granted" | "denied");
+    }
     setProfile(null);
     setBlacklistedUsers([]);
+    setNotifications([]);
+    setUnreadNotifCount(0);
     onToast("Signed out of Live Party Room.");
   };
 
@@ -1968,6 +2027,41 @@ export function LivePartyRoomView({
                     </svg>
                     <span>{signingIn ? "Signing in with Google..." : "Continue with Google"}</span>
                   </button>
+
+                  {authDomainError && (
+                    <div className="mt-4 rounded-2xl border border-rose-400/50 bg-rose-950/65 p-3.5 text-left">
+                      <p className="text-xs font-extrabold text-rose-200">
+                        Domain not authorized in Firebase Auth
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-amber-100/85">
+                        Add this exact domain in{" "}
+                        <strong>Firebase Console → Authentication → Settings → Authorized domains</strong>:
+                      </p>
+                      <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-black/45 px-2.5 py-2">
+                        <code className="truncate font-mono-tabular text-[11px] font-bold text-[#FDE047]">
+                          {authDomainError.hostname}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard
+                              .writeText(authDomainError.hostname)
+                              .then(() => onToast(`Copied domain: ${authDomainError.hostname}`))
+                              .catch(() => {});
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#FDE047] px-2.5 py-1 text-[10px] font-extrabold text-[#1E0B0E]"
+                        >
+                          <Copy className="h-3 w-3" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                      {authDomainError.projectId && (
+                        <p className="mt-1.5 text-[10px] text-amber-200/75">
+                          Project ID: <span className="font-mono-tabular font-bold">{authDomainError.projectId}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   <p className="mt-4 text-xs text-amber-200/70">
                     Your Team Party ID stays logged in on this browser until you tap Logout.

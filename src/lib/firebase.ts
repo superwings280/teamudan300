@@ -22,6 +22,23 @@ googleProvider.setCustomParameters({
   prompt: "select_account",
 });
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId || "";
+
+export class FirebaseUnauthorizedDomainError extends Error {
+  readonly code = "auth/unauthorized-domain";
+  readonly hostname: string;
+  readonly projectId: string;
+
+  constructor(hostname: string, projectId: string) {
+    super(
+      `Domain "${hostname}" is not yet authorized in Firebase Authentication. Add this domain under Firebase Console -> Authentication -> Settings -> Authorized domains.`
+    );
+    this.name = "FirebaseUnauthorizedDomainError";
+    this.hostname = hostname;
+    this.projectId = projectId;
+  }
+}
+
 export async function signInWithGooglePopup(): Promise<{
   idToken: string;
   uid: string;
@@ -29,16 +46,31 @@ export async function signInWithGooglePopup(): Promise<{
   displayName: string;
   photoURL: string;
 }> {
-  const result = await signInWithPopup(firebaseAuth, googleProvider);
-  const user = result.user;
-  const idToken = await user.getIdToken(true);
-  return {
-    idToken,
-    uid: user.uid,
-    email: user.email || "",
-    displayName: user.displayName || "",
-    photoURL: user.photoURL || "",
-  };
+  try {
+    const result = await signInWithPopup(firebaseAuth, googleProvider);
+    const user = result.user;
+    const idToken = await user.getIdToken(true);
+    return {
+      idToken,
+      uid: user.uid,
+      email: user.email || "",
+      displayName: user.displayName || "",
+      photoURL: user.photoURL || "",
+    };
+  } catch (err) {
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code || "")
+        : "";
+    if (code === "auth/unauthorized-domain") {
+      const hostname =
+        typeof window !== "undefined" && window.location?.hostname
+          ? window.location.hostname
+          : "current domain";
+      throw new FirebaseUnauthorizedDomainError(hostname, FIREBASE_PROJECT_ID);
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebaseGoogle(): Promise<void> {

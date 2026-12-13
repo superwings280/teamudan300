@@ -11,6 +11,32 @@ const RTC_CONFIG: RTCConfiguration = {
 
 export type MicPermissionStatus = "prompt" | "granted" | "denied" | "unsupported";
 
+export const STORAGE_PARTY_MIC_GRANTED_KEY = "UDAN_PARTY_MIC_GRANTED";
+
+function readSavedMicGranted(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_PARTY_MIC_GRANTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSavedMicGranted(granted: boolean): void {
+  try {
+    if (granted) {
+      localStorage.setItem(STORAGE_PARTY_MIC_GRANTED_KEY, "1");
+    } else {
+      localStorage.removeItem(STORAGE_PARTY_MIC_GRANTED_KEY);
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+export function clearSavedMicPermission(): void {
+  writeSavedMicGranted(false);
+}
+
 interface UsePartyVoiceOptions {
   myPartyId: string | null;
   activeRoom: PartyRoomSnapshot | null;
@@ -42,7 +68,9 @@ export function usePartyVoice({
 
   const [micActive, setMicActive] = useState(false);
   const [micError, setMicError] = useState("");
-  const [micPermission, setMicPermission] = useState<MicPermissionStatus>("prompt");
+  const [micPermission, setMicPermission] = useState<MicPermissionStatus>(() =>
+    readSavedMicGranted() ? "granted" : "prompt"
+  );
   const [speakerMutedAll, setSpeakerMutedAll] = useState(false);
   speakerMutedRef.current = speakerMutedAll;
 
@@ -61,7 +89,7 @@ export function usePartyVoice({
       .join(",");
   }, [activeRoom, myPartyId]);
 
-  // Monitor browser microphone permission status where supported
+  // Monitor browser microphone permission status where supported and persist once granted
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setMicPermission("unsupported");
@@ -69,9 +97,21 @@ export function usePartyVoice({
     }
     let permObj: PermissionStatus | null = null;
     let mounted = true;
+    const syncPerm = (state: PermissionState) => {
+      if (!mounted) return;
+      if (state === "granted") {
+        writeSavedMicGranted(true);
+        setMicPermission("granted");
+      } else if (state === "denied") {
+        writeSavedMicGranted(false);
+        setMicPermission("denied");
+      } else {
+        setMicPermission(readSavedMicGranted() ? "granted" : "prompt");
+      }
+    };
     const handlePermChange = () => {
-      if (!mounted || !permObj) return;
-      setMicPermission(permObj.state as MicPermissionStatus);
+      if (!permObj) return;
+      syncPerm(permObj.state);
     };
     if (navigator.permissions?.query) {
       navigator.permissions
@@ -79,7 +119,7 @@ export function usePartyVoice({
         .then((status) => {
           if (!mounted) return;
           permObj = status;
-          setMicPermission(status.state as MicPermissionStatus);
+          syncPerm(status.state);
           status.addEventListener("change", handlePermChange);
         })
         .catch(() => {
@@ -110,7 +150,26 @@ export function usePartyVoice({
     }
   }, []);
 
-  const stopLocalMic = useCallback(() => {
+  // Soft-mute mic tracks while staying in room so browser NEVER re-prompts on unmute/seat switch
+  const muteLocalMic = useCallback(() => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getAudioTracks()) {
+        track.enabled = false;
+      }
+    }
+    if (lastSpeakingRef.current) {
+      lastSpeakingRef.current = false;
+      sendSignal({ type: "seat_speaking", speaking: false });
+    }
+    setMicActive(false);
+  }, [sendSignal]);
+
+  // Full hardware mic release (only on room exit, logout, or unmount)
+  const releaseLocalMic = useCallback(() => {
     if (vadTimerRef.current !== null) {
       window.clearInterval(vadTimerRef.current);
       vadTimerRef.current = null;
@@ -288,7 +347,7 @@ export function usePartyVoice({
         return { ok: false, error: msg };
       }
 
-      // Reuse active live mic stream if already captured
+      // Reuse existing live mic stream without re-calling getUserMedia (zero re-prompt!)
       if (
         localStreamRef.current &&
         localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
@@ -296,9 +355,11 @@ export function usePartyVoice({
         for (const t of localStreamRef.current.getAudioTracks()) {
           t.enabled = true;
         }
+        writeSavedMicGranted(true);
         setMicPermission("granted");
         setMicError("");
         setMicActive(true);
+        startVadMonitor(localStreamRef.current);
         void pushOffersToCurrentPeers();
         return { ok: true };
       }
@@ -313,6 +374,7 @@ export function usePartyVoice({
       });
 
       localStreamRef.current = stream;
+      writeSavedMicGranted(true);
       setMicPermission("granted");
       setMicError("");
       setMicActive(true);
@@ -323,6 +385,7 @@ export function usePartyVoice({
       const errName = err instanceof DOMException ? err.name : "";
       let message = "Microphone permission blocked. Please allow Microphone in your browser settings.";
       if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+        writeSavedMicGranted(false);
         setMicPermission("denied");
         message =
           "Mic permission denied! Tap the lock/mic icon in your browser address bar and select Allow Microphone.";
@@ -367,20 +430,28 @@ export function usePartyVoice({
   // Synchronize mic capture & peer offers cleanly when seat state or peer list changes
   useEffect(() => {
     if (!activeRoom?.roomId || !myPartyId) {
-      stopLocalMic();
+      releaseLocalMic();
       cleanupAllPeers();
       return;
     }
 
     if (!shouldTransmitMic) {
-      stopLocalMic();
+      muteLocalMic();
       return;
     }
 
-    if (localStreamRef.current) {
+    if (
+      localStreamRef.current &&
+      localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
+    ) {
+      for (const t of localStreamRef.current.getAudioTracks()) {
+        t.enabled = true;
+      }
+      setMicActive(true);
+      startVadMonitor(localStreamRef.current);
       void pushOffersToCurrentPeers();
     } else {
-      // Fallback capture if seat became unmuted via server snapshot (e.g. Host unmuted user)
+      // Capture automatically once seated & unmuted (already granted in browser -> silent reuse)
       void requestMicPermission();
     }
   }, [
@@ -390,7 +461,9 @@ export function usePartyVoice({
     shouldTransmitMic,
     pushOffersToCurrentPeers,
     requestMicPermission,
-    stopLocalMic,
+    startVadMonitor,
+    muteLocalMic,
+    releaseLocalMic,
     cleanupAllPeers,
   ]);
 
@@ -464,9 +537,9 @@ export function usePartyVoice({
   );
 
   const stopVoice = useCallback(() => {
-    stopLocalMic();
+    releaseLocalMic();
     cleanupAllPeers();
-  }, [stopLocalMic, cleanupAllPeers]);
+  }, [releaseLocalMic, cleanupAllPeers]);
 
   // Full cleanup on unmount
   useEffect(() => {
