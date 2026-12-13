@@ -267,6 +267,8 @@ export function SlotArcadeView({
 
   const timersRef = useRef<number[]>([]);
   const mountedRef = useRef(true);
+  const isSpinningRef = useRef(false);
+  const pendingOverviewRefreshRef = useRef<boolean | null>(null);
   const lastMidnightRefreshKeyRef = useRef<string>(getIstDateKey());
   const displayGridRef = useRef<Grid5x3>(INITIAL_GRID);
 
@@ -376,12 +378,17 @@ export function SlotArcadeView({
 
   const loadOverview = useCallback(
     async (forceSheetRefresh = false) => {
+      if (isSpinningRef.current) {
+        pendingOverviewRefreshRef.current =
+          Boolean(pendingOverviewRefreshRef.current) || forceSheetRefresh;
+        return;
+      }
       try {
         const res = await fetchSlotOverview(
           playerTokenRef.current || undefined,
           forceSheetRefresh
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || isSpinningRef.current) return;
         setConfig(res.config);
         setProfile(res.profile);
         if (res.profile && res.sessionToken) {
@@ -904,9 +911,14 @@ export function SlotArcadeView({
     unlockSlotAudio();
 
     const snapshotPrev = displayGridRef.current;
+    const preSpinCredits = profile.credits;
     setPrevGrid(snapshotPrev);
     setSpinNonce((n) => n + 1);
+    isSpinningRef.current = true;
     setIsSpinning(true);
+    setProfile((prev) =>
+      prev ? { ...prev, credits: Math.max(0, prev.credits - betCredits) } : prev
+    );
     setIsAnticipationActive(false);
     setMatchedPaylines([]);
     setLastWinCredits(0);
@@ -990,6 +1002,7 @@ export function SlotArcadeView({
             if (colIdx === 4) {
               clearSpinTimers();
               stopReelSpinLoop();
+              isSpinningRef.current = false;
               setIsSpinning(false);
               setIsAnticipationActive(false);
               setProfile(response.profile);
@@ -1004,6 +1017,16 @@ export function SlotArcadeView({
               setLastWinCredits(response.totalWinCredits);
               setLastJackpotBonus(response.jackpotWonCredits || 0);
               setLastWinTier(response.winTier);
+
+              if (pendingOverviewRefreshRef.current !== null) {
+                const forceAfterSpin = pendingOverviewRefreshRef.current;
+                pendingOverviewRefreshRef.current = null;
+                window.setTimeout(() => {
+                  if (mountedRef.current && !isSpinningRef.current) {
+                    void loadOverview(forceAfterSpin);
+                  }
+                }, 450);
+              }
 
               if (response.totalWinCredits > 0) {
                 playSlotWinSound(response.winTier, muted);
@@ -1036,9 +1059,11 @@ export function SlotArcadeView({
       clearSpinTimers();
       stopReelSpinLoop();
       setReelPhases(IDLE_PHASES);
+      isSpinningRef.current = false;
       setIsSpinning(false);
       setIsAnticipationActive(false);
       setAutoSpinsLeft(0);
+      setProfile((prev) => (prev ? { ...prev, credits: preSpinCredits } : prev));
       handleSessionExpiredError(error, "Spin could not complete");
     }
   }, [
@@ -1047,6 +1072,7 @@ export function SlotArcadeView({
     profile,
     betCredits,
     clearSpinTimers,
+    loadOverview,
     muted,
     turboMode,
     onToast,

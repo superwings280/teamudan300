@@ -134,6 +134,7 @@ export interface SlotDailyTop3ArchiveRecord {
 
 export interface SheetProfileSyncBaseline {
   name: string;
+  phone?: string;
   credits: number;
   poppoCoins: number;
   dpLabel: string;

@@ -11,7 +11,11 @@ import {
   registerPartyRoomServer,
 } from "./server/partyRoomServer.ts";
 import { createDefaultPortalDatabase, createDefaultSlotData } from "./src/data/defaults.ts";
-import { calculateAgeFromDob, calculatePartyLevel } from "./src/lib/partyEngine.ts";
+import {
+  calculateAgeFromDob,
+  calculatePartyLevel,
+  getXpThresholdForLevel,
+} from "./src/lib/partyEngine.ts";
 import type {
   PartyGender,
   PartyRoomMuteRecord,
@@ -860,6 +864,7 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       dpLabel: encodePartyDpForSheet(u.dp),
       bio: u.bio || "",
       xp: Math.max(0, Math.round(u.xp || 0)),
+      level: calculatePartyLevel(u.xp || 0).level,
       bannedUntilIso: u.bannedUntilIso || "",
       banReason: u.banReason || "",
       globalCommentMutedUntilIso: u.globalCommentMutedUntilIso || "",
@@ -1363,51 +1368,70 @@ function applyPulledSheetState(
         }
       }
 
-      // Skip overwriting locally modified wallet/Name/DP while a fresh local claim or edit awaits Sheet confirmation
+      // Field-level 3-way merge (base vs local vs Sheet) so manual Google Sheet edits ALWAYS stick
+      // even when the user recently spun or Admin did not manually edit the Updated At ISO cell.
       const hasPendingLocalSync = profile.sheetSynced === false;
+      const localDpLabel = getProfileDpSheetLabel(profile.dp);
+      let appliedSheetOverride = false;
 
-      // Wallet Credits & Poppo Coins:
-      // - Credits sync when newer in Sheet OR edited by Admin away from baseline.
-      // - Poppo Coins ONLY change from Sheet if Admin explicitly changed the Poppo Coins cell
-      //   away from the last-synced baseline (or initial hydration with no baseline).
-      //   Spins and daily credit claims NEVER modify Poppo Coins!
-      if (!hasPendingLocalSync && (isInitialSheetHydration || base || sheetIsNewer)) {
-        if (Number.isFinite(sheetCreditsRaw)) {
-          const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
-          const adminOrNewerCreditsEdit =
-            isInitialSheetHydration ||
-            sheetIsNewer ||
-            (Boolean(base) && clampedCredits !== base.credits && !sheetIsStrictlyOlder);
-          if (adminOrNewerCreditsEdit && clampedCredits !== profile.credits) {
-            profile.credits = clampedCredits;
-            profileChanged = true;
-          }
-        }
-        if (Number.isFinite(sheetCoinsRaw)) {
-          const clampedCoins = Math.max(0, Math.round(sheetCoinsRaw));
-          const explicitSheetCoinsEdit =
-            Boolean(base) && clampedCoins !== base.poppoCoins;
-          const initialHydrateOnly = isInitialSheetHydration && !base;
-          if ((explicitSheetCoinsEdit || initialHydrateOnly) && clampedCoins !== profile.poppoCoins) {
-            profile.poppoCoins = clampedCoins;
-            profileChanged = true;
-          }
+      // Fun Credits: honor explicit Sheet edits unless the same Credits field has an un-synced local spin/claim
+      if (Number.isFinite(sheetCreditsRaw)) {
+        const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
+        const sheetEditedCredits = Boolean(base) && clampedCredits !== base.credits;
+        const localEditedCredits = Boolean(base) && profile.credits !== base.credits;
+        const shouldAcceptSheetCredits =
+          (isInitialSheetHydration && !base) ||
+          (sheetEditedCredits && (!hasPendingLocalSync || !localEditedCredits)) ||
+          (sheetIsNewer && !hasPendingLocalSync && !localEditedCredits);
+        if (shouldAcceptSheetCredits && clampedCredits !== profile.credits) {
+          profile.credits = clampedCredits;
+          profileChanged = true;
+          appliedSheetOverride = true;
         }
       }
 
-      if (sheetPhoneRaw && !profile.phone) {
-        profile.phone = sheetPhoneRaw;
-        profileChanged = true;
+      // Poppo Coins: spins & daily claims NEVER touch Poppo Coins, so explicit Sheet edits ALWAYS win
+      if (Number.isFinite(sheetCoinsRaw)) {
+        const clampedCoins = Math.max(0, Math.round(sheetCoinsRaw));
+        const explicitSheetCoinsEdit = Boolean(base) && clampedCoins !== base.poppoCoins;
+        const localEditedCoins = Boolean(base) && profile.poppoCoins !== base.poppoCoins;
+        const initialHydrateOnly = isInitialSheetHydration && !base;
+        if (
+          (initialHydrateOnly || (explicitSheetCoinsEdit && (!hasPendingLocalSync || !localEditedCoins))) &&
+          clampedCoins !== profile.poppoCoins
+        ) {
+          profile.poppoCoins = clampedCoins;
+          profileChanged = true;
+          appliedSheetOverride = true;
+        }
+      }
+
+      // Phone Number: honor explicit Sheet edits as well as filling blank phones
+      const basePhone = base ? (base.phone ?? "") : "";
+      const sheetEditedPhone = Boolean(base) && sheetPhoneRaw !== basePhone;
+      const localEditedPhone = Boolean(base) && (profile.phone || "") !== basePhone;
+      if (
+        (isInitialSheetHydration && !base && sheetPhoneRaw) ||
+        (sheetEditedPhone && (!hasPendingLocalSync || !localEditedPhone)) ||
+        (!base && sheetPhoneRaw && !profile.phone)
+      ) {
+        if (sheetPhoneRaw !== (profile.phone || "")) {
+          profile.phone = sheetPhoneRaw;
+          profileChanged = true;
+          appliedSheetOverride = true;
+        }
       }
 
       // Nickname moderation: custom replacement or explicit REMOVE / RESET / blank
       const isNameClearCommand =
         sheetNameRaw === "" ||
         /^(REMOVE|RESET|CLEAR|DELETE)$/i.test(sheetNameRaw);
+      const sheetEditedName = Boolean(base) && sheetNameRaw !== base.name;
+      const localEditedName = Boolean(base) && profile.name !== base.name;
       if (
-        !hasPendingLocalSync &&
-        !sheetIsStrictlyOlder &&
-        (isInitialSheetHydration || (base ? sheetNameRaw !== base.name : isNameClearCommand))
+        (isInitialSheetHydration && !base) ||
+        (sheetEditedName && (!hasPendingLocalSync || !localEditedName)) ||
+        (!base && isNameClearCommand && !hasPendingLocalSync)
       ) {
         const nextName = isNameClearCommand
           ? `Player ${profile.poppoId}`
@@ -1416,26 +1440,30 @@ function applyPulledSheetState(
           profile.name = nextName;
           profileChanged = true;
           identityChanged = true;
+          appliedSheetOverride = true;
         }
       }
 
       // DP moderation: clearing cell or typing REMOVE / RESET / DEFAULT strips custom DP to default emblem.
-      // Never let a legacy "Custom Uploaded DP" placeholder or a stale pre-sync Sheet cell overwrite a freshly saved local photo.
+      // Never let a legacy "Custom Uploaded DP" placeholder overwrite a freshly saved local photo.
       const isDpClearCommand =
         sheetDpRaw === "" ||
         /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
       const isLegacyPlaceholder = sheetDpRaw === "Custom Uploaded DP";
+      const sheetEditedDp = Boolean(base) && sheetDpRaw !== base.dpLabel;
+      const localEditedDp = Boolean(base) && localDpLabel !== base.dpLabel;
       if (
-        !hasPendingLocalSync &&
-        !sheetIsStrictlyOlder &&
         !isLegacyPlaceholder &&
-        (isInitialSheetHydration || (base ? sheetDpRaw !== base.dpLabel : isDpClearCommand))
+        ((isInitialSheetHydration && !base) ||
+          (sheetEditedDp && (!hasPendingLocalSync || !localEditedDp)) ||
+          (!base && isDpClearCommand && !hasPendingLocalSync))
       ) {
         if (isDpClearCommand) {
           if (profile.dp !== "avatar:champagne-crown") {
             profile.dp = "avatar:champagne-crown";
             profileChanged = true;
             identityChanged = true;
+            appliedSheetOverride = true;
           }
         } else {
           const decodedSheetDp = decodeDpFromSheet(sheetDpRaw);
@@ -1443,11 +1471,14 @@ function applyPulledSheetState(
             profile.dp = decodedSheetDp;
             profileChanged = true;
             identityChanged = true;
+            appliedSheetOverride = true;
           }
         }
       }
 
-      if (sheetIsNewer && sheetUpdatedAtIso) {
+      if (appliedSheetOverride) {
+        profile.updatedAtIso = nowIso;
+      } else if (sheetIsNewer && sheetUpdatedAtIso) {
         profile.updatedAtIso = sheetUpdatedAtIso;
         profileChanged = true;
       }
@@ -1733,16 +1764,13 @@ function applyPulledSheetState(
 
       const hasPendingLocalSync = existing.sheetSynced === false;
       const base = baselines[existing.partyId] || baselines[partyId];
+      const sheetLevelRaw = Number(rawUser.level);
       const sheetUpdatedAtIso = String(rawUser.updatedAtIso || "").trim();
       const sheetUpdatedTs = Date.parse(sheetUpdatedAtIso);
       const localUpdatedTs = Date.parse(existing.updatedAtIso || "");
       const sheetIsNewer =
         !Number.isNaN(sheetUpdatedTs) &&
         (Number.isNaN(localUpdatedTs) || sheetUpdatedTs > localUpdatedTs + 500);
-      const sheetIsStrictlyOlder =
-        !Number.isNaN(sheetUpdatedTs) &&
-        !Number.isNaN(localUpdatedTs) &&
-        sheetUpdatedTs < localUpdatedTs - 2000;
 
       let userChanged = false;
 
@@ -1756,121 +1784,195 @@ function applyPulledSheetState(
         userChanged = true;
       }
 
-      if (!hasPendingLocalSync && !sheetIsStrictlyOlder) {
-        if (sheetNameRaw && (isInitialSheetHydration || sheetIsNewer || (base && sheetNameRaw !== base.name))) {
-          const nextName = sheetNameRaw.slice(0, 32);
-          if (nextName !== existing.name) {
-            existing.name = nextName;
+      // Field-level 3-way merge (base vs local vs Sheet) so manual Google Sheet edits ALWAYS stick
+      // even when the user is actively earning watch XP or Admin did not touch Updated At ISO.
+      const localDpLabel = encodePartyDpForSheet(existing.dp);
+      const localBlacklistCsv = (existing.blacklist || []).join(", ");
+      const baseLevel = base
+        ? (typeof base.level === "number" ? base.level : calculatePartyLevel(base.xp).level)
+        : calculatePartyLevel(existing.xp).level;
+
+      if (
+        sheetNameRaw &&
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && sheetNameRaw !== base.name && (!hasPendingLocalSync || existing.name === base.name)))
+      ) {
+        const nextName = sheetNameRaw.slice(0, 32);
+        if (nextName !== existing.name) {
+          existing.name = nextName;
+          userChanged = true;
+        }
+      }
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetGender !== base.gender && (!hasPendingLocalSync || existing.gender === base.gender))
+      ) {
+        if (sheetGender !== existing.gender) {
+          existing.gender = sheetGender;
+          userChanged = true;
+        }
+      }
+      if (
+        /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) &&
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && sheetDobRaw !== base.dob && (!hasPendingLocalSync || (existing.dob || "") === base.dob)))
+      ) {
+        if (sheetDobRaw !== existing.dob) {
+          existing.dob = sheetDobRaw;
+          userChanged = true;
+        }
+      }
+      if (
+        sheetCountryRaw &&
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && sheetCountryRaw !== base.country && (!hasPendingLocalSync || (existing.country || "India") === base.country)))
+      ) {
+        if (sheetCountryRaw !== existing.country) {
+          existing.country = sheetCountryRaw;
+          userChanged = true;
+        }
+      }
+      const isDpClear = sheetDpRaw === "" || /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
+      const isDpPlaceholder = sheetDpRaw === "Custom Uploaded DP";
+      if (
+        !isDpPlaceholder &&
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && sheetDpRaw !== base.dpLabel && (!hasPendingLocalSync || localDpLabel === base.dpLabel)) ||
+          (!base && isDpClear && !hasPendingLocalSync))
+      ) {
+        if (isDpClear) {
+          if (existing.dp !== "avatar:champagne-crown") {
+            existing.dp = "avatar:champagne-crown";
+            userChanged = true;
+          }
+        } else {
+          const decodedDp = decodePartyDpFromSheet(sheetDpRaw);
+          if (decodedDp && decodedDp !== existing.dp) {
+            existing.dp = decodedDp;
             userChanged = true;
           }
         }
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetGender !== base.gender)) {
-          if (sheetGender !== existing.gender) {
-            existing.gender = sheetGender;
-            userChanged = true;
-          }
+      }
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetBioRaw !== base.bio && (!hasPendingLocalSync || (existing.bio || "") === base.bio))
+      ) {
+        if (sheetBioRaw !== existing.bio) {
+          existing.bio = sheetBioRaw;
+          userChanged = true;
         }
-        if (
-          /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) &&
-          (isInitialSheetHydration || sheetIsNewer || (base && sheetDobRaw !== base.dob))
-        ) {
-          if (sheetDobRaw !== existing.dob) {
-            existing.dob = sheetDobRaw;
-            userChanged = true;
-          }
+      }
+
+      // XP & direct Level column edits: support editing EITHER XP or Level directly in Google Sheets!
+      const clampedSheetXp = Number.isFinite(sheetXpRaw) ? Math.max(0, Math.round(sheetXpRaw)) : null;
+      const clampedSheetLevel = Number.isFinite(sheetLevelRaw)
+        ? Math.max(1, Math.min(120, Math.round(sheetLevelRaw)))
+        : null;
+      const sheetEditedXp = Boolean(base) && clampedSheetXp !== null && clampedSheetXp !== base.xp;
+      const sheetEditedLevel =
+        Boolean(base) && clampedSheetLevel !== null && clampedSheetLevel !== baseLevel;
+
+      if (sheetEditedXp && clampedSheetXp !== null) {
+        if (clampedSheetXp !== existing.xp) {
+          existing.xp = clampedSheetXp;
+          existing.level = calculatePartyLevel(clampedSheetXp).level;
+          userChanged = true;
         }
-        if (sheetCountryRaw && (isInitialSheetHydration || sheetIsNewer || (base && sheetCountryRaw !== base.country))) {
-          if (sheetCountryRaw !== existing.country) {
-            existing.country = sheetCountryRaw;
-            userChanged = true;
-          }
+      } else if (sheetEditedLevel && clampedSheetLevel !== null) {
+        const targetXp = getXpThresholdForLevel(clampedSheetLevel);
+        if (existing.level !== clampedSheetLevel || existing.xp !== targetXp) {
+          existing.xp = targetXp;
+          existing.level = calculatePartyLevel(targetXp).level;
+          userChanged = true;
         }
-        const isDpClear = sheetDpRaw === "" || /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
-        const isDpPlaceholder = sheetDpRaw === "Custom Uploaded DP";
-        if (
-          !isDpPlaceholder &&
-          (isInitialSheetHydration || sheetIsNewer || (base && sheetDpRaw !== base.dpLabel) || isDpClear)
-        ) {
-          if (isDpClear) {
-            if (existing.dp !== "avatar:champagne-crown") {
-              existing.dp = "avatar:champagne-crown";
-              userChanged = true;
-            }
-          } else {
-            const decodedDp = decodePartyDpFromSheet(sheetDpRaw);
-            if (decodedDp && decodedDp !== existing.dp) {
-              existing.dp = decodedDp;
-              userChanged = true;
-            }
-          }
+      } else if (
+        clampedSheetXp !== null &&
+        ((isInitialSheetHydration && !base) || (sheetIsNewer && !hasPendingLocalSync))
+      ) {
+        if (clampedSheetXp !== existing.xp) {
+          existing.xp = clampedSheetXp;
+          existing.level = calculatePartyLevel(clampedSheetXp).level;
+          userChanged = true;
         }
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBioRaw !== base.bio)) {
-          if (sheetBioRaw !== existing.bio) {
-            existing.bio = sheetBioRaw;
-            userChanged = true;
+      }
+
+      // Ban status & reason (supports Sheet shortcuts like 6h / 12h / 24h / 7d / PERMANENT / UNBAN)
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetBanRaw !== base.bannedUntilIso && (!hasPendingLocalSync || (existing.bannedUntilIso || "") === base.bannedUntilIso))
+      ) {
+        const parsedBan = parseSheetRestrictionCell(sheetBanRaw, existing.bannedUntilIso);
+        if (parsedBan !== existing.bannedUntilIso) {
+          existing.bannedUntilIso = parsedBan;
+          if (!parsedBan) {
+            existing.banReason = "";
+          } else if (!existing.banReason) {
+            existing.banReason = sheetBanReasonRaw || "Account suspended via Google Sheet Admin.";
           }
+          userChanged = true;
         }
-        if (Number.isFinite(sheetXpRaw)) {
-          const clampedXp = Math.max(0, Math.round(sheetXpRaw));
-          if (isInitialSheetHydration || sheetIsNewer || (base && clampedXp !== base.xp)) {
-            if (clampedXp !== existing.xp) {
-              existing.xp = clampedXp;
-              existing.level = calculatePartyLevel(clampedXp).level;
-              userChanged = true;
-            }
-          }
+      }
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetBanReasonRaw !== base.banReason && (!hasPendingLocalSync || (existing.banReason || "") === base.banReason))
+      ) {
+        if (sheetBanReasonRaw !== existing.banReason) {
+          existing.banReason = sheetBanReasonRaw;
+          userChanged = true;
         }
-        // Ban status & reason (supports Sheet shortcuts like 6h / 12h / 24h / 7d / PERMANENT / UNBAN)
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBanRaw !== base.bannedUntilIso)) {
-          const parsedBan = parseSheetRestrictionCell(sheetBanRaw, existing.bannedUntilIso);
-          if (parsedBan !== existing.bannedUntilIso) {
-            existing.bannedUntilIso = parsedBan;
-            if (!parsedBan) {
-              existing.banReason = "";
-            } else if (!existing.banReason) {
-              existing.banReason = sheetBanReasonRaw || "Account suspended via Google Sheet Admin.";
-            }
-            userChanged = true;
+      }
+
+      // Global Comment Mute & reason (supports Sheet shortcuts like 1h / 6h / 12h / 24h / PERMANENT / UNMUTE)
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetMuteRaw !== base.globalCommentMutedUntilIso && (!hasPendingLocalSync || (existing.globalCommentMutedUntilIso || "") === base.globalCommentMutedUntilIso))
+      ) {
+        const parsedMute = parseSheetRestrictionCell(sheetMuteRaw, existing.globalCommentMutedUntilIso);
+        if (parsedMute !== existing.globalCommentMutedUntilIso) {
+          existing.globalCommentMutedUntilIso = parsedMute;
+          if (!parsedMute) {
+            existing.globalMuteReason = "";
+          } else if (!existing.globalMuteReason) {
+            existing.globalMuteReason = sheetMuteReasonRaw || "Muted from commenting via Google Sheet Admin.";
           }
+          userChanged = true;
         }
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBanReasonRaw !== base.banReason)) {
-          if (sheetBanReasonRaw !== existing.banReason) {
-            existing.banReason = sheetBanReasonRaw;
-            userChanged = true;
-          }
+      }
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetMuteReasonRaw !== base.globalMuteReason && (!hasPendingLocalSync || (existing.globalMuteReason || "") === base.globalMuteReason))
+      ) {
+        if (sheetMuteReasonRaw !== existing.globalMuteReason) {
+          existing.globalMuteReason = sheetMuteReasonRaw;
+          userChanged = true;
         }
-        // Global Comment Mute & reason (supports Sheet shortcuts like 1h / 6h / 12h / 24h / PERMANENT / UNMUTE)
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetMuteRaw !== base.globalCommentMutedUntilIso)) {
-          const parsedMute = parseSheetRestrictionCell(sheetMuteRaw, existing.globalCommentMutedUntilIso);
-          if (parsedMute !== existing.globalCommentMutedUntilIso) {
-            existing.globalCommentMutedUntilIso = parsedMute;
-            if (!parsedMute) {
-              existing.globalMuteReason = "";
-            } else if (!existing.globalMuteReason) {
-              existing.globalMuteReason = sheetMuteReasonRaw || "Muted from commenting via Google Sheet Admin.";
-            }
-            userChanged = true;
-          }
-        }
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetMuteReasonRaw !== base.globalMuteReason)) {
-          if (sheetMuteReasonRaw !== existing.globalMuteReason) {
-            existing.globalMuteReason = sheetMuteReasonRaw;
-            userChanged = true;
-          }
-        }
-        // Blacklist CSV edits from Sheet
-        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBlacklistCsv !== base.blacklistCsv)) {
-          const curCsv = (existing.blacklist || []).join(", ");
-          if (sheetBlacklistCsv !== curCsv) {
-            existing.blacklist = sheetBlacklistArr;
-            userChanged = true;
-          }
+      }
+
+      // Blacklist CSV edits from Sheet
+      if (
+        (isInitialSheetHydration && !base) ||
+        (sheetIsNewer && !hasPendingLocalSync) ||
+        (base && sheetBlacklistCsv !== base.blacklistCsv && (!hasPendingLocalSync || localBlacklistCsv === base.blacklistCsv))
+      ) {
+        if (sheetBlacklistCsv !== localBlacklistCsv) {
+          existing.blacklist = sheetBlacklistArr;
+          userChanged = true;
         }
       }
 
       if (userChanged) {
         existing.level = calculatePartyLevel(existing.xp).level;
-        existing.updatedAtIso = sheetIsNewer && sheetUpdatedAtIso ? sheetUpdatedAtIso : nowIso;
+        existing.updatedAtIso = nowIso;
         changes++;
         partyChangedFromSheet = true;
       }
@@ -1899,7 +2001,9 @@ function applyPulledSheetState(
       const sheetNotice = String(rawRoom.notice || "").trim().slice(0, 140);
       const rawTheme = String(rawRoom.theme || "vanijya-crown").trim();
       const sheetTheme: PartyRoomTheme =
-        rawTheme === "imperial-ruby" || rawTheme === "sapphire-darbar"
+        rawTheme === "imperial-ruby" ||
+        rawTheme === "sapphire-darbar" ||
+        rawTheme === "emerald-majlis"
           ? rawTheme
           : "vanijya-crown";
       const sheetActive = Boolean(rawRoom.isActive);
@@ -2005,6 +2109,13 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
 
     sheetSyncState.inFlight = true;
     try {
+      // Pull & 3-way merge latest manual Google Sheet edits BEFORE pushing so background Party/Admin pushes NEVER revert Sheet edits!
+      let pulledChanges = 0;
+      const prePullRes = await pullFromGoogleSheetWebhook(webhookUrl);
+      if (prePullRes.ok && prePullRes.data) {
+        pulledChanges = applyPulledSheetState(db, prePullRes.data);
+      }
+
       const snapForPush = ensureSheetSyncSnapshot(db);
       const partyDataForPush = getPartySlice(db);
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
@@ -2049,6 +2160,7 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
       sheetSyncState.nextSyncAtIso = new Date(nowMs + SHEET_SYNC_INTERVAL_MS).toISOString();
       sheetSyncState.lastError = "";
       sheetSyncState.syncCount += 1;
+      sheetSyncState.lastPulledChanges = pulledChanges;
       return { ok: true };
     } catch (err) {
       sheetSyncState.lastError = err instanceof Error ? err.message : "Sheet push failed";
@@ -2453,6 +2565,7 @@ function recordSheetProfileBaselines(slotData: SlotDatabaseSlice): void {
   for (const p of slotData.profiles) {
     nextBaselines[p.poppoId] = {
       name: p.name,
+      phone: p.phone || "",
       credits: Math.max(0, Math.round(Number(p.credits || 0))),
       poppoCoins: Math.max(0, Math.round(Number(p.poppoCoins || 0))),
       dpLabel: getProfileDpSheetLabel(p.dp),
@@ -2830,10 +2943,10 @@ function broadcastLeaderboardRefresh(): void {
   const now = Date.now();
   if (now - lastLeaderboardBroadcastAtMs < 2000) return;
   lastLeaderboardBroadcastAtMs = now;
-  const balancePayload = JSON.stringify({ updatedAt: now, source: "slot-activity" });
+  const leaderboardPayload = JSON.stringify({ updatedAt: now, source: "slot-activity" });
   for (const client of liveClients) {
     try {
-      client.write(`event: balance-refresh\ndata: ${balancePayload}\n\n`);
+      client.write(`event: leaderboard-refresh\ndata: ${leaderboardPayload}\n\n`);
     } catch {
       liveClients.delete(client);
     }
@@ -3960,6 +4073,7 @@ async function startServer(): Promise<void> {
           if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
           slotData.sheetProfileBaselines[created.poppoId] = {
             name: created.name,
+            phone: created.phone || "",
             credits: created.credits,
             poppoCoins: created.poppoCoins,
             dpLabel: getProfileDpSheetLabel(created.dp),
@@ -4191,6 +4305,7 @@ async function startServer(): Promise<void> {
           if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
           slotData.sheetProfileBaselines[profile.poppoId] = {
             name: profile.name,
+            phone: profile.phone || "",
             credits: profile.credits,
             poppoCoins: profile.poppoCoins,
             dpLabel: getProfileDpSheetLabel(profile.dp),
@@ -4258,16 +4373,19 @@ async function startServer(): Promise<void> {
       await enqueueSheetSync(async () => {
         const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
           action: "upsertSlotProfile",
+          spinOnly: true,
           profile: serializeSlotProfileForSheet(profile),
         });
         if (sheetRes.ok) {
           profile.sheetSynced = true;
           if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
+          const prevBase = slotData.sheetProfileBaselines[profile.poppoId];
           slotData.sheetProfileBaselines[profile.poppoId] = {
-            name: profile.name,
+            name: prevBase ? prevBase.name : profile.name,
+            phone: prevBase ? (prevBase.phone ?? profile.phone ?? "") : (profile.phone || ""),
             credits: profile.credits,
-            poppoCoins: profile.poppoCoins,
-            dpLabel: getProfileDpSheetLabel(profile.dp),
+            poppoCoins: prevBase ? prevBase.poppoCoins : profile.poppoCoins,
+            dpLabel: prevBase ? prevBase.dpLabel : getProfileDpSheetLabel(profile.dp),
             syncedAtIso: profile.updatedAtIso,
           };
           saveDatabase(db);
@@ -4403,6 +4521,7 @@ async function startServer(): Promise<void> {
         });
         const profPush = await forwardToGoogleSheetWebhook(webhookUrl, {
           action: "upsertSlotProfile",
+          spinOnly: true,
           profile: serializedProf,
         });
         if (profPush.ok) {
@@ -4412,11 +4531,13 @@ async function startServer(): Promise<void> {
           if (latestProf && latestProf.updatedAtIso === nowIso) {
             latestProf.sheetSynced = true;
             if (!latestSlot.sheetProfileBaselines) latestSlot.sheetProfileBaselines = {};
+            const prevBase = latestSlot.sheetProfileBaselines[latestProf.poppoId];
             latestSlot.sheetProfileBaselines[latestProf.poppoId] = {
-              name: latestProf.name,
+              name: prevBase ? prevBase.name : latestProf.name,
+              phone: prevBase ? (prevBase.phone ?? latestProf.phone ?? "") : (latestProf.phone || ""),
               credits: latestProf.credits,
-              poppoCoins: latestProf.poppoCoins,
-              dpLabel: getProfileDpSheetLabel(latestProf.dp),
+              poppoCoins: prevBase ? prevBase.poppoCoins : latestProf.poppoCoins,
+              dpLabel: prevBase ? prevBase.dpLabel : getProfileDpSheetLabel(latestProf.dp),
               syncedAtIso: latestProf.updatedAtIso,
             };
             saveDatabase(latestDb);

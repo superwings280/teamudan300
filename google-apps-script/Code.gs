@@ -673,6 +673,8 @@ function doGet(e) {
  * Supports atomic syncFullState (all 10 tabs) + instant incremental upserts
  */
 function doPost(e) {
+  var lock = LockService.getScriptLock();
+  var lockAcquired = false;
   try {
     var raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
     var payload = JSON.parse(raw);
@@ -686,6 +688,11 @@ function doPost(e) {
         sheets: setup.sheets,
         message: "Connected! All 10 tabs (PortalSettings, NocPolicy, NocRequests, SlotProfiles, SlotRankingHistory, SlotDailyTop3Archive, SlotRedemptions, CreatorFeedback, PartyUsers, PartyRooms) are ready."
       });
+    }
+
+    lockAcquired = lock.tryLock(15000);
+    if (!lockAcquired) {
+      return jsonOut_({ success: false, message: "Sheet busy — retry shortly." });
     }
 
     if (action === "syncFullState") {
@@ -1160,6 +1167,22 @@ function doPost(e) {
         }
       }
 
+      var isSpinOnly = Boolean(payload.spinOnly);
+
+      if (existingRowIndex >= 1 && isSpinOnly) {
+        // Spin / daily-claim sync: update ONLY gameplay columns so manual Sheet edits to Name, Phone, DP, and Poppo Coins are NEVER overwritten!
+        var rowNum = existingRowIndex + 1;
+        pSheet.getRange(rowNum, 5).setValue(Number(prof.credits || 0));
+        pSheet.getRange(rowNum, 7, 1, 4).setValues([[
+          Number(prof.totalSpins || 0),
+          Number(prof.totalWonCredits || 0),
+          Number(prof.biggestWin || 0),
+          safeSheetCell_(prof.lastDailyClaimIso || "")
+        ]]);
+        pSheet.getRange(rowNum, 12).setValue(safeSheetCell_(prof.updatedAtIso || new Date().toISOString()));
+        return jsonOut_({ success: true, poppoId: poppoId, updated: true, spinOnly: true });
+      }
+
       var rowValues = [
         poppoId,
         safeSheetCell_(prof.name || ""),
@@ -1319,5 +1342,13 @@ function doPost(e) {
     return jsonOut_({ success: false, message: "Unsupported POST action" });
   } catch (err) {
     return jsonOut_({ success: false, message: String(err) });
+  } finally {
+    if (lockAcquired) {
+      try {
+        lock.releaseLock();
+      } catch (releaseErr) {
+        // Ignore lock release errors
+      }
+    }
   }
 }

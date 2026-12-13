@@ -203,6 +203,7 @@ export interface SheetPartyUserSyncBaseline {
   dpLabel: string;
   bio: string;
   xp: number;
+  level?: number;
   bannedUntilIso: string;
   banReason: string;
   globalCommentMutedUntilIso: string;

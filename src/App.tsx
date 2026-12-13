@@ -51,6 +51,7 @@ import {
 } from "./components/PWAInstallUI";
 import { StudioGallerySection } from "./components/StudioGallerySection";
 import { ScrollProgressBar, StudioLoader } from "./components/StudioLoader";
+import ROYAL_PARTY_PORTAL_BANNER from "./assets/images/royal_party_portal_banner_1797148055907.jpg";
 import {
   BRAND_EMBLEM_IMAGE,
   CREATOR_ACADEMY_IMAGE,
@@ -1175,45 +1176,56 @@ export default function App() {
                   </motion.span>
                 </motion.button>
 
-                {/* Dedicated Live Party Room Flagship Launcher (Includes 3D Slot Live Inside!) */}
+                {/* Royal Live Party Room Flagship Visual Launcher */}
                 <motion.button
                   whileHover={{ y: -2.5, scale: 1.012 }}
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.985 }}
                   transition={{ duration: 0.18 }}
                   type="button"
                   onClick={() => setPartyOpen(true)}
-                  className="btn-shimmer group relative flex items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#F3CE7B]/85 bg-gradient-to-r from-[#3A0C22] via-[#7A183B] to-[#B87E29] px-4 py-3.5 text-left text-white shadow-[0_18px_36px_-14px_rgba(122,24,59,0.62)] sm:col-span-2"
+                  className="btn-shimmer group relative flex items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#E7BF68]/90 bg-[#230813] px-4 py-3.5 text-left text-white shadow-[0_18px_36px_-14px_rgba(92,16,44,0.68)] sm:col-span-2"
                 >
-                  <span className="flex min-w-0 items-center gap-3">
+                  <img
+                    src={ROYAL_PARTY_PORTAL_BANNER}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    decoding="async"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-55 transition-transform duration-500 ease-out group-hover:scale-105"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#1A050D]/95 via-[#4A0E24]/78 to-[#7C4B12]/65"
+                  />
+                  <span className="relative z-10 flex min-w-0 items-center gap-3">
                     <motion.span
                       animate={
                         prefersReducedMotion
                           ? undefined
-                          : { y: [0, -2, 0], rotate: [0, -6, 6, 0] }
+                          : { y: [0, -2, 0], rotate: [0, -5, 5, 0] }
                       }
                       transition={
                         prefersReducedMotion
                           ? undefined
-                          : { duration: 3, repeat: Infinity, ease: "easeInOut" }
+                          : { duration: 3.4, repeat: Infinity, ease: "easeInOut" }
                       }
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FDE68A] via-[#EAB308] to-[#B45309] text-[#2A0A17] shadow-md ring-1 ring-amber-100/80"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FEF08A] via-[#E5B03B] to-[#9A5B0F] text-[#240712] shadow-md ring-1 ring-[#FEF3C7]/85"
                     >
-                      <Crown className="h-4 w-4" />
+                      <Crown className="h-4.5 w-4.5" />
                     </motion.span>
                     <span className="min-w-0">
-                      <span className="flex items-center gap-2 text-sm font-extrabold tracking-tight text-[#FFFDF8]">
-                        <span>Live Party Room</span>
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-400/20 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider text-emerald-200 ring-1 ring-emerald-300/35">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
-                          LIVE VOICE + 3D SLOT
-                        </span>
+                      <span className="block text-sm font-extrabold tracking-tight text-[#FFFDF8]">
+                        Royal Live Party Room
                       </span>
-                      <span className="block truncate text-[11px] font-medium text-amber-100/85">
-                        Public &amp; Private Rooms · Crown Seats · Play 3D Slot Live Inside
+                      <span className="block truncate text-[11px] font-medium text-[#FDE68A]/90">
+                        Public &amp; Private Lounges · 9 Crown Seats · Live Voice Stage
                       </span>
                     </span>
                   </span>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-amber-200 transition-transform duration-200 group-hover:translate-x-1" />
+                  <span className="relative z-10 inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-extrabold text-[#FEF08A]">
+                    <span className="hidden sm:inline">Enter</span>
+                    <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
+                  </span>
                 </motion.button>
               </div>
 
@@ -1330,6 +1342,76 @@ export default function App() {
             ))}
           </div>
         </section>
+
+        {/* ROYAL LIVE PARTY ROOM VISUAL SHOWCASE */}
+        <motion.section
+          aria-label="Royal Live Party Room Showcase"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.18 }}
+          transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+          className="mt-7"
+        >
+          <div className="group relative overflow-hidden rounded-3xl border border-[#DFB968]/80 bg-gradient-to-br from-[#1C060F] via-[#3A0C1E] to-[#16050B] shadow-[0_26px_60px_-22px_rgba(78,16,38,0.52)] dark:border-[#DFB968]/45">
+            {/* Bespoke Architectural Royal Palace Lounge Artwork */}
+            <img
+              src={ROYAL_PARTY_PORTAL_BANNER}
+              alt="Royal Live Party Room imperial palace voice lounge"
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+            />
+
+            {/* Measured Editorial Contrast Scrim (WCAG AA readability across viewports) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#120308]/94 via-[#1F0711]/78 to-[#120308]/32 sm:via-[#1F0711]/68 sm:to-[#120308]/20"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#120308]/85 via-transparent to-[#120308]/25 sm:hidden"
+            />
+
+            {/* Fine Architectural Burnished-Gold Inner Border */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-3 rounded-2xl border border-[#F3CE7B]/25"
+            />
+
+            <div className="relative z-10 flex min-h-[270px] flex-col justify-between gap-6 p-6 sm:min-h-[320px] sm:flex-row sm:items-end sm:p-9 lg:p-11">
+              <div className="max-w-xl">
+                <p className="text-[11px] font-extrabold tracking-[0.22em] text-[#F3CE7B] uppercase">
+                  Royal Audio Darbar · {cfg.AGENCY_NAME || "TEAM UDAN"}
+                </p>
+                <h2 className="font-display mt-2.5 text-2xl font-extrabold leading-[1.12] tracking-tight text-[#FFFDF8] sm:text-3xl lg:text-4xl">
+                  Enter the Royal Live Party Room
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-[#F5E7D3]/90 sm:text-[15px]">
+                  Host Public or Private voice halls with 9 Royal Crown seats, themed imperial rooms, animated level frames, local music playback, and private messaging.
+                </p>
+                <p className="mt-4 text-xs font-semibold tracking-wide text-[#F3CE7B]/90">
+                  9 Crown Seats · Public &amp; Private Rooms · Imperial Themes · Live Music Deck
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+                <motion.button
+                  whileHover={{ y: -2, scale: 1.02 }}
+                  whileTap={{ scale: 0.975 }}
+                  transition={{ duration: 0.16 }}
+                  type="button"
+                  onClick={() => setPartyOpen(true)}
+                  className="btn-shimmer inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#FEF08A]/85 bg-gradient-to-r from-[#F5C451] via-[#E5A933] to-[#C8841E] px-6 py-3.5 text-sm font-black tracking-tight text-[#1F080D] shadow-[0_14px_30px_-8px_rgba(234,179,8,0.55)] whitespace-nowrap transition-shadow hover:shadow-[0_18px_36px_-8px_rgba(250,204,21,0.7)]"
+                >
+                  <Crown className="h-4.5 w-4.5 shrink-0" />
+                  <span>Enter Party Room</span>
+                  <ArrowRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
+                </motion.button>
+              </div>
+            </div>
+          </div>
+        </motion.section>
 
         {/* LIVE NEWS BULLETIN STRIP */}
         {cfg.SHOW_NEWS !== "NO" && currentNews && (
