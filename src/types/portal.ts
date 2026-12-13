@@ -1,3 +1,4 @@
+import type { PartyDatabaseSlice, PartyRoomSummary } from "./party.ts";
 import type { SlotDatabaseSlice } from "./slot.ts";
 
 export type LanguageCode = "en" | "hi" | "hinglish";
@@ -180,6 +181,8 @@ export interface AdminDashboardData {
   buttons: HubButtonItem[];
   faqs: FaqItem[];
   slotData: SlotDatabaseSlice;
+  partyData?: PartyDatabaseSlice;
+  activePartyRooms?: PartyRoomSummary[];
   sheetSyncStatus?: SheetSyncStatus;
   publicData: PublicPortalData;
 }
@@ -189,6 +192,29 @@ export interface SheetSyncTombstones {
   nocRequests: Record<string, number>;
   feedback: Record<string, number>;
   redemptions: Record<string, number>;
+  partyUsers?: Record<string, number>;
+}
+
+export interface SheetPartyUserSyncBaseline {
+  name: string;
+  gender: string;
+  dob: string;
+  country: string;
+  dpLabel: string;
+  bio: string;
+  xp: number;
+  bannedUntilIso: string;
+  banReason: string;
+  globalCommentMutedUntilIso: string;
+  globalMuteReason: string;
+  blacklistCsv: string;
+}
+
+export interface SheetPartyRoomSyncBaseline {
+  title: string;
+  notice: string;
+  theme: string;
+  isActive: boolean;
 }
 
 export interface SheetSyncSnapshot {
@@ -201,12 +227,16 @@ export interface SheetSyncSnapshot {
   feedbackIds: string[];
   redemptionIds: string[];
   archiveIds: string[];
+  partyUserIds?: string[];
+  partyRoomIds?: string[];
   nocRequestBaselines: Record<
     string,
     { status: string; admin_note: string; certificate_no: string }
   >;
   feedbackBaselines: Record<string, { status: string; admin_note: string }>;
   redemptionBaselines: Record<string, { status: string; adminNote: string }>;
+  partyUserBaselines?: Record<string, SheetPartyUserSyncBaseline>;
+  partyRoomBaselines?: Record<string, SheetPartyRoomSyncBaseline>;
   deletedTombstones: SheetSyncTombstones;
 }
 
@@ -220,6 +250,7 @@ export interface StoredPortalDatabase {
   faqs: FaqItem[];
   translations: TranslationsMap;
   slotData?: SlotDatabaseSlice;
+  partyData?: PartyDatabaseSlice;
   sheetSyncSnapshot?: SheetSyncSnapshot;
 }
 

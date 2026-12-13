@@ -1,0 +1,158 @@
+export type PartyGender = "male" | "female" | "other";
+
+export type PartyRoomTheme = "vanijya-crown" | "imperial-ruby" | "sapphire-darbar";
+
+export interface PartyNotification {
+  id: string;
+  type: "follow" | "seat_invite" | "room_live" | "system";
+  fromPartyId: string;
+  fromName: string;
+  fromDp: string;
+  fromLevel: number;
+  roomId?: string;
+  roomTitle?: string;
+  seatIndex?: number;
+  message: string;
+  read: boolean;
+  createdAtIso: string;
+}
+
+export interface PartySeatInvite {
+  inviteId: string;
+  roomId: string;
+  roomTitle: string;
+  seatIndex: number;
+  fromPartyId: string;
+  fromName: string;
+  fromDp: string;
+  fromLevel: number;
+  createdAtIso: string;
+  expiresAtMs: number;
+}
+
+export interface PartyUserProfile {
+  partyId: string; // Unique platform ID e.g. TP-501001
+  googleUid: string;
+  email?: string; // Sanitized out for non-self/non-admin clients
+  name: string;
+  gender: PartyGender;
+  dob: string; // YYYY-MM-DD
+  country: string; // Locked for users after initial setup; editable ONLY by Admin
+  dp: string;
+  bio: string;
+  xp: number;
+  level: number;
+  watchMinutesTotal: number;
+  sharesCount: number;
+  lastWatchXpAtIso?: string;
+  lastShareXpAtIso?: string;
+  profileCompleted: boolean;
+  bannedUntilIso: string; // "" | "PERMANENT" | ISO timestamp
+  banReason: string;
+  globalCommentMutedUntilIso: string; // "" | "PERMANENT" | ISO timestamp
+  globalMuteReason: string;
+  blacklist: string[]; // Array of partyIds blacklisted by this user
+  followers?: string[]; // Array of partyIds following this user
+  following?: string[]; // Array of partyIds this user follows
+  notifications?: PartyNotification[];
+  createdAtIso: string;
+  updatedAtIso: string;
+  sheetSynced?: boolean;
+}
+
+export interface PartyPublicUserCard {
+  partyId: string;
+  name: string;
+  gender: PartyGender;
+  dob: string;
+  age: number | null;
+  country: string;
+  dp: string;
+  bio: string;
+  xp: number;
+  level: number;
+  watchMinutesTotal: number;
+  sharesCount: number;
+  isBanned: boolean;
+  isGlobalCommentMuted: boolean;
+  liveRoomId?: string | null;
+  liveRoomTitle?: string | null;
+  liveRoomLocked?: boolean;
+  isBlacklistedByMe?: boolean;
+  followersCount?: number;
+  followingCount?: number;
+  isFollowingByMe?: boolean;
+}
+
+export interface PartySeatState {
+  seatIndex: number; // 0 = Host Royal Crown Throne, 1..8 = Crown Seats
+  occupantPartyId: string | null;
+  isLocked: boolean;
+  isMutedByHost: boolean;
+  isSelfMuted: boolean;
+  isSpeaking: boolean;
+  occupant?: PartyPublicUserCard | null;
+}
+
+export interface PartyChatMessage {
+  id: string;
+  roomId: string;
+  type: "chat" | "system" | "entry" | "share" | "reaction";
+  senderPartyId: string;
+  senderName: string;
+  senderDp: string;
+  senderLevel: number;
+  senderCountry: string;
+  text: string;
+  createdAtIso: string;
+}
+
+export interface PartyRoomMuteRecord {
+  untilIso: string; // "PERMANENT" | ISO timestamp
+  reason: string;
+  mutedBy: string;
+}
+
+export interface PartyRoomSummary {
+  roomId: string;
+  title: string;
+  notice: string;
+  hostPartyId: string;
+  hostName: string;
+  hostDp: string;
+  hostLevel: number;
+  hostCountry: string;
+  isLocked: boolean;
+  theme: PartyRoomTheme;
+  viewerCount: number;
+  seatedCount: number;
+  createdAtIso: string;
+  isActive: boolean;
+}
+
+export interface PartyRoomSnapshot extends PartyRoomSummary {
+  seats: PartySeatState[];
+  viewers: PartyPublicUserCard[];
+  messages: PartyChatMessage[];
+  mutedUsers: Record<string, PartyRoomMuteRecord>;
+}
+
+export interface StoredPartyRoomRecord {
+  roomId: string;
+  title: string;
+  notice: string;
+  hostPartyId: string;
+  isLocked: boolean;
+  pinHash?: string;
+  theme: PartyRoomTheme;
+  seatLocks: number[]; // locked seat indices
+  mutedUsers: Record<string, PartyRoomMuteRecord>;
+  createdAtIso: string;
+  isActive: boolean;
+}
+
+export interface PartyDatabaseSlice {
+  nextIdSeq: number;
+  users: PartyUserProfile[];
+  rooms: StoredPartyRoomRecord[];
+}

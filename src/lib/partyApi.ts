@@ -1,0 +1,348 @@
+import { ApiError } from "./api";
+import type {
+  PartyGender,
+  PartyNotification,
+  PartyPublicUserCard,
+  PartyRoomSnapshot,
+  PartyRoomSummary,
+  PartyRoomTheme,
+  PartyUserProfile,
+} from "../types/party";
+import type { AdminDashboardData } from "../types/portal";
+
+async function partyRequest<T>(
+  url: string,
+  options: RequestInit = {},
+  token?: string
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Requested-With": "XMLHttpRequest",
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url, {
+    ...options,
+    credentials: "same-origin",
+    cache: "no-store",
+    headers,
+  });
+  const data = (await res.json()) as T & {
+    success?: boolean;
+    message?: string;
+    authRequired?: boolean;
+  };
+  if (!res.ok) {
+    throw new ApiError(data.message || `Request failed (${res.status})`, res.status, {
+      authRequired: data.authRequired,
+    });
+  }
+  return data;
+}
+
+export async function authPartyWithGoogle(idToken: string): Promise<{
+  success: boolean;
+  isNew: boolean;
+  sessionToken: string;
+  profile: PartyUserProfile;
+  rooms: PartyRoomSummary[];
+  message: string;
+}> {
+  return partyRequest("/api/party/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ idToken }),
+  });
+}
+
+export async function fetchPartyMe(token?: string): Promise<{
+  success: boolean;
+  sessionToken?: string;
+  profile: PartyUserProfile | null;
+  rooms: PartyRoomSummary[];
+  blacklistedUsers: PartyPublicUserCard[];
+}> {
+  return partyRequest("/api/party/me", { method: "GET" }, token);
+}
+
+export async function logoutPartySession(token?: string): Promise<{
+  success: boolean;
+  message: string;
+}> {
+  return partyRequest("/api/party/logout", { method: "POST" }, token);
+}
+
+export async function updatePartyProfile(
+  payload: {
+    name: string;
+    gender: PartyGender;
+    dob: string;
+    country?: string;
+    dp: string;
+    bio: string;
+  },
+  token?: string
+): Promise<{
+  success: boolean;
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/profile",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function searchPartyUsers(
+  query: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  users: PartyPublicUserCard[];
+}> {
+  return partyRequest(`/api/party/search?q=${encodeURIComponent(query)}`, { method: "GET" }, token);
+}
+
+export async function fetchPartyUserCard(
+  partyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  user: PartyPublicUserCard;
+}> {
+  return partyRequest(`/api/party/user/${encodeURIComponent(partyId)}`, { method: "GET" }, token);
+}
+
+export async function togglePartyBlacklist(
+  targetPartyId: string,
+  action: "add" | "remove",
+  token?: string
+): Promise<{
+  success: boolean;
+  profile: PartyUserProfile;
+  blacklistedUsers: PartyPublicUserCard[];
+  rooms: PartyRoomSummary[];
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/blacklist",
+    {
+      method: "POST",
+      body: JSON.stringify({ targetPartyId, action }),
+    },
+    token
+  );
+}
+
+export async function createPartyRoom(
+  payload: {
+    title: string;
+    notice: string;
+    pin?: string;
+    theme: PartyRoomTheme;
+  },
+  token?: string
+): Promise<{
+  success: boolean;
+  room: PartyRoomSnapshot;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/rooms/create",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function closePartyRoomApi(
+  roomId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  rooms: PartyRoomSummary[];
+  message: string;
+}> {
+  return partyRequest(
+    `/api/party/rooms/${encodeURIComponent(roomId)}/close`,
+    { method: "POST" },
+    token
+  );
+}
+
+export async function togglePartyFollow(
+  targetPartyId: string,
+  action: "follow" | "unfollow",
+  token?: string
+): Promise<{
+  success: boolean;
+  profile: PartyUserProfile;
+  targetUser: PartyPublicUserCard;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/follow",
+    {
+      method: "POST",
+      body: JSON.stringify({ targetPartyId, action }),
+    },
+    token
+  );
+}
+
+export async function fetchPartyNotifications(token?: string): Promise<{
+  success: boolean;
+  notifications: PartyNotification[];
+  unreadCount: number;
+}> {
+  return partyRequest("/api/party/notifications", { method: "GET" }, token);
+}
+
+export async function markPartyNotificationsRead(
+  notificationId?: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  notifications: PartyNotification[];
+  unreadCount: number;
+}> {
+  return partyRequest(
+    "/api/party/notifications/read",
+    {
+      method: "POST",
+      body: JSON.stringify({ notificationId }),
+    },
+    token
+  );
+}
+
+export async function claimPartyWatchXp(
+  roomId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  grantedXp: number;
+  leveledUp?: boolean;
+  newLevel?: number;
+  profile: PartyUserProfile;
+}> {
+  return partyRequest(
+    "/api/party/xp/watch",
+    {
+      method: "POST",
+      body: JSON.stringify({ roomId }),
+    },
+    token
+  );
+}
+
+export async function claimPartyShareXp(
+  roomId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  grantedXp: number;
+  cooldownSec?: number;
+  leveledUp?: boolean;
+  newLevel?: number;
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/xp/share",
+    {
+      method: "POST",
+      body: JSON.stringify({ roomId }),
+    },
+    token
+  );
+}
+
+export async function claimPartyReferralXp(
+  roomId: string,
+  refPartyId: string,
+  token?: string
+): Promise<{ success: boolean; awarded?: boolean }> {
+  return partyRequest(
+    "/api/party/xp/referral",
+    {
+      method: "POST",
+      body: JSON.stringify({ roomId, refPartyId }),
+    },
+    token
+  );
+}
+
+/* ==================== ADMIN PARTY CONTROL API ==================== */
+
+export async function adminBanPartyUser(
+  adminToken: string,
+  payload: {
+    partyId: string;
+    duration: "unban" | "6h" | "12h" | "24h" | "7d" | "permanent" | string;
+    customHours?: number;
+    reason?: string;
+  }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/user/ban",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminMutePartyUser(
+  adminToken: string,
+  payload: {
+    partyId: string;
+    duration: "unmute" | "1h" | "6h" | "12h" | "24h" | "permanent";
+    reason?: string;
+  }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/user/mute",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminUpdatePartyUserCountry(
+  adminToken: string,
+  payload: { partyId: string; country: string }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/user/country",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminClosePartyRoom(
+  adminToken: string,
+  payload: { roomId: string; reason?: string }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/room/close",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}

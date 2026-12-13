@@ -1,10 +1,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import { createServer as createViteServer } from "vite";
+import {
+  createDefaultPartyData,
+  getPartySlice,
+  registerPartyRoomServer,
+} from "./server/partyRoomServer.ts";
 import { createDefaultPortalDatabase, createDefaultSlotData } from "./src/data/defaults.ts";
+import { calculateAgeFromDob, calculatePartyLevel } from "./src/lib/partyEngine.ts";
+import type {
+  PartyGender,
+  PartyRoomMuteRecord,
+  PartyRoomTheme,
+  PartyUserProfile,
+  StoredPartyRoomRecord,
+} from "./src/types/party.ts";
 import {
   LUCKY_DROP_COOLDOWN_MS,
   PROGRESSIVE_JACKPOT_SEED,
@@ -175,6 +189,104 @@ function serializeSlotProfileForSheet(
       typeof profile.passwordHash === "string" && VALID_SCRYPT_HASH_RE.test(profile.passwordHash)
         ? profile.passwordHash
         : "",
+  };
+}
+
+function encodePartyDpForSheet(rawDp: string): string {
+  const clean = String(rawDp || "").trim();
+  if (!clean) return "avatar:champagne-crown";
+  if (clean.startsWith("https://") && clean.length <= 2048) {
+    return clean;
+  }
+  return encodeDpForSheet(clean);
+}
+
+function decodePartyDpFromSheet(rawDp: unknown): string {
+  const clean = String(rawDp || "").trim();
+  if (!clean || clean === "Custom Uploaded DP") return "";
+  if (clean.startsWith("https://") && clean.length <= 2048) {
+    try {
+      const parsed = new URL(clean);
+      if (parsed.protocol === "https:") return clean;
+    } catch {
+      return "";
+    }
+  }
+  return decodeDpFromSheet(clean);
+}
+
+function parseSheetRestrictionCell(rawVal: unknown, previousVal: string): string {
+  const s = String(rawVal ?? "").trim();
+  if (!s || /^(UNBAN|UNMUTE|ACTIVE|NONE|CLEAR|LIFT|0|NO|FALSE)$/i.test(s)) {
+    return "";
+  }
+  if (/^(PERMANENT|PERM|FOREVER|BANNED|MUTED)$/i.test(s)) {
+    return "PERMANENT";
+  }
+  const relMatch = /^(\d{1,4})\s*(m|min|mins|h|hr|hrs|hour|hours|d|day|days)$/i.exec(s);
+  if (relMatch) {
+    const qty = Number(relMatch[1]);
+    const unit = relMatch[2].toLowerCase();
+    if (Number.isFinite(qty) && qty > 0) {
+      let ms = qty * 3600 * 1000;
+      if (unit.startsWith("m")) ms = qty * 60 * 1000;
+      else if (unit.startsWith("d")) ms = qty * 24 * 3600 * 1000;
+      return new Date(Date.now() + ms).toISOString();
+    }
+  }
+  const ts = Date.parse(s);
+  if (!Number.isNaN(ts)) {
+    return new Date(ts).toISOString();
+  }
+  return previousVal;
+}
+
+function serializePartyUserForSheet(user: PartyUserProfile): Record<string, unknown> {
+  const age = calculateAgeFromDob(user.dob);
+  const lvl = calculatePartyLevel(user.xp).level;
+  return {
+    partyId: user.partyId,
+    googleUid: user.googleUid,
+    email: user.email || "",
+    name: user.name,
+    gender: user.gender,
+    dob: user.dob || "",
+    age: age ?? "",
+    country: user.country || "India",
+    dp: encodePartyDpForSheet(user.dp),
+    bio: user.bio || "",
+    xp: Math.max(0, Math.round(user.xp || 0)),
+    level: lvl,
+    watchMinutesTotal: Math.max(0, Math.round(user.watchMinutesTotal || 0)),
+    sharesCount: Math.max(0, Math.round(user.sharesCount || 0)),
+    profileCompleted: Boolean(user.profileCompleted),
+    bannedUntilIso: user.bannedUntilIso || "",
+    banReason: user.banReason || "",
+    globalCommentMutedUntilIso: user.globalCommentMutedUntilIso || "",
+    globalMuteReason: user.globalMuteReason || "",
+    blacklist: Array.isArray(user.blacklist) ? user.blacklist : [],
+    createdAtIso: user.createdAtIso || "",
+    updatedAtIso: user.updatedAtIso || "",
+  };
+}
+
+function serializePartyRoomForSheet(
+  room: StoredPartyRoomRecord,
+  users: PartyUserProfile[]
+): Record<string, unknown> {
+  const host = users.find((u) => u.partyId === room.hostPartyId);
+  return {
+    roomId: room.roomId,
+    title: room.title,
+    notice: room.notice,
+    hostPartyId: room.hostPartyId,
+    hostName: host?.name || room.hostPartyId,
+    isLocked: Boolean(room.isLocked),
+    theme: room.theme || "vanijya-crown",
+    isActive: Boolean(room.isActive),
+    mutedUsers: room.mutedUsers || {},
+    createdAtIso: room.createdAtIso || "",
+    updatedAtIso: new Date().toISOString(),
   };
 }
 
@@ -550,14 +662,19 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
     feedbackIds: [],
     redemptionIds: [],
     archiveIds: [],
+    partyUserIds: [],
+    partyRoomIds: [],
     nocRequestBaselines: {},
     feedbackBaselines: {},
     redemptionBaselines: {},
+    partyUserBaselines: {},
+    partyRoomBaselines: {},
     deletedTombstones: {
       profiles: {},
       nocRequests: {},
       feedback: {},
       redemptions: {},
+      partyUsers: {},
     },
   };
 }
@@ -573,6 +690,8 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   if (!Array.isArray(snap.feedbackIds)) snap.feedbackIds = [];
   if (!Array.isArray(snap.redemptionIds)) snap.redemptionIds = [];
   if (!Array.isArray(snap.archiveIds)) snap.archiveIds = [];
+  if (!Array.isArray(snap.partyUserIds)) snap.partyUserIds = [];
+  if (!Array.isArray(snap.partyRoomIds)) snap.partyRoomIds = [];
   if (!snap.nocRequestBaselines || typeof snap.nocRequestBaselines !== "object") {
     snap.nocRequestBaselines = {};
   }
@@ -582,17 +701,30 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   if (!snap.redemptionBaselines || typeof snap.redemptionBaselines !== "object") {
     snap.redemptionBaselines = {};
   }
+  if (!snap.partyUserBaselines || typeof snap.partyUserBaselines !== "object") {
+    snap.partyUserBaselines = {};
+  }
+  if (!snap.partyRoomBaselines || typeof snap.partyRoomBaselines !== "object") {
+    snap.partyRoomBaselines = {};
+  }
   if (!snap.deletedTombstones || typeof snap.deletedTombstones !== "object") {
-    snap.deletedTombstones = { profiles: {}, nocRequests: {}, feedback: {}, redemptions: {} };
+    snap.deletedTombstones = {
+      profiles: {},
+      nocRequests: {},
+      feedback: {},
+      redemptions: {},
+      partyUsers: {},
+    };
   }
   const tsNow = Date.now();
-  for (const key of ["profiles", "nocRequests", "feedback", "redemptions"] as const) {
+  for (const key of ["profiles", "nocRequests", "feedback", "redemptions", "partyUsers"] as const) {
     if (!snap.deletedTombstones[key] || typeof snap.deletedTombstones[key] !== "object") {
       snap.deletedTombstones[key] = {};
     }
-    for (const [id, expiresAt] of Object.entries(snap.deletedTombstones[key])) {
+    const bucket = snap.deletedTombstones[key]!;
+    for (const [id, expiresAt] of Object.entries(bucket)) {
       if (!Number.isFinite(expiresAt) || expiresAt < tsNow) {
-        delete snap.deletedTombstones[key][id];
+        delete bucket[id];
       }
     }
   }
@@ -604,7 +736,10 @@ function isTombstoned(
   table: keyof SheetSyncTombstones,
   id: string
 ): boolean {
-  const key = table === "profiles" ? normalizePoppoIdKey(id) : String(id || "").trim();
+  const key =
+    table === "profiles" || table === "partyUsers"
+      ? normalizePoppoIdKey(id)
+      : String(id || "").trim();
   if (!key) return false;
   const exp = snap.deletedTombstones[table]?.[key];
   return typeof exp === "number" && exp > Date.now();
@@ -616,9 +751,15 @@ function markAdminDeletionTombstone(
   id: string
 ): void {
   const snap = ensureSheetSyncSnapshot(db);
-  const cleanId = table === "profiles" ? normalizePoppoIdKey(id) : String(id || "").trim();
+  const cleanId =
+    table === "profiles" || table === "partyUsers"
+      ? normalizePoppoIdKey(id)
+      : String(id || "").trim();
   if (!cleanId) return;
-  snap.deletedTombstones[table][cleanId] = Date.now() + ADMIN_TOMBSTONE_TTL_MS;
+  if (!snap.deletedTombstones[table]) {
+    snap.deletedTombstones[table] = {};
+  }
+  snap.deletedTombstones[table]![cleanId] = Date.now() + ADMIN_TOMBSTONE_TTL_MS;
   if (table === "profiles") {
     snap.profileIds = snap.profileIds.filter((x) => normalizePoppoIdKey(x) !== cleanId);
     const slotData = getSlotSlice(db);
@@ -626,6 +767,15 @@ function markAdminDeletionTombstone(
       for (const k of Object.keys(slotData.sheetProfileBaselines)) {
         if (normalizePoppoIdKey(k) === cleanId) {
           delete slotData.sheetProfileBaselines[k];
+        }
+      }
+    }
+  } else if (table === "partyUsers") {
+    snap.partyUserIds = (snap.partyUserIds || []).filter((x) => normalizePoppoIdKey(x) !== cleanId);
+    if (snap.partyUserBaselines) {
+      for (const k of Object.keys(snap.partyUserBaselines)) {
+        if (normalizePoppoIdKey(k) === cleanId) {
+          delete snap.partyUserBaselines[k];
         }
       }
     }
@@ -647,13 +797,17 @@ function clearAdminDeletionTombstone(
   id: string
 ): void {
   const snap = ensureSheetSyncSnapshot(db);
-  const cleanId = table === "profiles" ? normalizePoppoIdKey(id) : String(id || "").trim();
-  if (!cleanId) return;
-  delete snap.deletedTombstones[table][cleanId];
+  const cleanId =
+    table === "profiles" || table === "partyUsers"
+      ? normalizePoppoIdKey(id)
+      : String(id || "").trim();
+  if (!cleanId || !snap.deletedTombstones[table]) return;
+  delete snap.deletedTombstones[table]![cleanId];
 }
 
 function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = false): void {
   const slotData = getSlotSlice(db);
+  const partyData = getPartySlice(db);
   const snap = ensureSheetSyncSnapshot(db);
   const nowIso = new Date().toISOString();
   const exportSettings = buildExportablePortalSettings(db);
@@ -671,6 +825,8 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
   snap.feedbackIds = db.feedback.map((f) => f.feedback_id);
   snap.redemptionIds = slotData.redemptions.map((r) => r.redemptionId);
   snap.archiveIds = (slotData.dailyTop3Archive || []).map((a) => a.archiveId);
+  snap.partyUserIds = partyData.users.map((u) => u.partyId);
+  snap.partyRoomIds = partyData.rooms.map((r) => r.roomId);
 
   snap.nocRequestBaselines = {};
   for (const r of db.nocRequests) {
@@ -694,9 +850,41 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       adminNote: rd.adminNote || "",
     };
   }
+  snap.partyUserBaselines = {};
+  for (const u of partyData.users) {
+    snap.partyUserBaselines[u.partyId] = {
+      name: u.name,
+      gender: u.gender,
+      dob: u.dob || "",
+      country: u.country || "India",
+      dpLabel: encodePartyDpForSheet(u.dp),
+      bio: u.bio || "",
+      xp: Math.max(0, Math.round(u.xp || 0)),
+      bannedUntilIso: u.bannedUntilIso || "",
+      banReason: u.banReason || "",
+      globalCommentMutedUntilIso: u.globalCommentMutedUntilIso || "",
+      globalMuteReason: u.globalMuteReason || "",
+      blacklistCsv: (u.blacklist || []).join(", "),
+    };
+  }
+  snap.partyRoomBaselines = {};
+  for (const rm of partyData.rooms) {
+    snap.partyRoomBaselines[rm.roomId] = {
+      title: rm.title,
+      notice: rm.notice,
+      theme: rm.theme,
+      isActive: Boolean(rm.isActive),
+    };
+  }
 
   if (clearTombstones) {
-    snap.deletedTombstones = { profiles: {}, nocRequests: {}, feedback: {}, redemptions: {} };
+    snap.deletedTombstones = {
+      profiles: {},
+      nocRequests: {},
+      feedback: {},
+      redemptions: {},
+      partyUsers: {},
+    };
   }
 
   recordSheetProfileBaselines(slotData);
@@ -1170,7 +1358,7 @@ function applyPulledSheetState(
           !Number.isNaN(sheetClaimTs) &&
           (Number.isNaN(localClaimTs) || sheetClaimTs > localClaimTs)
         ) {
-          profile.lastDailyClaimIso = sheetLastDailyClaimIso;
+          profile.lastDailyClaimIso = new Date(sheetClaimTs).toISOString();
           profileChanged = true;
         }
       }
@@ -1178,16 +1366,11 @@ function applyPulledSheetState(
       // Skip overwriting locally modified wallet/Name/DP while a fresh local claim or edit awaits Sheet confirmation
       const hasPendingLocalSync = profile.sheetSynced === false;
 
-      // Guard newly auto-paid Top 3 Poppo Coins against being zeroed out by an older server instance's spin push
-      const hasNewerLocalTop3AutoPayout = (slotData.dailyTop3Archive || []).some((rec) => {
-        if (normalizePoppoIdKey(rec.poppoId) !== poppoKey) return false;
-        if (rec.payoutStatus !== "PAID" || rec.rewardCoins <= 0) return false;
-        const paidTs = Date.parse(rec.paidAtIso || "");
-        if (Number.isNaN(paidTs)) return false;
-        return Number.isNaN(sheetUpdatedTs) || paidTs > sheetUpdatedTs - 60_000;
-      });
-
-      // Wallet Credits & Poppo Coins: apply when newer in Sheet OR manually edited by Admin away from last-synced baseline
+      // Wallet Credits & Poppo Coins:
+      // - Credits sync when newer in Sheet OR edited by Admin away from baseline.
+      // - Poppo Coins ONLY change from Sheet if Admin explicitly changed the Poppo Coins cell
+      //   away from the last-synced baseline (or initial hydration with no baseline).
+      //   Spins and daily credit claims NEVER modify Poppo Coins!
       if (!hasPendingLocalSync && (isInitialSheetHydration || base || sheetIsNewer)) {
         if (Number.isFinite(sheetCreditsRaw)) {
           const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
@@ -1202,20 +1385,12 @@ function applyPulledSheetState(
         }
         if (Number.isFinite(sheetCoinsRaw)) {
           const clampedCoins = Math.max(0, Math.round(sheetCoinsRaw));
-          const isStaleZeroWipe =
-            clampedCoins < profile.poppoCoins &&
-            (sheetIsStrictlyOlder || (spunOnAnotherInstance && hasNewerLocalTop3AutoPayout));
-          const adminOrNewerCoinsEdit =
-            !isStaleZeroWipe &&
-            (isInitialSheetHydration ||
-              sheetIsNewer ||
-              (Boolean(base) && clampedCoins !== base.poppoCoins));
-          if (adminOrNewerCoinsEdit && clampedCoins !== profile.poppoCoins) {
+          const explicitSheetCoinsEdit =
+            Boolean(base) && clampedCoins !== base.poppoCoins;
+          const initialHydrateOnly = isInitialSheetHydration && !base;
+          if ((explicitSheetCoinsEdit || initialHydrateOnly) && clampedCoins !== profile.poppoCoins) {
             profile.poppoCoins = clampedCoins;
             profileChanged = true;
-          } else if (isStaleZeroWipe) {
-            // Re-push protected Poppo Coins back to Sheet on next sync
-            profile.sheetSynced = false;
           }
         }
       }
@@ -1437,16 +1612,13 @@ function applyPulledSheetState(
       }
 
       if (existing.payoutStatus === "PENDING" && sheetStatus === "PAID") {
-        const prof = slotData.profiles.find((p) => p.poppoId === existing.poppoId);
-        if (prof) {
-          prof.poppoCoins = Math.max(0, prof.poppoCoins + Math.max(0, existing.rewardCoins));
-          prof.updatedAtIso = nowIso;
-        }
+        // Strictly honor Sheet status update WITHOUT auto-double-crediting Poppo Coins on pull.
+        // Admin credits Poppo Coins explicitly via Admin Panel Payout or by editing SlotProfiles directly.
         existing.payoutStatus = "PAID";
         existing.paidAtIso = String(rawArch.paidAtIso || "").trim() || nowIso;
         existing.adminNote =
           sheetNote ||
-          `Paid via Google Sheet (+${existing.rewardCoins.toLocaleString("en-IN")} Poppo Coins).`;
+          "Marked PAID in Google Sheet (Admin verified).";
         changes++;
       } else if (sheetNote && sheetNote !== existing.adminNote) {
         existing.adminNote = sheetNote;
@@ -1458,6 +1630,332 @@ function applyPulledSheetState(
       if (a.istDayKey !== b.istDayKey) return b.istDayKey.localeCompare(a.istDayKey);
       return a.rank - b.rank;
     });
+  }
+
+  // 8. PartyUsers — Two-way Live Party Room profiles, Country, XP/Level, Bans, Comment Mutes & Blacklist
+  let partyChangedFromSheet = false;
+  if (Array.isArray(pulled.partyUsers)) {
+    const partyData = getPartySlice(db);
+    const baselines = snap.partyUserBaselines || {};
+    const nowIso = new Date().toISOString();
+    const pulledPartyKeys = new Set<string>();
+
+    for (const rawUser of pulled.partyUsers as Array<Record<string, unknown>>) {
+      const partyId = String(rawUser.partyId || "").trim().slice(0, 24);
+      if (!partyId) continue;
+      if (isTombstoned(snap, "partyUsers", partyId)) continue;
+      const partyKey = normalizePoppoIdKey(partyId);
+      pulledPartyKeys.add(partyKey);
+
+      // Keep nextIdSeq strictly ahead of any restored TP-XXXXXX sequence
+      const seqMatch = /^TP-(\d+)$/i.exec(partyId);
+      if (seqMatch) {
+        const seqNum = Number(seqMatch[1]);
+        if (Number.isFinite(seqNum) && seqNum >= (partyData.nextIdSeq || 501001)) {
+          partyData.nextIdSeq = seqNum + 1;
+        }
+      }
+
+      let existing = partyData.users.find(
+        (u) => normalizePoppoIdKey(u.partyId) === partyKey
+      );
+
+      const sheetNameRaw = String(rawUser.name ?? "").trim();
+      const rawGender = String(rawUser.gender || "male").trim().toLowerCase();
+      const sheetGender: PartyGender =
+        rawGender === "female" || rawGender === "other" ? rawGender : "male";
+      const sheetDobRaw = String(rawUser.dob ?? "").trim().slice(0, 10);
+      const sheetCountryRaw = String(rawUser.country ?? "").trim().slice(0, 40) || "India";
+      const sheetDpRaw = String(rawUser.dp ?? "").trim();
+      const sheetBioRaw = String(rawUser.bio ?? "").trim().slice(0, 160);
+      const sheetXpRaw = Number(rawUser.xp);
+      const sheetWatchMins = Math.max(0, Math.round(Number(rawUser.watchMinutesTotal || 0) || 0));
+      const sheetShares = Math.max(0, Math.round(Number(rawUser.sharesCount || 0) || 0));
+      const sheetBanRaw = String(rawUser.bannedUntilIso ?? "").trim();
+      const sheetBanReasonRaw = String(rawUser.banReason ?? "").trim().slice(0, 160);
+      const sheetMuteRaw = String(rawUser.globalCommentMutedUntilIso ?? "").trim();
+      const sheetMuteReasonRaw = String(rawUser.globalMuteReason ?? "").trim().slice(0, 160);
+      const sheetBlacklistArr: string[] = Array.isArray(rawUser.blacklist)
+        ? (rawUser.blacklist as unknown[])
+            .map((x) => String(x || "").trim())
+            .filter(Boolean)
+        : String(rawUser.blacklist || "")
+            .split(/[,\s]+/)
+            .map((x) => x.trim())
+            .filter(Boolean);
+      const sheetBlacklistCsv = sheetBlacklistArr.join(", ");
+
+      // Explicit deletion command from Google Sheet
+      if (/^DELETE_USER$/i.test(sheetNameRaw)) {
+        if (existing) {
+          markAdminDeletionTombstone(db, "partyUsers", existing.partyId);
+          partyData.users = partyData.users.filter(
+            (u) => normalizePoppoIdKey(u.partyId) !== partyKey
+          );
+          changes++;
+          partyChangedFromSheet = true;
+        }
+        continue;
+      }
+
+      if (!existing) {
+        const xpVal = Number.isFinite(sheetXpRaw) ? Math.max(0, Math.round(sheetXpRaw)) : 50;
+        const restoredDp = decodePartyDpFromSheet(sheetDpRaw) || "avatar:champagne-crown";
+        existing = {
+          partyId,
+          googleUid: String(rawUser.googleUid || "").trim(),
+          email: String(rawUser.email || "").trim().toLowerCase(),
+          name: sheetNameRaw.slice(0, 32) || `Creator ${partyId}`,
+          gender: sheetGender,
+          dob: /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) ? sheetDobRaw : "",
+          country: sheetCountryRaw,
+          dp: restoredDp,
+          bio: sheetBioRaw,
+          xp: xpVal,
+          level: calculatePartyLevel(xpVal).level,
+          watchMinutesTotal: sheetWatchMins,
+          sharesCount: sheetShares,
+          profileCompleted: Boolean(rawUser.profileCompleted),
+          bannedUntilIso: parseSheetRestrictionCell(sheetBanRaw, ""),
+          banReason: sheetBanReasonRaw,
+          globalCommentMutedUntilIso: parseSheetRestrictionCell(sheetMuteRaw, ""),
+          globalMuteReason: sheetMuteReasonRaw,
+          blacklist: sheetBlacklistArr,
+          createdAtIso: String(rawUser.createdAtIso || "").trim() || nowIso,
+          updatedAtIso: String(rawUser.updatedAtIso || "").trim() || nowIso,
+          sheetSynced: true,
+        };
+        partyData.users.push(existing);
+        changes++;
+        partyChangedFromSheet = true;
+        continue;
+      }
+
+      const hasPendingLocalSync = existing.sheetSynced === false;
+      const base = baselines[existing.partyId] || baselines[partyId];
+      const sheetUpdatedAtIso = String(rawUser.updatedAtIso || "").trim();
+      const sheetUpdatedTs = Date.parse(sheetUpdatedAtIso);
+      const localUpdatedTs = Date.parse(existing.updatedAtIso || "");
+      const sheetIsNewer =
+        !Number.isNaN(sheetUpdatedTs) &&
+        (Number.isNaN(localUpdatedTs) || sheetUpdatedTs > localUpdatedTs + 500);
+      const sheetIsStrictlyOlder =
+        !Number.isNaN(sheetUpdatedTs) &&
+        !Number.isNaN(localUpdatedTs) &&
+        sheetUpdatedTs < localUpdatedTs - 2000;
+
+      let userChanged = false;
+
+      // Monotonic counters merge cleanly across instances
+      if (sheetWatchMins > (existing.watchMinutesTotal || 0)) {
+        existing.watchMinutesTotal = sheetWatchMins;
+        userChanged = true;
+      }
+      if (sheetShares > (existing.sharesCount || 0)) {
+        existing.sharesCount = sheetShares;
+        userChanged = true;
+      }
+
+      if (!hasPendingLocalSync && !sheetIsStrictlyOlder) {
+        if (sheetNameRaw && (isInitialSheetHydration || sheetIsNewer || (base && sheetNameRaw !== base.name))) {
+          const nextName = sheetNameRaw.slice(0, 32);
+          if (nextName !== existing.name) {
+            existing.name = nextName;
+            userChanged = true;
+          }
+        }
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetGender !== base.gender)) {
+          if (sheetGender !== existing.gender) {
+            existing.gender = sheetGender;
+            userChanged = true;
+          }
+        }
+        if (
+          /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) &&
+          (isInitialSheetHydration || sheetIsNewer || (base && sheetDobRaw !== base.dob))
+        ) {
+          if (sheetDobRaw !== existing.dob) {
+            existing.dob = sheetDobRaw;
+            userChanged = true;
+          }
+        }
+        if (sheetCountryRaw && (isInitialSheetHydration || sheetIsNewer || (base && sheetCountryRaw !== base.country))) {
+          if (sheetCountryRaw !== existing.country) {
+            existing.country = sheetCountryRaw;
+            userChanged = true;
+          }
+        }
+        const isDpClear = sheetDpRaw === "" || /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
+        const isDpPlaceholder = sheetDpRaw === "Custom Uploaded DP";
+        if (
+          !isDpPlaceholder &&
+          (isInitialSheetHydration || sheetIsNewer || (base && sheetDpRaw !== base.dpLabel) || isDpClear)
+        ) {
+          if (isDpClear) {
+            if (existing.dp !== "avatar:champagne-crown") {
+              existing.dp = "avatar:champagne-crown";
+              userChanged = true;
+            }
+          } else {
+            const decodedDp = decodePartyDpFromSheet(sheetDpRaw);
+            if (decodedDp && decodedDp !== existing.dp) {
+              existing.dp = decodedDp;
+              userChanged = true;
+            }
+          }
+        }
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBioRaw !== base.bio)) {
+          if (sheetBioRaw !== existing.bio) {
+            existing.bio = sheetBioRaw;
+            userChanged = true;
+          }
+        }
+        if (Number.isFinite(sheetXpRaw)) {
+          const clampedXp = Math.max(0, Math.round(sheetXpRaw));
+          if (isInitialSheetHydration || sheetIsNewer || (base && clampedXp !== base.xp)) {
+            if (clampedXp !== existing.xp) {
+              existing.xp = clampedXp;
+              existing.level = calculatePartyLevel(clampedXp).level;
+              userChanged = true;
+            }
+          }
+        }
+        // Ban status & reason (supports Sheet shortcuts like 6h / 12h / 24h / 7d / PERMANENT / UNBAN)
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBanRaw !== base.bannedUntilIso)) {
+          const parsedBan = parseSheetRestrictionCell(sheetBanRaw, existing.bannedUntilIso);
+          if (parsedBan !== existing.bannedUntilIso) {
+            existing.bannedUntilIso = parsedBan;
+            if (!parsedBan) {
+              existing.banReason = "";
+            } else if (!existing.banReason) {
+              existing.banReason = sheetBanReasonRaw || "Account suspended via Google Sheet Admin.";
+            }
+            userChanged = true;
+          }
+        }
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBanReasonRaw !== base.banReason)) {
+          if (sheetBanReasonRaw !== existing.banReason) {
+            existing.banReason = sheetBanReasonRaw;
+            userChanged = true;
+          }
+        }
+        // Global Comment Mute & reason (supports Sheet shortcuts like 1h / 6h / 12h / 24h / PERMANENT / UNMUTE)
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetMuteRaw !== base.globalCommentMutedUntilIso)) {
+          const parsedMute = parseSheetRestrictionCell(sheetMuteRaw, existing.globalCommentMutedUntilIso);
+          if (parsedMute !== existing.globalCommentMutedUntilIso) {
+            existing.globalCommentMutedUntilIso = parsedMute;
+            if (!parsedMute) {
+              existing.globalMuteReason = "";
+            } else if (!existing.globalMuteReason) {
+              existing.globalMuteReason = sheetMuteReasonRaw || "Muted from commenting via Google Sheet Admin.";
+            }
+            userChanged = true;
+          }
+        }
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetMuteReasonRaw !== base.globalMuteReason)) {
+          if (sheetMuteReasonRaw !== existing.globalMuteReason) {
+            existing.globalMuteReason = sheetMuteReasonRaw;
+            userChanged = true;
+          }
+        }
+        // Blacklist CSV edits from Sheet
+        if (isInitialSheetHydration || sheetIsNewer || (base && sheetBlacklistCsv !== base.blacklistCsv)) {
+          const curCsv = (existing.blacklist || []).join(", ");
+          if (sheetBlacklistCsv !== curCsv) {
+            existing.blacklist = sheetBlacklistArr;
+            userChanged = true;
+          }
+        }
+      }
+
+      if (userChanged) {
+        existing.level = calculatePartyLevel(existing.xp).level;
+        existing.updatedAtIso = sheetIsNewer && sheetUpdatedAtIso ? sheetUpdatedAtIso : nowIso;
+        changes++;
+        partyChangedFromSheet = true;
+      }
+    }
+
+    // Re-push any local PartyUser missing from Sheet unless deleted
+    for (const u of partyData.users) {
+      const k = normalizePoppoIdKey(u.partyId);
+      if (!pulledPartyKeys.has(k) && !isTombstoned(snap, "partyUsers", k)) {
+        u.sheetSynced = false;
+      }
+    }
+  }
+
+  // 9. PartyRooms — Two-way Room Title, Notice, Theme & Remote ACTIVE -> CLOSED toggle
+  if (Array.isArray(pulled.partyRooms)) {
+    const partyData = getPartySlice(db);
+    const roomBaselines = snap.partyRoomBaselines || {};
+    const nowIso = new Date().toISOString();
+
+    for (const rawRoom of pulled.partyRooms as Array<Record<string, unknown>>) {
+      const roomId = String(rawRoom.roomId || "").trim().slice(0, 24);
+      if (!roomId) continue;
+
+      const sheetTitle = String(rawRoom.title || "").trim().slice(0, 48);
+      const sheetNotice = String(rawRoom.notice || "").trim().slice(0, 140);
+      const rawTheme = String(rawRoom.theme || "vanijya-crown").trim();
+      const sheetTheme: PartyRoomTheme =
+        rawTheme === "imperial-ruby" || rawTheme === "sapphire-darbar"
+          ? rawTheme
+          : "vanijya-crown";
+      const sheetActive = Boolean(rawRoom.isActive);
+      const sheetMutes: Record<string, PartyRoomMuteRecord> =
+        rawRoom.mutedUsers && typeof rawRoom.mutedUsers === "object"
+          ? (rawRoom.mutedUsers as Record<string, PartyRoomMuteRecord>)
+          : {};
+
+      const existing = partyData.rooms.find((r) => r.roomId === roomId);
+      if (!existing) {
+        const hostPartyId = String(rawRoom.hostPartyId || "").trim();
+        if (!hostPartyId) continue;
+        partyData.rooms.unshift({
+          roomId,
+          title: sheetTitle || `Party Room ${roomId}`,
+          notice: sheetNotice || "Welcome to our Royal Crown Party Room!",
+          hostPartyId,
+          isLocked: Boolean(rawRoom.isLocked),
+          theme: sheetTheme,
+          seatLocks: [],
+          mutedUsers: sheetMutes,
+          createdAtIso: String(rawRoom.createdAtIso || "").trim() || nowIso,
+          isActive: sheetActive,
+        });
+        changes++;
+        partyChangedFromSheet = true;
+        continue;
+      }
+
+      const base = roomBaselines[roomId];
+      let rmChanged = false;
+      if (sheetTitle && (isInitialSheetHydration || (base && sheetTitle !== base.title)) && sheetTitle !== existing.title) {
+        existing.title = sheetTitle;
+        rmChanged = true;
+      }
+      if ((isInitialSheetHydration || (base && sheetNotice !== base.notice)) && sheetNotice !== existing.notice) {
+        existing.notice = sheetNotice;
+        rmChanged = true;
+      }
+      if ((isInitialSheetHydration || (base && sheetTheme !== base.theme)) && sheetTheme !== existing.theme) {
+        existing.theme = sheetTheme;
+        rmChanged = true;
+      }
+      if ((isInitialSheetHydration || (base && sheetActive !== base.isActive)) && sheetActive !== existing.isActive) {
+        existing.isActive = sheetActive;
+        rmChanged = true;
+      }
+      if (rmChanged) {
+        changes++;
+        partyChangedFromSheet = true;
+      }
+    }
+  }
+
+  if (partyChangedFromSheet && reconcilePartyAfterSheetPullRef) {
+    reconcilePartyAfterSheetPullRef(db);
   }
 
   // Roll over completed past IST days cleanly (only players who actually spun today stay on Today's leaderboard)
@@ -1508,6 +2006,7 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
     sheetSyncState.inFlight = true;
     try {
       const snapForPush = ensureSheetSyncSnapshot(db);
+      const partyDataForPush = getPartySlice(db);
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -1520,6 +2019,11 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
         dailyTop3Archive: slotData.dailyTop3Archive || [],
         redemptions: slotData.redemptions,
         feedback: db.feedback,
+        partyUsers: partyDataForPush.users.map(serializePartyUserForSheet),
+        deletedPartyUserIds: Object.keys(snapForPush.deletedTombstones.partyUsers || {}),
+        partyRooms: partyDataForPush.rooms.map((rm) =>
+          serializePartyRoomForSheet(rm, partyDataForPush.users)
+        ),
       });
 
       if (!pushRes.ok) {
@@ -1529,6 +2033,7 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
 
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
+      for (const u of partyDataForPush.users) u.sheetSynced = true;
       for (const f of db.feedback) {
         f.sheet_synced = true;
         f.sheet_sync_error = undefined;
@@ -1587,8 +2092,9 @@ async function runBidirectionalSheetSync(): Promise<{
         return { ok: false, pulledChanges: 0, error: sheetSyncState.lastError };
       }
 
-      // Step 2: Push reconciled 8-tab state back to Google Sheet
+      // Step 2: Push reconciled 10-tab state back to Google Sheet
       const snapForSyncPush = ensureSheetSyncSnapshot(db);
+      const partyDataForSync = getPartySlice(db);
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -1601,6 +2107,11 @@ async function runBidirectionalSheetSync(): Promise<{
         dailyTop3Archive: slotData.dailyTop3Archive || [],
         redemptions: slotData.redemptions,
         feedback: db.feedback,
+        partyUsers: partyDataForSync.users.map(serializePartyUserForSheet),
+        deletedPartyUserIds: Object.keys(snapForSyncPush.deletedTombstones.partyUsers || {}),
+        partyRooms: partyDataForSync.rooms.map((rm) =>
+          serializePartyRoomForSheet(rm, partyDataForSync.users)
+        ),
       });
 
       if (!pushRes.ok) {
@@ -1610,6 +2121,7 @@ async function runBidirectionalSheetSync(): Promise<{
 
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
+      for (const u of partyDataForSync.users) u.sheetSynced = true;
       for (const f of db.feedback) {
         f.sheet_synced = true;
         f.sheet_sync_error = undefined;
@@ -1860,6 +2372,7 @@ function ensureDatabase(): StoredPortalDatabase {
       faqs: Array.isArray(parsed.faqs) ? parsed.faqs : defaults.faqs,
       translations: { ...defaults.translations, ...(parsed.translations || {}) },
       slotData: mergedSlot,
+      partyData: parsed.partyData ? parsed.partyData : createDefaultPartyData(),
       ...(parsed.sheetSyncSnapshot ? { sheetSyncSnapshot: parsed.sheetSyncSnapshot } : {}),
     };
 
@@ -2107,8 +2620,7 @@ function compactRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
 function snapshotTop3ArchiveForDay(
   slotData: SlotDatabaseSlice,
   targetIstDayKey: string,
-  allowOverwritePending = false,
-  autoPayCoins = false
+  allowOverwritePending = false
 ): number {
   if (!slotData.dailyTop3Archive) {
     slotData.dailyTop3Archive = [];
@@ -2137,25 +2649,15 @@ function snapshotTop3ArchiveForDay(
     const archiveId = `TOP3-${targetIstDayKey}-R${rankNum}`;
     const existing = slotData.dailyTop3Archive.find((a) => a.archiveId === archiveId);
     if (existing && existing.payoutStatus === "PAID") {
-      continue; // Strictly idempotent: never double-pay or overwrite already-paid winner records
+      continue; // Strictly idempotent: never overwrite already-paid winner records
     }
     const prof = slotData.profiles.find((p) => p.poppoId === row.poppoId);
     const reward = Math.max(0, Math.round(row.rewardCoins || 0));
 
-    let payoutStatus: "PENDING" | "PAID" = "PENDING";
-    let paidAtIso = "";
-    let adminNote = existing?.adminNote || "";
-
-    if (autoPayCoins) {
-      if (prof && reward > 0) {
-        prof.poppoCoins = Math.max(0, Math.round(prof.poppoCoins || 0) + reward);
-        prof.updatedAtIso = nowIso;
-        prof.sheetSynced = false;
-      }
-      payoutStatus = "PAID";
-      paidAtIso = nowIso;
-      adminNote = `Auto-credited +${reward.toLocaleString("en-IN")} Poppo Coins at 12:00 AM IST daily reset.`;
-    }
+    // Strictly PENDING: NEVER auto-credit Poppo Coins without explicit manual Admin payout
+    const payoutStatus: "PENDING" | "PAID" = "PENDING";
+    const paidAtIso = "";
+    const adminNote = existing?.adminNote || "";
 
     const nextRec: SlotDailyTop3ArchiveRecord = {
       archiveId,
@@ -2240,8 +2742,8 @@ function pruneSlotRankingHistoryInPlace(slotData: SlotDatabaseSlice): number {
   const sortedPastDays = Array.from(pastDayKeys).sort();
   let archivedCount = 0;
   for (const pastDay of sortedPastDays) {
-    // Strictly autoPayCoins = false: archive as PENDING so Admin reviews and credits manually
-    archivedCount += snapshotTop3ArchiveForDay(slotData, pastDay, false, false);
+    // Strictly PENDING archive: Admin reviews and credits Poppo Coins manually
+    archivedCount += snapshotTop3ArchiveForDay(slotData, pastDay, false);
   }
 
   const before = slotData.rankingHistory.length;
@@ -2303,6 +2805,8 @@ function buildAdminDashboardData(db: StoredPortalDatabase): AdminDashboardData {
       ...getSlotSlice(db),
       profiles: getSlotSlice(db).profiles.map(sanitizeSlotProfileForClient),
     },
+    partyData: getPartySlice(db),
+    activePartyRooms: getActivePartyRoomsSummaryRef ? getActivePartyRoomsSummaryRef(db) : [],
     sheetSyncStatus: {
       active: Boolean(getEffectiveSheetWebhookUrl(db)),
       intervalSeconds: Math.round(SHEET_SYNC_INTERVAL_MS / 1000),
@@ -2393,13 +2897,33 @@ const ALLOWED_FEEDBACK_CATEGORIES = new Set<CreatorFeedbackCategory>([
   "APPRECIATION",
 ]);
 const ALLOWED_FEEDBACK_STATUSES = new Set<CreatorFeedbackStatus>(["NEW", "REVIEWED", "RESOLVED"]);
+let getActivePartyRoomsSummaryRef:
+  | ((db: StoredPortalDatabase) => import("./src/types/party.ts").PartyRoomSummary[])
+  | null = null;
+
+let reconcilePartyAfterSheetPullRef: ((db: StoredPortalDatabase) => void) | null = null;
 
 async function startServer(): Promise<void> {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: "2mb" }));
 
   // Ensure initial DB exists on startup
   ensureDatabase();
+
+  // Register Live Party Room REST API + Real-Time WebSockets & Free WebRTC Signaling
+  const partyRuntime = registerPartyRoomServer({
+    app,
+    httpServer,
+    sessionSecret: PLAYER_SESSION_SECRET,
+    ensureDatabase,
+    saveDatabase,
+    requireAdminAuth,
+    buildAdminDashboardData,
+    pushFullStateToSheetNow,
+  });
+  getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
+  reconcilePartyAfterSheetPullRef = partyRuntime.reconcileLiveStateAfterSheetPull;
 
   // Disable caching on all API routes so admin changes always reflect immediately
   app.use("/api", (_req, res, next) => {
@@ -5637,7 +6161,7 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`TEAM UDAN Live Creator Studio running on http://0.0.0.0:${PORT}`);
 
     // Start 24/7 Server-Side 20-Second Bidirectional Google Sheet Sync Loop (fast initial hydration)

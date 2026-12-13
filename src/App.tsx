@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Crown,
   Download,
   ExternalLink,
   Eye,
@@ -42,6 +43,7 @@ import { HeroBroadcastCarousel } from "./components/HeroBroadcastCarousel";
 import { HostTrainingCenterView } from "./components/HostTrainingCenterView";
 import { HubPreviewModal, type HubModalKind } from "./components/HubPreviewModal";
 import { LegalPolicyView, type LegalTabId } from "./components/LegalPolicyView";
+import { LivePartyRoomView } from "./components/LivePartyRoomView";
 import { NocPortalSection } from "./components/NocPortalSection";
 import {
   OfflineIndicator,
@@ -254,6 +256,28 @@ export default function App() {
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const [arcadeOpen, setArcadeOpen] = useState(false);
+  const [initialPartyRoomId, setInitialPartyRoomId] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("party")?.trim() || "";
+    } catch {
+      return "";
+    }
+  });
+  const [initialPartyRefId, setInitialPartyRefId] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("ref")?.trim() || "";
+    } catch {
+      return "";
+    }
+  });
+  const [partyOpen, setPartyOpen] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return Boolean(params.get("party")?.trim() || params.get("ref")?.trim());
+    } catch {
+      return false;
+    }
+  });
   const [activeCertificate, setActiveCertificate] = useState<NocRequestRecord | null>(null);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
   const [academyImgFailed, setAcademyImgFailed] = useState(false);
@@ -303,6 +327,21 @@ export default function App() {
     const timer = window.setTimeout(() => setToastMessage(""), 3000);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
+
+  // Clean up ?party / ?ref share parameters from the URL bar once captured
+  useEffect(() => {
+    if (!initialPartyRoomId && !initialPartyRefId) return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("party") || url.searchParams.has("ref")) {
+        url.searchParams.delete("party");
+        url.searchParams.delete("ref");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore history API issues
+    }
+  }, [initialPartyRoomId, initialPartyRefId]);
 
   // Close 3-dot header menu on outside click or Escape key
   useEffect(() => {
@@ -883,6 +922,18 @@ export default function App() {
                       role="menuitem"
                       onClick={() => {
                         setHeaderMenuOpen(false);
+                        setPartyOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
+                    >
+                      <Crown className="h-4 w-4 text-[#C8923E] dark:text-amber-300" />
+                      <span>Live Party Room</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
                         setArcadeOpen(true);
                       }}
                       className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
@@ -1151,6 +1202,47 @@ export default function App() {
                     <SlotSymbolGraphic symbol="crown" size="sm" />
                   </span>
                   <span>Play 3D Slot</span>
+                </motion.button>
+
+                {/* Dedicated Live Party Room Flagship Launcher */}
+                <motion.button
+                  whileHover={{ y: -2.5, scale: 1.012 }}
+                  whileTap={{ scale: 0.98 }}
+                  transition={{ duration: 0.18 }}
+                  type="button"
+                  onClick={() => setPartyOpen(true)}
+                  className="btn-shimmer group relative flex items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#F3CE7B]/85 bg-gradient-to-r from-[#3A0C22] via-[#7A183B] to-[#B87E29] px-4 py-3.5 text-left text-white shadow-[0_18px_36px_-14px_rgba(122,24,59,0.62)] sm:col-span-2"
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <motion.span
+                      animate={
+                        prefersReducedMotion
+                          ? undefined
+                          : { y: [0, -2, 0], rotate: [0, -6, 6, 0] }
+                      }
+                      transition={
+                        prefersReducedMotion
+                          ? undefined
+                          : { duration: 3, repeat: Infinity, ease: "easeInOut" }
+                      }
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FDE68A] via-[#EAB308] to-[#B45309] text-[#2A0A17] shadow-md ring-1 ring-amber-100/80"
+                    >
+                      <Crown className="h-4 w-4" />
+                    </motion.span>
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-2 text-sm font-extrabold tracking-tight text-[#FFFDF8]">
+                        <span>Live Party Room</span>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-400/20 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider text-emerald-200 ring-1 ring-emerald-300/35">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                          LIVE VOICE
+                        </span>
+                      </span>
+                      <span className="block truncate text-[11px] font-medium text-amber-100/85">
+                        Royal Crown Seats · Team Party ID · 3D Level Badges &amp; XP
+                      </span>
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-amber-200 transition-transform duration-200 group-hover:translate-x-1" />
                 </motion.button>
               </div>
 
@@ -2009,6 +2101,22 @@ export default function App() {
             agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
             refreshSignal={balanceRefreshVersion}
             onClose={() => setArcadeOpen(false)}
+            onToast={showToast}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* FULL-SCREEN LIVE PARTY ROOM STAGE (GOOGLE LOGIN + ROYAL CROWN SEATS + VOICE) */}
+      <AnimatePresence>
+        {partyOpen && (
+          <LivePartyRoomView
+            initialRoomId={initialPartyRoomId}
+            initialRefPartyId={initialPartyRefId}
+            onClose={() => {
+              setPartyOpen(false);
+              setInitialPartyRoomId("");
+              setInitialPartyRefId("");
+            }}
             onToast={showToast}
           />
         )}

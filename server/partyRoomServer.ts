@@ -1,0 +1,2441 @@
+import crypto from "crypto";
+import fs from "fs";
+import type http from "http";
+import path from "path";
+import type { Express, NextFunction, Request, Response } from "express";
+import { WebSocket, WebSocketServer } from "ws";
+import {
+  PARTY_XP_REWARDS,
+  calculateAgeFromDob,
+  calculatePartyLevel,
+  formatRemainingRestriction,
+  isTimeRestrictionActive,
+} from "../src/lib/partyEngine.ts";
+import type {
+  PartyChatMessage,
+  PartyDatabaseSlice,
+  PartyGender,
+  PartyNotification,
+  PartyPublicUserCard,
+  PartyRoomMuteRecord,
+  PartyRoomSnapshot,
+  PartyRoomSummary,
+  PartyRoomTheme,
+  PartySeatInvite,
+  PartySeatState,
+  PartyUserProfile,
+  StoredPartyRoomRecord,
+} from "../src/types/party.ts";
+import type { AdminDashboardData, StoredPortalDatabase } from "../src/types/portal.ts";
+
+interface PartyServerDeps {
+  app: Express;
+  httpServer: http.Server;
+  sessionSecret: string;
+  ensureDatabase: () => StoredPortalDatabase;
+  saveDatabase: (db: StoredPortalDatabase) => void;
+  requireAdminAuth: (req: Request, res: Response, next: NextFunction) => void;
+  buildAdminDashboardData: (db: StoredPortalDatabase) => AdminDashboardData;
+  pushFullStateToSheetNow?: (db: StoredPortalDatabase) => Promise<unknown>;
+}
+
+const PARTY_COOKIE_NAME = "udan_party_session";
+const PARTY_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const MAX_ROOM_MESSAGES = 120;
+const SEAT_COUNT = 9; // Seat 0 = Host Royal Crown Throne, Seats 1..8 = Crown Seats
+
+const revokedPartySessionIds = new Set<string>();
+
+interface LiveSeatRuntime {
+  seatIndex: number;
+  occupantPartyId: string | null;
+  isLocked: boolean;
+  isMutedByHost: boolean;
+  isSelfMuted: boolean;
+  isSpeaking: boolean;
+}
+
+interface LiveRoomRuntime {
+  roomId: string;
+  title: string;
+  notice: string;
+  hostPartyId: string;
+  isLocked: boolean;
+  pinHash?: string;
+  theme: PartyRoomTheme;
+  seats: LiveSeatRuntime[];
+  viewers: Set<string>;
+  mutedUsers: Record<string, PartyRoomMuteRecord>;
+  messages: PartyChatMessage[];
+  createdAtIso: string;
+  isActive: boolean;
+  referralAwardedPairs: Set<string>;
+}
+
+interface PartySocketClient {
+  ws: WebSocket;
+  partyId: string;
+  roomId: string | null;
+  lastChatAtMs: number;
+}
+
+// Cache Google's Firebase X.509 signing certificates for real cryptographic ID token verification
+let cachedGoogleCerts: Record<string, string> = {};
+let cachedGoogleCertsExpiryMs = 0;
+
+function readFirebaseProjectId(): string {
+  try {
+    const cfgPath = path.resolve(process.cwd(), "firebase-applet-config.json");
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { projectId?: string };
+      if (parsed.projectId) return String(parsed.projectId).trim();
+    }
+  } catch {
+    // Ignore read error
+  }
+  return String(process.env.FIREBASE_PROJECT_ID || "").trim();
+}
+
+async function getGoogleCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (Object.keys(cachedGoogleCerts).length > 0 && now < cachedGoogleCertsExpiryMs) {
+    return cachedGoogleCerts;
+  }
+  const res = await fetch(
+    "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
+  );
+  if (!res.ok) {
+    throw new Error("Unable to fetch Google Auth verification certificates.");
+  }
+  const cacheControl = res.headers.get("cache-control") || "";
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+  cachedGoogleCerts = (await res.json()) as Record<string, string>;
+  cachedGoogleCertsExpiryMs = now + maxAgeSec * 1000;
+  return cachedGoogleCerts;
+}
+
+interface VerifiedGoogleToken {
+  uid: string;
+  email: string;
+  name: string;
+  picture: string;
+}
+
+async function verifyFirebaseGoogleIdToken(idToken: string): Promise<VerifiedGoogleToken> {
+  const parts = String(idToken || "").trim().split(".");
+  if (parts.length !== 3) {
+    throw new Error("Invalid Google authentication token format.");
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf8")) as {
+    alg?: string;
+    kid?: string;
+  };
+  const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    user_id?: string;
+    email?: string;
+    name?: string;
+    picture?: string;
+    exp?: number;
+    iat?: number;
+  };
+
+  if (header.alg !== "RS256" || !header.kid) {
+    throw new Error("Unsupported Google token signature algorithm.");
+  }
+  const projectId = readFirebaseProjectId();
+  if (!projectId) {
+    throw new Error("Firebase project configuration is missing on server.");
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload.exp || payload.exp <= nowSec - 60) {
+    throw new Error("Google sign-in token expired. Please try again.");
+  }
+  if (payload.aud !== projectId) {
+    throw new Error("Google token project mismatch.");
+  }
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error("Google token issuer mismatch.");
+  }
+  const uid = String(payload.sub || payload.user_id || "").trim();
+  if (!uid) {
+    throw new Error("Google account UID missing.");
+  }
+
+  let certs = await getGoogleCerts();
+  let cert = certs[header.kid];
+  if (!cert) {
+    // Force refresh once in case Google rotated signing keys
+    cachedGoogleCertsExpiryMs = 0;
+    certs = await getGoogleCerts();
+    cert = certs[header.kid];
+  }
+  if (!cert) {
+    throw new Error("Google signing certificate not found.");
+  }
+
+  const verifier = crypto.createVerify("RSA-SHA256");
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signatureBuf = Buffer.from(sigB64, "base64url");
+  if (!verifier.verify(cert, signatureBuf)) {
+    throw new Error("Google token signature verification failed.");
+  }
+
+  return {
+    uid,
+    email: String(payload.email || "").trim().toLowerCase(),
+    name: String(payload.name || "").trim().slice(0, 48),
+    picture: String(payload.picture || "").trim(),
+  };
+}
+
+export function createDefaultPartyData(): PartyDatabaseSlice {
+  return {
+    nextIdSeq: 501001,
+    users: [],
+    rooms: [],
+  };
+}
+
+export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
+  if (!db.partyData) {
+    db.partyData = createDefaultPartyData();
+  }
+  if (typeof db.partyData.nextIdSeq !== "number" || db.partyData.nextIdSeq < 501001) {
+    db.partyData.nextIdSeq = 501001;
+  }
+  if (!Array.isArray(db.partyData.users)) {
+    db.partyData.users = [];
+  }
+  if (!Array.isArray(db.partyData.rooms)) {
+    db.partyData.rooms = [];
+  }
+  return db.partyData;
+}
+
+function hashRoomPin(pin: string, salt = crypto.randomBytes(12).toString("hex")): string {
+  const derived = crypto.scryptSync(pin, salt, 32).toString("hex");
+  return `pin$${salt}$${derived}`;
+}
+
+function verifyRoomPin(pin: string, storedHash?: string): boolean {
+  if (!storedHash) return false;
+  const parts = storedHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "pin") return false;
+  const [, salt, expectedHex] = parts;
+  const actualHex = crypto.scryptSync(pin, salt, 32).toString("hex");
+  const a = Buffer.from(actualHex, "utf8");
+  const b = Buffer.from(expectedHex, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sanitizePartyDp(rawDp: unknown, fallback = "avatar:champagne-crown"): string {
+  const dp = String(rawDp || "").trim();
+  if (!dp) return fallback;
+  if (dp.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(dp)) {
+    return dp;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(dp) && dp.length <= 220000) {
+    return dp;
+  }
+  // Allow verified Google profile avatars cleanly
+  if (/^https:\/\/[a-z0-9.-]*googleusercontent\.com\/.+/i.test(dp) && dp.length <= 512) {
+    return dp;
+  }
+  return fallback;
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function extractBearer(req: Request): string {
+  const auth = String(req.headers.authorization || "").trim();
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice(7).trim();
+  }
+  return "";
+}
+
+function isRequestHttps(req: Request): boolean {
+  const proto = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+  return req.secure || proto.includes("https");
+}
+
+function createInitialSeats(hostPartyId: string, lockedIndices: number[] = []): LiveSeatRuntime[] {
+  const lockSet = new Set(lockedIndices);
+  const seats: LiveSeatRuntime[] = [];
+  for (let i = 0; i < SEAT_COUNT; i++) {
+    seats.push({
+      seatIndex: i,
+      occupantPartyId: i === 0 ? hostPartyId : null,
+      isLocked: i === 0 ? false : lockSet.has(i),
+      isMutedByHost: false,
+      isSelfMuted: i === 0 ? true : true, // Start muted until user taps Mic ON
+      isSpeaking: false,
+    });
+  }
+  return seats;
+}
+
+export function registerPartyRoomServer(deps: PartyServerDeps): {
+  getActivePartyRoomSummaries: (db: StoredPortalDatabase) => PartyRoomSummary[];
+  reconcileLiveStateAfterSheetPull: (db: StoredPortalDatabase) => void;
+} {
+  const {
+    app,
+    httpServer,
+    sessionSecret,
+    ensureDatabase,
+    saveDatabase,
+    requireAdminAuth,
+    buildAdminDashboardData,
+    pushFullStateToSheetNow,
+  } = deps;
+
+  const liveRooms = new Map<string, LiveRoomRuntime>();
+  const connectedClients = new Set<PartySocketClient>();
+
+  // Coalesced background Sheet push so Party logins, profile edits, room opens, and moderation reflect in Sheet immediately
+  let partySheetPushTimer: ReturnType<typeof setTimeout> | null = null;
+  function schedulePartySheetPush(immediate = false): void {
+    if (!pushFullStateToSheetNow) return;
+    if (immediate) {
+      if (partySheetPushTimer) {
+        clearTimeout(partySheetPushTimer);
+        partySheetPushTimer = null;
+      }
+      void pushFullStateToSheetNow(ensureDatabase());
+      return;
+    }
+    if (partySheetPushTimer) return;
+    partySheetPushTimer = setTimeout(() => {
+      partySheetPushTimer = null;
+      void pushFullStateToSheetNow(ensureDatabase());
+    }, 1200);
+  }
+
+  function hydrateRoomIntoRuntime(stored: StoredPartyRoomRecord): void {
+    if (!stored.isActive || liveRooms.has(stored.roomId)) return;
+    liveRooms.set(stored.roomId, {
+      roomId: stored.roomId,
+      title: stored.title,
+      notice: stored.notice,
+      hostPartyId: stored.hostPartyId,
+      isLocked: Boolean(stored.isLocked && stored.pinHash),
+      pinHash: stored.pinHash,
+      theme: stored.theme || "vanijya-crown",
+      seats: createInitialSeats(stored.hostPartyId, stored.seatLocks || []),
+      viewers: new Set<string>(),
+      mutedUsers: stored.mutedUsers ? { ...stored.mutedUsers } : {},
+      messages: [
+        {
+          id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: stored.roomId,
+          type: "system",
+          senderPartyId: "SYSTEM",
+          senderName: "TEAM UDAN Party",
+          senderDp: "avatar:champagne-crown",
+          senderLevel: 99,
+          senderCountry: "India",
+          text: stored.notice || "Welcome to the Royal Crown Party Room! Be respectful and enjoy.",
+          createdAtIso: new Date().toISOString(),
+        },
+      ],
+      createdAtIso: stored.createdAtIso,
+      isActive: true,
+      referralAwardedPairs: new Set<string>(),
+    });
+  }
+
+  // Hydrate previously active rooms from persisted JSON on boot
+  const bootDb = ensureDatabase();
+  const bootParty = getPartySlice(bootDb);
+  for (const stored of bootParty.rooms) {
+    hydrateRoomIntoRuntime(stored);
+  }
+
+  function signPartySessionToken(partyId: string): { token: string; sid: string } {
+    const sid = crypto.randomBytes(12).toString("hex");
+    const now = Date.now();
+    const payload = {
+      sid,
+      partyId,
+      iat: now,
+      exp: now + PARTY_SESSION_TTL_MS,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const sig = crypto.createHmac("sha256", sessionSecret).update(encoded).digest("hex");
+    return { token: `${encoded}.${sig}`, sid };
+  }
+
+  function verifyPartySessionToken(token: string): { sid: string; partyId: string } | null {
+    const trimmed = String(token || "").trim();
+    const dotIdx = trimmed.indexOf(".");
+    if (dotIdx <= 0) return null;
+    const encoded = trimmed.slice(0, dotIdx);
+    const sig = trimmed.slice(dotIdx + 1);
+    if (!encoded || sig.length !== 64) return null;
+    const expected = crypto.createHmac("sha256", sessionSecret).update(encoded).digest("hex");
+    const a = Buffer.from(sig, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+        sid?: string;
+        partyId?: string;
+        exp?: number;
+      };
+      if (!parsed.sid || !parsed.partyId || typeof parsed.exp !== "number" || parsed.exp <= Date.now()) {
+        return null;
+      }
+      if (revokedPartySessionIds.has(parsed.sid)) return null;
+      return { sid: parsed.sid, partyId: parsed.partyId };
+    } catch {
+      return null;
+    }
+  }
+
+  function setPartyCookie(req: Request, res: Response, token: string): void {
+    const maxAgeSec = Math.floor(PARTY_SESSION_TTL_MS / 1000);
+    const secureAttrs = isRequestHttps(req)
+      ? "; Secure; SameSite=None; Partitioned"
+      : "; SameSite=Lax";
+    res.setHeader(
+      "Set-Cookie",
+      `${PARTY_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAgeSec}${secureAttrs}`
+    );
+  }
+
+  function clearPartyCookie(req: Request, res: Response): void {
+    const secureAttrs = isRequestHttps(req)
+      ? "; Secure; SameSite=None; Partitioned"
+      : "; SameSite=Lax";
+    res.setHeader("Set-Cookie", `${PARTY_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0${secureAttrs}`);
+  }
+
+  function resolvePartyAuth(
+    req: Request,
+    db: StoredPortalDatabase
+  ): { user: PartyUserProfile; sid: string; token: string } | null {
+    let token = extractBearer(req);
+    if (!token) {
+      const cookies = parseCookies(req.headers.cookie);
+      if (cookies[PARTY_COOKIE_NAME]) {
+        token = cookies[PARTY_COOKIE_NAME];
+      }
+    }
+    if (!token) return null;
+    const verified = verifyPartySessionToken(token);
+    if (!verified) return null;
+    const partyData = getPartySlice(db);
+    const user = partyData.users.find(
+      (u) => u.partyId.toLowerCase() === verified.partyId.toLowerCase()
+    );
+    if (!user) return null;
+    return { user, sid: verified.sid, token };
+  }
+
+  function isBlacklistedEitherWay(
+    userA: PartyUserProfile | undefined,
+    userB: PartyUserProfile | undefined
+  ): boolean {
+    if (!userA || !userB) return false;
+    const aList = Array.isArray(userA.blacklist) ? userA.blacklist : [];
+    const bList = Array.isArray(userB.blacklist) ? userB.blacklist : [];
+    return aList.includes(userB.partyId) || bList.includes(userA.partyId);
+  }
+
+  function findLiveRoomOfUser(partyId: string): LiveRoomRuntime | null {
+    for (const room of liveRooms.values()) {
+      if (!room.isActive) continue;
+      if (room.hostPartyId === partyId || room.viewers.has(partyId)) {
+        return room;
+      }
+      if (room.seats.some((s) => s.occupantPartyId === partyId)) {
+        return room;
+      }
+    }
+    return null;
+  }
+
+  function buildPublicUserCard(
+    target: PartyUserProfile,
+    viewer?: PartyUserProfile | null
+  ): PartyPublicUserCard {
+    const levelMeta = calculatePartyLevel(target.xp);
+    const blocked = viewer ? isBlacklistedEitherWay(viewer, target) : false;
+    const liveRoom = blocked ? null : findLiveRoomOfUser(target.partyId);
+    const followers = Array.isArray(target.followers) ? target.followers : [];
+    const following = Array.isArray(target.following) ? target.following : [];
+    const viewerFollowing = viewer && Array.isArray(viewer.following) ? viewer.following : [];
+    return {
+      partyId: target.partyId,
+      name: target.name,
+      gender: target.gender,
+      dob: target.dob,
+      age: calculateAgeFromDob(target.dob),
+      country: target.country || "India",
+      dp: target.dp,
+      bio: target.bio || "",
+      xp: Math.max(0, Math.round(target.xp || 0)),
+      level: levelMeta.level,
+      watchMinutesTotal: Math.max(0, Math.round(target.watchMinutesTotal || 0)),
+      sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
+      isBanned: isTimeRestrictionActive(target.bannedUntilIso),
+      isGlobalCommentMuted: isTimeRestrictionActive(target.globalCommentMutedUntilIso),
+      liveRoomId: liveRoom ? liveRoom.roomId : null,
+      liveRoomTitle: liveRoom ? liveRoom.title : null,
+      liveRoomLocked: liveRoom ? liveRoom.isLocked : false,
+      isBlacklistedByMe: viewer ? (viewer.blacklist || []).includes(target.partyId) : false,
+      followersCount: followers.length,
+      followingCount: following.length,
+      isFollowingByMe: viewer ? viewerFollowing.includes(target.partyId) : false,
+    };
+  }
+
+  function buildRoomSummary(room: LiveRoomRuntime, db: StoredPortalDatabase): PartyRoomSummary {
+    const partyData = getPartySlice(db);
+    const host = partyData.users.find((u) => u.partyId === room.hostPartyId);
+    const seatedCount = room.seats.filter((s) => Boolean(s.occupantPartyId)).length;
+    return {
+      roomId: room.roomId,
+      title: room.title,
+      notice: room.notice,
+      hostPartyId: room.hostPartyId,
+      hostName: host?.name || room.hostPartyId,
+      hostDp: host?.dp || "avatar:champagne-crown",
+      hostLevel: host ? calculatePartyLevel(host.xp).level : 1,
+      hostCountry: host?.country || "India",
+      isLocked: room.isLocked,
+      theme: room.theme,
+      viewerCount: Math.max(room.viewers.size, seatedCount),
+      seatedCount,
+      createdAtIso: room.createdAtIso,
+      isActive: room.isActive,
+    };
+  }
+
+  function buildRoomSnapshot(
+    room: LiveRoomRuntime,
+    db: StoredPortalDatabase,
+    viewerUser?: PartyUserProfile | null
+  ): PartyRoomSnapshot {
+    const partyData = getPartySlice(db);
+    const userById = new Map<string, PartyUserProfile>();
+    for (const u of partyData.users) {
+      userById.set(u.partyId, u);
+    }
+    const summary = buildRoomSummary(room, db);
+
+    const seats: PartySeatState[] = room.seats.map((s) => {
+      const occ = s.occupantPartyId ? userById.get(s.occupantPartyId) : null;
+      return {
+        seatIndex: s.seatIndex,
+        occupantPartyId: s.occupantPartyId,
+        isLocked: s.isLocked,
+        isMutedByHost: s.isMutedByHost,
+        isSelfMuted: s.isSelfMuted,
+        isSpeaking: s.isSpeaking,
+        occupant: occ ? buildPublicUserCard(occ, viewerUser) : null,
+      };
+    });
+
+    const viewerIds = new Set<string>(room.viewers);
+    for (const s of room.seats) {
+      if (s.occupantPartyId) viewerIds.add(s.occupantPartyId);
+    }
+
+    const viewers: PartyPublicUserCard[] = [];
+    for (const pid of viewerIds) {
+      const u = userById.get(pid);
+      if (u) viewers.push(buildPublicUserCard(u, viewerUser));
+    }
+    viewers.sort((a, b) => {
+      if (a.partyId === room.hostPartyId) return -1;
+      if (b.partyId === room.hostPartyId) return 1;
+      return b.level - a.level;
+    });
+
+    // Clean expired room mutes on snapshot build
+    const activeMutes: Record<string, PartyRoomMuteRecord> = {};
+    for (const [pid, rec] of Object.entries(room.mutedUsers)) {
+      if (isTimeRestrictionActive(rec.untilIso)) {
+        activeMutes[pid] = rec;
+      }
+    }
+    room.mutedUsers = activeMutes;
+
+    return {
+      ...summary,
+      seats,
+      viewers,
+      messages: room.messages.slice(-MAX_ROOM_MESSAGES),
+      mutedUsers: activeMutes,
+    };
+  }
+
+  function persistRoomMetadata(room: LiveRoomRuntime, db: StoredPortalDatabase): void {
+    const partyData = getPartySlice(db);
+    const seatLocks = room.seats.filter((s) => s.isLocked).map((s) => s.seatIndex);
+    const stored: StoredPartyRoomRecord = {
+      roomId: room.roomId,
+      title: room.title,
+      notice: room.notice,
+      hostPartyId: room.hostPartyId,
+      isLocked: room.isLocked,
+      pinHash: room.pinHash,
+      theme: room.theme,
+      seatLocks,
+      mutedUsers: room.mutedUsers,
+      createdAtIso: room.createdAtIso,
+      isActive: room.isActive,
+    };
+    const idx = partyData.rooms.findIndex((r) => r.roomId === room.roomId);
+    if (idx === -1) {
+      partyData.rooms.unshift(stored);
+    } else {
+      partyData.rooms[idx] = stored;
+    }
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+  }
+
+  function sendWs(ws: WebSocket, payload: unknown): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  function sendToPartyUser(targetPartyId: string, payload: unknown): number {
+    const encoded = JSON.stringify(payload);
+    let sent = 0;
+    for (const client of connectedClients) {
+      if (
+        client.partyId.toLowerCase() === targetPartyId.toLowerCase() &&
+        client.ws.readyState === WebSocket.OPEN
+      ) {
+        client.ws.send(encoded);
+        sent++;
+      }
+    }
+    return sent;
+  }
+
+  function pushNotificationToUser(
+    db: StoredPortalDatabase,
+    targetUser: PartyUserProfile,
+    notif: Omit<PartyNotification, "id" | "read" | "createdAtIso">
+  ): PartyNotification {
+    const record: PartyNotification = {
+      ...notif,
+      id: `NTF-${crypto.randomBytes(4).toString("hex")}`,
+      read: false,
+      createdAtIso: new Date().toISOString(),
+    };
+    if (!Array.isArray(targetUser.notifications)) {
+      targetUser.notifications = [];
+    }
+    targetUser.notifications.unshift(record);
+    if (targetUser.notifications.length > 40) {
+      targetUser.notifications = targetUser.notifications.slice(0, 40);
+    }
+    saveDatabase(db);
+    sendToPartyUser(targetUser.partyId, {
+      type: "notification",
+      notification: record,
+    });
+    return record;
+  }
+
+  // Active pending seat invites (inviteId -> { invite, inviterPartyId })
+  const activeSeatInvites = new Map<
+    string,
+    { invite: PartySeatInvite; targetPartyId: string; inviterPartyId: string }
+  >();
+
+  function broadcastToRoom(roomId: string, payload: unknown, excludePartyId?: string): void {
+    const encoded = JSON.stringify(payload);
+    for (const client of connectedClients) {
+      if (client.roomId === roomId && client.ws.readyState === WebSocket.OPEN) {
+        if (excludePartyId && client.partyId === excludePartyId) continue;
+        client.ws.send(encoded);
+      }
+    }
+  }
+
+  function broadcastRoomSnapshot(room: LiveRoomRuntime): void {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    for (const client of connectedClients) {
+      if (client.roomId === room.roomId && client.ws.readyState === WebSocket.OPEN) {
+        const viewer = partyData.users.find((u) => u.partyId === client.partyId) || null;
+        sendWs(client.ws, {
+          type: "room_snapshot",
+          room: buildRoomSnapshot(room, db, viewer),
+        });
+      }
+    }
+  }
+
+  function appendRoomMessage(room: LiveRoomRuntime, msg: PartyChatMessage): void {
+    room.messages.push(msg);
+    if (room.messages.length > MAX_ROOM_MESSAGES) {
+      room.messages = room.messages.slice(-MAX_ROOM_MESSAGES);
+    }
+    broadcastToRoom(room.roomId, { type: "chat_message", message: msg });
+  }
+
+  function removeUserFromRoom(client: PartySocketClient, reason?: string): void {
+    const roomId = client.roomId;
+    if (!roomId) return;
+    client.roomId = null;
+
+    const room = liveRooms.get(roomId);
+    if (!room) return;
+
+    // Only remove from viewers/seats if no other open tab of the same user is in this room
+    const stillConnectedInRoom = Array.from(connectedClients).some(
+      (c) => c !== client && c.partyId === client.partyId && c.roomId === roomId
+    );
+    if (!stillConnectedInRoom) {
+      room.viewers.delete(client.partyId);
+      for (const seat of room.seats) {
+        if (seat.occupantPartyId === client.partyId) {
+          seat.occupantPartyId = null;
+          seat.isSpeaking = false;
+          seat.isMutedByHost = false;
+          seat.isSelfMuted = true;
+        }
+      }
+      broadcastToRoom(roomId, {
+        type: "webrtc_peer_left",
+        partyId: client.partyId,
+      });
+      if (reason) {
+        sendWs(client.ws, { type: "kicked", roomId, reason });
+      }
+      broadcastRoomSnapshot(room);
+    }
+  }
+
+  function kickUserFromAllRooms(targetPartyId: string, reason: string, onlyHostPartyId?: string): void {
+    for (const client of connectedClients) {
+      if (client.partyId !== targetPartyId || !client.roomId) continue;
+      const room = liveRooms.get(client.roomId);
+      if (onlyHostPartyId && room && room.hostPartyId !== onlyHostPartyId) continue;
+      removeUserFromRoom(client, reason);
+    }
+  }
+
+  function forceCloseRoom(roomId: string, reason: string): boolean {
+    const room = liveRooms.get(roomId);
+    if (!room) return false;
+    room.isActive = false;
+    broadcastToRoom(roomId, { type: "room_closed", roomId, reason });
+    for (const client of connectedClients) {
+      if (client.roomId === roomId) {
+        client.roomId = null;
+      }
+    }
+    const db = ensureDatabase();
+    persistRoomMetadata(room, db);
+    liveRooms.delete(roomId);
+    return true;
+  }
+
+  function awardUserXp(user: PartyUserProfile, amount: number): {
+    leveledUp: boolean;
+    oldLevel: number;
+    newLevel: number;
+  } {
+    const oldLevel = calculatePartyLevel(user.xp).level;
+    user.xp = Math.max(0, Math.round((user.xp || 0) + amount));
+    const newLevel = calculatePartyLevel(user.xp).level;
+    user.level = newLevel;
+    user.updatedAtIso = new Date().toISOString();
+    return { leveledUp: newLevel > oldLevel, oldLevel, newLevel };
+  }
+
+  function getActivePartyRoomSummaries(db: StoredPortalDatabase): PartyRoomSummary[] {
+    return Array.from(liveRooms.values())
+      .filter((r) => r.isActive)
+      .map((r) => buildRoomSummary(r, db))
+      .sort((a, b) => b.viewerCount - a.viewerCount || b.createdAtIso.localeCompare(a.createdAtIso));
+  }
+
+  /**
+   * Called right after Google Sheet two-way pull updates `db.partyData`.
+   * Immediately enforces Sheet-side bans, room closures, room title/theme edits,
+   * and broadcasts updated profiles (Country, Name, Level, DP) to live WebSocket viewers.
+   */
+  function reconcileLiveStateAfterSheetPull(db: StoredPortalDatabase): void {
+    const partyData = getPartySlice(db);
+    const storedById = new Map<string, StoredPartyRoomRecord>();
+    for (const sr of partyData.rooms) {
+      storedById.set(sr.roomId, sr);
+      if (sr.isActive && !liveRooms.has(sr.roomId)) {
+        hydrateRoomIntoRuntime(sr);
+      }
+    }
+
+    // 1. Enforce Sheet-side room closures & metadata updates
+    for (const [roomId, live] of Array.from(liveRooms.entries())) {
+      const stored = storedById.get(roomId);
+      if (stored && !stored.isActive) {
+        live.isActive = false;
+        broadcastToRoom(roomId, {
+          type: "room_closed",
+          roomId,
+          reason: "Room closed via Google Sheet Admin.",
+        });
+        for (const client of connectedClients) {
+          if (client.roomId === roomId) client.roomId = null;
+        }
+        liveRooms.delete(roomId);
+        continue;
+      }
+      if (stored) {
+        live.title = stored.title || live.title;
+        live.notice = stored.notice || live.notice;
+        live.theme = stored.theme || live.theme;
+        if (stored.mutedUsers) {
+          live.mutedUsers = { ...stored.mutedUsers };
+        }
+      }
+    }
+
+    // 2. Enforce Sheet-side bans immediately on connected sockets and hosted rooms
+    for (const u of partyData.users) {
+      if (isTimeRestrictionActive(u.bannedUntilIso)) {
+        for (const client of connectedClients) {
+          if (client.partyId === u.partyId) {
+            sendWs(client.ws, {
+              type: "banned",
+              reason: u.banReason || "Your account has been suspended by Admin.",
+              untilIso: u.bannedUntilIso,
+            });
+            if (client.roomId) {
+              removeUserFromRoom(client, u.banReason || "Account suspended.");
+            }
+          }
+        }
+        for (const [roomId, live] of Array.from(liveRooms.entries())) {
+          if (live.hostPartyId === u.partyId && live.isActive) {
+            forceCloseRoom(roomId, "Room closed because host account was suspended.");
+          }
+        }
+      }
+    }
+
+    // 3. Push fresh room snapshots so Country / Name / Level / DP / Title edits from Sheet appear live
+    for (const live of liveRooms.values()) {
+      if (live.isActive) {
+        broadcastRoomSnapshot(live);
+      }
+    }
+  }
+
+  function listVisibleRoomsForUser(
+    db: StoredPortalDatabase,
+    viewerUser: PartyUserProfile | null
+  ): PartyRoomSummary[] {
+    const partyData = getPartySlice(db);
+    const out: PartyRoomSummary[] = [];
+    for (const room of liveRooms.values()) {
+      if (!room.isActive) continue;
+      const host = partyData.users.find((u) => u.partyId === room.hostPartyId);
+      if (host && isTimeRestrictionActive(host.bannedUntilIso)) continue;
+      if (viewerUser && host && isBlacklistedEitherWay(viewerUser, host)) continue;
+      out.push(buildRoomSummary(room, db));
+    }
+    return out.sort(
+      (a, b) => b.viewerCount - a.viewerCount || b.createdAtIso.localeCompare(a.createdAtIso)
+    );
+  }
+
+  /* ==================== PARTY ROOM REST API ==================== */
+
+  app.post("/api/party/auth/google", async (req, res) => {
+    try {
+      const body = (req.body || {}) as { idToken?: string };
+      const idToken = String(body.idToken || "").trim();
+      if (!idToken) {
+        res.status(400).json({ success: false, message: "Google ID token is required." });
+        return;
+      }
+
+      const verified = await verifyFirebaseGoogleIdToken(idToken);
+      const db = ensureDatabase();
+      const partyData = getPartySlice(db);
+
+      let user =
+        partyData.users.find((u) => u.googleUid === verified.uid) ||
+        (verified.email
+          ? partyData.users.find((u) => (u.email || "").toLowerCase() === verified.email)
+          : undefined);
+      let isNew = false;
+      const nowIso = new Date().toISOString();
+
+      if (!user) {
+        isNew = true;
+        const nextSeq = Math.max(501001, partyData.nextIdSeq || 501001);
+        const partyId = `TP-${nextSeq}`;
+        partyData.nextIdSeq = nextSeq + 1;
+
+        user = {
+          partyId,
+          googleUid: verified.uid,
+          email: verified.email,
+          name: verified.name || `Creator ${nextSeq}`,
+          gender: "male",
+          dob: "",
+          country: "India",
+          dp: sanitizePartyDp(verified.picture, "avatar:champagne-crown"),
+          bio: "",
+          xp: 50, // Welcome starter XP
+          level: 1,
+          watchMinutesTotal: 0,
+          sharesCount: 0,
+          profileCompleted: false,
+          bannedUntilIso: "",
+          banReason: "",
+          globalCommentMutedUntilIso: "",
+          globalMuteReason: "",
+          blacklist: [],
+          followers: [],
+          following: [],
+          notifications: [],
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+          sheetSynced: false,
+        };
+        partyData.users.unshift(user);
+        saveDatabase(db);
+        schedulePartySheetPush(false);
+      } else {
+        if (!user.googleUid) user.googleUid = verified.uid;
+        if (!user.email && verified.email) user.email = verified.email;
+        user.level = calculatePartyLevel(user.xp).level;
+        user.updatedAtIso = nowIso;
+        user.sheetSynced = false;
+        saveDatabase(db);
+        schedulePartySheetPush(false);
+      }
+
+      const { token } = signPartySessionToken(user.partyId);
+      setPartyCookie(req, res, token);
+
+      res.json({
+        success: true,
+        isNew,
+        sessionToken: token,
+        profile: user,
+        rooms: listVisibleRoomsForUser(db, user),
+        message: isNew
+          ? `Welcome! Your unique Team Party ID is ${user.partyId}.`
+          : `Welcome back, ${user.name}!`,
+      });
+    } catch (error) {
+      res.status(401).json({
+        success: false,
+        message: error instanceof Error ? error.message : "Google Sign-In verification failed.",
+      });
+    }
+  });
+
+  app.get("/api/party/me", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.json({
+        success: true,
+        profile: null,
+        rooms: listVisibleRoomsForUser(db, null),
+        blacklistedUsers: [],
+      });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    auth.user.level = calculatePartyLevel(auth.user.xp).level;
+    const blacklistedUsers: PartyPublicUserCard[] = (auth.user.blacklist || [])
+      .map((pid) => partyData.users.find((u) => u.partyId === pid))
+      .filter((u): u is PartyUserProfile => Boolean(u))
+      .map((u) => buildPublicUserCard(u, auth.user));
+
+    res.json({
+      success: true,
+      sessionToken: auth.token,
+      profile: auth.user,
+      rooms: listVisibleRoomsForUser(db, auth.user),
+      blacklistedUsers,
+    });
+  });
+
+  app.post("/api/party/logout", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (auth?.sid) {
+      revokedPartySessionIds.add(auth.sid);
+    }
+    clearPartyCookie(req, res);
+    res.json({ success: true, message: "Signed out of Live Party Room." });
+  });
+
+  app.post("/api/party/profile", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in with Google first." });
+      return;
+    }
+    const user = auth.user;
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        message: `Your account is suspended (${formatRemainingRestriction(user.bannedUntilIso)}).`,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const name = String(body.name || "").trim().replace(/\s+/g, " ").slice(0, 42);
+    const genderRaw = String(body.gender || user.gender || "male").toLowerCase();
+    const gender: PartyGender =
+      genderRaw === "female" || genderRaw === "other" ? genderRaw : "male";
+    const dob = String(body.dob || "").trim();
+    const bio = String(body.bio || "").trim().slice(0, 140);
+    const dp = sanitizePartyDp(body.dp, user.dp || "avatar:champagne-crown");
+
+    if (name.length < 2) {
+      res.status(400).json({ success: false, message: "Display name must be at least 2 characters." });
+      return;
+    }
+    if (dob) {
+      const age = calculateAgeFromDob(dob);
+      if (age === null) {
+        res.status(400).json({
+          success: false,
+          message: "Please enter a valid Date of Birth (minimum age 13 years).",
+        });
+        return;
+      }
+      user.dob = dob;
+    } else if (!user.profileCompleted) {
+      res.status(400).json({ success: false, message: "Please select your Date of Birth." });
+      return;
+    }
+
+    user.name = name;
+    user.gender = gender;
+    user.bio = bio;
+    user.dp = dp;
+
+    // Country can ONLY be chosen once during initial onboarding; afterwards ONLY Admin can change it!
+    if (!user.profileCompleted && typeof body.country === "string" && body.country.trim()) {
+      user.country = body.country.trim().slice(0, 40);
+    }
+
+    user.profileCompleted = true;
+    user.level = calculatePartyLevel(user.xp).level;
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    // Refresh any room this user is currently inside
+    const currentRoom = findLiveRoomOfUser(user.partyId);
+    if (currentRoom) {
+      broadcastRoomSnapshot(currentRoom);
+    }
+
+    res.json({
+      success: true,
+      profile: user,
+      message: "Profile saved! (Country can only be updated by Admin.)",
+    });
+  });
+
+  app.get("/api/party/search", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    const viewer = auth?.user || null;
+    const q = String(req.query.q || "").trim().toLowerCase();
+    if (!q) {
+      res.json({ success: true, users: [] });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const matches = partyData.users
+      .filter((u) => {
+        if (viewer && (u.blacklist || []).includes(viewer.partyId)) {
+          // If target blacklisted requester, do not surface their room or presence
+          return false;
+        }
+        return (
+          u.partyId.toLowerCase().includes(q) ||
+          u.partyId.replace(/^tp-/i, "").toLowerCase().includes(q) ||
+          u.name.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 25)
+      .map((u) => buildPublicUserCard(u, viewer));
+
+    res.json({ success: true, users: matches });
+  });
+
+  app.get("/api/party/user/:partyId", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    const viewer = auth?.user || null;
+    const pid = String(req.params.partyId || "").trim().toLowerCase();
+    const partyData = getPartySlice(db);
+    const target = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    if (!target) {
+      res.status(404).json({ success: false, message: "Team Party ID not found." });
+      return;
+    }
+    res.json({
+      success: true,
+      user: buildPublicUserCard(target, viewer),
+    });
+  });
+
+  app.post("/api/party/blacklist", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const body = (req.body || {}) as { targetPartyId?: string; action?: "add" | "remove" };
+    const targetId = String(body.targetPartyId || "").trim();
+    const action = body.action === "remove" ? "remove" : "add";
+    if (!targetId || targetId.toLowerCase() === auth.user.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "Invalid target Team Party ID." });
+      return;
+    }
+
+    const partyData = getPartySlice(db);
+    const target = partyData.users.find((u) => u.partyId.toLowerCase() === targetId.toLowerCase());
+    if (!target) {
+      res.status(404).json({ success: false, message: "User not found." });
+      return;
+    }
+
+    const set = new Set(auth.user.blacklist || []);
+    if (action === "add") {
+      set.add(target.partyId);
+    } else {
+      set.delete(target.partyId);
+    }
+    auth.user.blacklist = Array.from(set);
+    auth.user.updatedAtIso = new Date().toISOString();
+    auth.user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    // If user blacklisted target, immediately remove target from any room hosted by user
+    if (action === "add") {
+      kickUserFromAllRooms(
+        target.partyId,
+        "You can no longer access this host's room.",
+        auth.user.partyId
+      );
+    }
+
+    const blacklistedUsers = auth.user.blacklist
+      .map((pid) => partyData.users.find((u) => u.partyId === pid))
+      .filter((u): u is PartyUserProfile => Boolean(u))
+      .map((u) => buildPublicUserCard(u, auth.user));
+
+    res.json({
+      success: true,
+      profile: auth.user,
+      blacklistedUsers,
+      rooms: listVisibleRoomsForUser(db, auth.user),
+      message:
+        action === "add"
+          ? `${target.name} (${target.partyId}) added to your Blacklist.`
+          : `${target.name} removed from your Blacklist.`,
+    });
+  });
+
+  app.post("/api/party/follow", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const actor = auth.user;
+    if (isTimeRestrictionActive(actor.bannedUntilIso)) {
+      res.status(403).json({ success: false, message: "Your account is suspended." });
+      return;
+    }
+    const body = (req.body || {}) as { targetPartyId?: string; action?: "follow" | "unfollow" };
+    const targetId = String(body.targetPartyId || "").trim();
+    const action = body.action === "unfollow" ? "unfollow" : "follow";
+    if (!targetId || targetId.toLowerCase() === actor.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "Invalid user ID." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const target = partyData.users.find((u) => u.partyId.toLowerCase() === targetId.toLowerCase());
+    if (!target) {
+      res.status(404).json({ success: false, message: "User not found." });
+      return;
+    }
+    if (action === "follow" && isBlacklistedEitherWay(actor, target)) {
+      res.status(403).json({ success: false, message: "Cannot follow due to blacklist settings." });
+      return;
+    }
+
+    const followingSet = new Set(Array.isArray(actor.following) ? actor.following : []);
+    const followersSet = new Set(Array.isArray(target.followers) ? target.followers : []);
+    const wasFollowing = followingSet.has(target.partyId);
+
+    if (action === "follow") {
+      followingSet.add(target.partyId);
+      followersSet.add(actor.partyId);
+    } else {
+      followingSet.delete(target.partyId);
+      followersSet.delete(actor.partyId);
+    }
+
+    actor.following = Array.from(followingSet);
+    target.followers = Array.from(followersSet);
+    const nowIso = new Date().toISOString();
+    actor.updatedAtIso = nowIso;
+    target.updatedAtIso = nowIso;
+    saveDatabase(db);
+
+    if (action === "follow" && !wasFollowing) {
+      const actorLevel = calculatePartyLevel(actor.xp).level;
+      pushNotificationToUser(db, target, {
+        type: "follow",
+        fromPartyId: actor.partyId,
+        fromName: actor.name,
+        fromDp: actor.dp,
+        fromLevel: actorLevel,
+        message: `${actor.name} (${actor.partyId}) started following you!`,
+      });
+    }
+
+    res.json({
+      success: true,
+      profile: actor,
+      targetUser: buildPublicUserCard(target, actor),
+      message:
+        action === "follow"
+          ? `Following ${target.name}! Notification sent.`
+          : `Unfollowed ${target.name}.`,
+    });
+  });
+
+  app.get("/api/party/notifications", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const list = Array.isArray(auth.user.notifications) ? auth.user.notifications : [];
+    res.json({
+      success: true,
+      notifications: list.slice(0, 40),
+      unreadCount: list.filter((n) => !n.read).length,
+    });
+  });
+
+  app.post("/api/party/notifications/read", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const body = (req.body || {}) as { notificationId?: string };
+    const singleId = String(body.notificationId || "").trim();
+    const list = Array.isArray(auth.user.notifications) ? auth.user.notifications : [];
+    for (const item of list) {
+      if (!singleId || item.id === singleId) {
+        item.read = true;
+      }
+    }
+    auth.user.notifications = list;
+    saveDatabase(db);
+    res.json({
+      success: true,
+      notifications: list.slice(0, 40),
+      unreadCount: list.filter((n) => !n.read).length,
+    });
+  });
+
+  app.post("/api/party/rooms/:roomId/close", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const roomId = String(req.params.roomId || "").trim();
+    const room = liveRooms.get(roomId);
+    if (!room) {
+      // Also ensure stored record is marked closed if already evicted from memory
+      const partyData = getPartySlice(db);
+      const stored = partyData.rooms.find((r) => r.roomId === roomId && r.hostPartyId === auth.user.partyId);
+      if (stored && stored.isActive) {
+        stored.isActive = false;
+        saveDatabase(db);
+        schedulePartySheetPush(false);
+      }
+      res.json({
+        success: true,
+        rooms: listVisibleRoomsForUser(db, auth.user),
+        message: "Party Room closed.",
+      });
+      return;
+    }
+    if (room.hostPartyId !== auth.user.partyId) {
+      res.status(403).json({ success: false, message: "Only the Room Host can end this room." });
+      return;
+    }
+    forceCloseRoom(roomId, "Host ended the Live Party Room.");
+    res.json({
+      success: true,
+      rooms: listVisibleRoomsForUser(ensureDatabase(), auth.user),
+      message: "Your Live Party Room has been closed.",
+    });
+  });
+
+  app.get("/api/party/rooms", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    res.json({
+      success: true,
+      rooms: listVisibleRoomsForUser(db, auth?.user || null),
+    });
+  });
+
+  app.post("/api/party/rooms/create", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in with Google first." });
+      return;
+    }
+    const user = auth.user;
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        message: `Your account is suspended (${formatRemainingRestriction(user.bannedUntilIso)}).`,
+      });
+      return;
+    }
+    if (!user.profileCompleted) {
+      res.status(400).json({
+        success: false,
+        message: "Please complete your Party Profile (Name, Gender, DOB) before opening a room.",
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      title?: string;
+      notice?: string;
+      pin?: string;
+      theme?: PartyRoomTheme;
+    };
+    const title = String(body.title || `${user.name}'s Royal Lounge`)
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 48);
+    const notice = String(
+      body.notice || "Welcome to our Vanijya Crown Party Room! Take a Crown Seat & talk live."
+    )
+      .trim()
+      .slice(0, 140);
+    const rawPin = String(body.pin || "").trim();
+    if (rawPin && !/^\d{4,8}$/.test(rawPin)) {
+      res.status(400).json({
+        success: false,
+        message: "Room PIN must be 4 to 8 digits (or leave blank for Public Room).",
+      });
+      return;
+    }
+    const theme: PartyRoomTheme =
+      body.theme === "imperial-ruby" || body.theme === "sapphire-darbar"
+        ? body.theme
+        : "vanijya-crown";
+
+    // Reuse or replace any previous active room owned by the same host
+    let existingRoom: LiveRoomRuntime | null = null;
+    for (const r of liveRooms.values()) {
+      if (r.hostPartyId === user.partyId && r.isActive) {
+        existingRoom = r;
+        break;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    if (existingRoom) {
+      existingRoom.title = title;
+      existingRoom.notice = notice;
+      existingRoom.theme = theme;
+      existingRoom.isLocked = Boolean(rawPin);
+      existingRoom.pinHash = rawPin ? hashRoomPin(rawPin) : undefined;
+      persistRoomMetadata(existingRoom, db);
+      broadcastRoomSnapshot(existingRoom);
+
+      res.json({
+        success: true,
+        room: buildRoomSnapshot(existingRoom, db, user),
+        message: rawPin
+          ? `PIN-Locked Party Room "${title}" updated!`
+          : `Public Party Room "${title}" is live!`,
+      });
+      return;
+    }
+
+    const roomId = `RM-${crypto.randomInt(100000, 999999)}`;
+    const runtime: LiveRoomRuntime = {
+      roomId,
+      title,
+      notice,
+      hostPartyId: user.partyId,
+      isLocked: Boolean(rawPin),
+      pinHash: rawPin ? hashRoomPin(rawPin) : undefined,
+      theme,
+      seats: createInitialSeats(user.partyId),
+      viewers: new Set<string>([user.partyId]),
+      mutedUsers: {},
+      messages: [
+        {
+          id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+          roomId,
+          type: "system",
+          senderPartyId: "SYSTEM",
+          senderName: "TEAM UDAN Party",
+          senderDp: "avatar:champagne-crown",
+          senderLevel: 99,
+          senderCountry: "India",
+          text: notice,
+          createdAtIso: nowIso,
+        },
+      ],
+      createdAtIso: nowIso,
+      isActive: true,
+      referralAwardedPairs: new Set<string>(),
+    };
+
+    liveRooms.set(roomId, runtime);
+    persistRoomMetadata(runtime, db);
+
+    // Notify followers in real time when host opens a public Live Party Room
+    if (!runtime.isLocked && Array.isArray(user.followers) && user.followers.length > 0) {
+      const partyData = getPartySlice(db);
+      const hostLevel = calculatePartyLevel(user.xp).level;
+      for (const followerId of user.followers) {
+        const follower = partyData.users.find((u) => u.partyId === followerId);
+        if (!follower || isBlacklistedEitherWay(user, follower)) continue;
+        pushNotificationToUser(db, follower, {
+          type: "room_live",
+          fromPartyId: user.partyId,
+          fromName: user.name,
+          fromDp: user.dp,
+          fromLevel: hostLevel,
+          roomId: runtime.roomId,
+          roomTitle: runtime.title,
+          message: `${user.name} opened a Live Party Room: "${runtime.title}"`,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      room: buildRoomSnapshot(runtime, db, user),
+      message: rawPin
+        ? `PIN-Protected Party Room "${title}" created!`
+        : `Public Party Room "${title}" is now live!`,
+    });
+  });
+
+  app.post("/api/party/xp/watch", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const user = auth.user;
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      res.status(403).json({ success: false, message: "Account suspended." });
+      return;
+    }
+    const body = (req.body || {}) as { roomId?: string };
+    const roomId = String(body.roomId || "").trim();
+    const room = liveRooms.get(roomId);
+    if (!room || !room.isActive) {
+      res.status(404).json({ success: false, message: "Room is no longer active." });
+      return;
+    }
+    const lastMs = Date.parse(user.lastWatchXpAtIso || "");
+    const nowMs = Date.now();
+    if (!Number.isNaN(lastMs) && nowMs - lastMs < PARTY_XP_REWARDS.WATCH_TICK_MIN_INTERVAL_MS) {
+      res.json({
+        success: true,
+        grantedXp: 0,
+        profile: user,
+      });
+      return;
+    }
+
+    user.lastWatchXpAtIso = new Date(nowMs).toISOString();
+    user.watchMinutesTotal = (user.watchMinutesTotal || 0) + 1;
+    const { leveledUp, newLevel } = awardUserXp(user, PARTY_XP_REWARDS.WATCH_PER_MINUTE);
+    user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    if (leveledUp) {
+      appendRoomMessage(room, {
+        id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+        roomId: room.roomId,
+        type: "system",
+        senderPartyId: user.partyId,
+        senderName: user.name,
+        senderDp: user.dp,
+        senderLevel: newLevel,
+        senderCountry: user.country,
+        text: `🎉 ${user.name} leveled up to Lv.${newLevel}!`,
+        createdAtIso: new Date().toISOString(),
+      });
+      broadcastRoomSnapshot(room);
+    }
+
+    res.json({
+      success: true,
+      grantedXp: PARTY_XP_REWARDS.WATCH_PER_MINUTE,
+      leveledUp,
+      newLevel,
+      profile: user,
+    });
+  });
+
+  app.post("/api/party/xp/share", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const user = auth.user;
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      res.status(403).json({ success: false, message: "Account suspended." });
+      return;
+    }
+    const body = (req.body || {}) as { roomId?: string };
+    const roomId = String(body.roomId || "").trim();
+    const room = liveRooms.get(roomId);
+    if (!room || !room.isActive) {
+      res.status(404).json({ success: false, message: "Room not active." });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const lastShareMs = Date.parse(user.lastShareXpAtIso || "");
+    if (!Number.isNaN(lastShareMs) && nowMs - lastShareMs < PARTY_XP_REWARDS.SHARE_COOLDOWN_MS) {
+      const waitSec = Math.ceil((PARTY_XP_REWARDS.SHARE_COOLDOWN_MS - (nowMs - lastShareMs)) / 1000);
+      res.json({
+        success: true,
+        grantedXp: 0,
+        cooldownSec: waitSec,
+        profile: user,
+        message: `Room link copied! Share XP bonus unlocks again in ${waitSec}s.`,
+      });
+      return;
+    }
+
+    user.lastShareXpAtIso = new Date(nowMs).toISOString();
+    user.sharesCount = (user.sharesCount || 0) + 1;
+    const { leveledUp, newLevel } = awardUserXp(user, PARTY_XP_REWARDS.SHARE_ROOM);
+    user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    appendRoomMessage(room, {
+      id: `SHR-${crypto.randomBytes(4).toString("hex")}`,
+      roomId: room.roomId,
+      type: "share",
+      senderPartyId: user.partyId,
+      senderName: user.name,
+      senderDp: user.dp,
+      senderLevel: newLevel,
+      senderCountry: user.country,
+      text: `shared this Party Room and earned +${PARTY_XP_REWARDS.SHARE_ROOM} Bonus XP!`,
+      createdAtIso: new Date().toISOString(),
+    });
+    if (leveledUp) {
+      broadcastRoomSnapshot(room);
+    }
+
+    res.json({
+      success: true,
+      grantedXp: PARTY_XP_REWARDS.SHARE_ROOM,
+      leveledUp,
+      newLevel,
+      profile: user,
+      message: leveledUp
+        ? `Room shared! +${PARTY_XP_REWARDS.SHARE_ROOM} XP earned — Level Up to Lv.${newLevel}!`
+        : `Room shared! +${PARTY_XP_REWARDS.SHARE_ROOM} Bonus XP added to your profile.`,
+    });
+  });
+
+  app.post("/api/party/xp/referral", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.json({ success: false });
+      return;
+    }
+    const body = (req.body || {}) as { roomId?: string; refPartyId?: string };
+    const roomId = String(body.roomId || "").trim();
+    const refPartyId = String(body.refPartyId || "").trim();
+    if (!roomId || !refPartyId || refPartyId.toLowerCase() === auth.user.partyId.toLowerCase()) {
+      res.json({ success: true, awarded: false });
+      return;
+    }
+    const room = liveRooms.get(roomId);
+    if (!room || !room.isActive) {
+      res.json({ success: true, awarded: false });
+      return;
+    }
+    const pairKey = `${refPartyId.toLowerCase()}::${auth.user.partyId.toLowerCase()}`;
+    if (room.referralAwardedPairs.has(pairKey)) {
+      res.json({ success: true, awarded: false });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const sharer = partyData.users.find((u) => u.partyId.toLowerCase() === refPartyId.toLowerCase());
+    if (!sharer || isTimeRestrictionActive(sharer.bannedUntilIso)) {
+      res.json({ success: true, awarded: false });
+      return;
+    }
+    room.referralAwardedPairs.add(pairKey);
+    const { newLevel } = awardUserXp(sharer, PARTY_XP_REWARDS.SHARE_REFERRAL_JOIN);
+    sharer.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+    appendRoomMessage(room, {
+      id: `REF-${crypto.randomBytes(4).toString("hex")}`,
+      roomId: room.roomId,
+      type: "share",
+      senderPartyId: sharer.partyId,
+      senderName: sharer.name,
+      senderDp: sharer.dp,
+      senderLevel: newLevel,
+      senderCountry: sharer.country,
+      text: `earned +${PARTY_XP_REWARDS.SHARE_REFERRAL_JOIN} Invite Bonus XP when ${auth.user.name} joined via share link!`,
+      createdAtIso: new Date().toISOString(),
+    });
+    res.json({ success: true, awarded: true });
+  });
+
+  /* ==================== ADMIN PARTY CONTROL API ==================== */
+
+  app.post("/api/admin/party/user/ban", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      duration?: "unban" | "6h" | "12h" | "24h" | "7d" | "permanent" | string;
+      customHours?: number;
+      reason?: string;
+    };
+    const pid = String(body.partyId || "").trim().toLowerCase();
+    const user = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+
+    const duration = String(body.duration || "").toLowerCase();
+    const reason = String(body.reason || "").trim().slice(0, 160);
+    let label = "";
+
+    if (duration === "unban" || duration === "0") {
+      user.bannedUntilIso = "";
+      user.banReason = "";
+      label = `Suspension lifted for ${user.name} (${user.partyId}).`;
+    } else if (duration === "permanent") {
+      user.bannedUntilIso = "PERMANENT";
+      user.banReason = reason || "Account permanently suspended by Agency Admin.";
+      label = `${user.name} (${user.partyId}) suspended PERMANENTLY.`;
+    } else {
+      let hours = Number(body.customHours || 0);
+      if (duration === "6h") hours = 6;
+      else if (duration === "12h") hours = 12;
+      else if (duration === "24h") hours = 24;
+      else if (duration === "7d") hours = 168;
+      if (!Number.isFinite(hours) || hours <= 0) {
+        res.status(400).json({ success: false, message: "Provide a valid suspension duration." });
+        return;
+      }
+      user.bannedUntilIso = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+      user.banReason = reason || `Account suspended for ${hours} hours by Agency Admin.`;
+      label = `${user.name} (${user.partyId}) suspended for ${hours}h.`;
+    }
+
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(true);
+
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      kickUserFromAllRooms(user.partyId, user.banReason || "Your account has been suspended.");
+      // Also close any live room hosted by the suspended user
+      for (const room of liveRooms.values()) {
+        if (room.hostPartyId === user.partyId && room.isActive) {
+          forceCloseRoom(room.roomId, "Room closed because host account was suspended.");
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      message: label,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/user/mute", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      duration?: "unmute" | "1h" | "6h" | "12h" | "24h" | "permanent";
+      reason?: string;
+    };
+    const pid = String(body.partyId || "").trim().toLowerCase();
+    const user = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+
+    const duration = String(body.duration || "").toLowerCase();
+    const reason = String(body.reason || "").trim().slice(0, 140);
+    let label = "";
+
+    if (duration === "unmute") {
+      user.globalCommentMutedUntilIso = "";
+      user.globalMuteReason = "";
+      label = `Comment mute removed for ${user.name}.`;
+    } else if (duration === "permanent") {
+      user.globalCommentMutedUntilIso = "PERMANENT";
+      user.globalMuteReason = reason || "Permanently muted from commenting by Admin.";
+      label = `${user.name} permanently muted from room comments.`;
+    } else {
+      const hrsMap: Record<string, number> = { "1h": 1, "6h": 6, "12h": 12, "24h": 24 };
+      const hrs = hrsMap[duration] || 6;
+      user.globalCommentMutedUntilIso = new Date(Date.now() + hrs * 3600 * 1000).toISOString();
+      user.globalMuteReason = reason || `Muted from commenting for ${hrs} hours by Admin.`;
+      label = `${user.name} muted from room comments for ${hrs}h.`;
+    }
+
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(true);
+
+    res.json({
+      success: true,
+      message: label,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/user/country", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as { partyId?: string; country?: string };
+    const pid = String(body.partyId || "").trim().toLowerCase();
+    const country = String(body.country || "").trim().slice(0, 40);
+    const user = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    if (!country) {
+      res.status(400).json({ success: false, message: "Please select a valid country." });
+      return;
+    }
+    user.country = country;
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+    schedulePartySheetPush(true);
+
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) broadcastRoomSnapshot(activeRoom);
+
+    res.json({
+      success: true,
+      message: `Country updated to ${country} for ${user.name} (${user.partyId}).`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/room/close", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as { roomId?: string; reason?: string };
+    const roomId = String(body.roomId || "").trim();
+    const closed = forceCloseRoom(
+      roomId,
+      String(body.reason || "").trim() || "Room closed by Agency Admin."
+    );
+    if (!closed) {
+      res.status(404).json({ success: false, message: "Active room not found." });
+      return;
+    }
+    res.json({
+      success: true,
+      message: `Party Room ${roomId} closed by Admin.`,
+      adminData: buildAdminDashboardData(ensureDatabase()),
+    });
+  });
+
+  /* ==================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================== */
+
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on("upgrade", (req, socket, head) => {
+    try {
+      const urlObj = new URL(req.url || "/", "http://localhost");
+      if (urlObj.pathname !== "/ws/party") {
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on("connection", (ws: WebSocket, req: http.IncomingMessage) => {
+    const client: PartySocketClient = {
+      ws,
+      partyId: "",
+      roomId: null,
+      lastChatAtMs: 0,
+    };
+    connectedClients.add(client);
+
+    // Optional cookie auth on upgrade
+    const cookies = parseCookies(req.headers.cookie);
+    if (cookies[PARTY_COOKIE_NAME]) {
+      const verified = verifyPartySessionToken(cookies[PARTY_COOKIE_NAME]);
+      if (verified) {
+        client.partyId = verified.partyId;
+      }
+    }
+
+    ws.on("message", (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(raw)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const type = String(msg.type || "");
+      const db = ensureDatabase();
+      const partyData = getPartySlice(db);
+
+      if (type === "ping") {
+        sendWs(ws, { type: "pong" });
+        return;
+      }
+
+      if (type === "auth") {
+        const token = String(msg.token || "").trim();
+        const verified = verifyPartySessionToken(token);
+        if (!verified) {
+          sendWs(ws, { type: "auth_error", message: "Session expired. Please sign in with Google." });
+          return;
+        }
+        const user = partyData.users.find(
+          (u) => u.partyId.toLowerCase() === verified.partyId.toLowerCase()
+        );
+        if (!user) {
+          sendWs(ws, { type: "auth_error", message: "User profile not found." });
+          return;
+        }
+        if (isTimeRestrictionActive(user.bannedUntilIso)) {
+          sendWs(ws, {
+            type: "banned",
+            reason: user.banReason || "Your account is suspended.",
+            untilIso: user.bannedUntilIso,
+          });
+          return;
+        }
+        client.partyId = user.partyId;
+        sendWs(ws, { type: "auth_ok", partyId: user.partyId });
+        return;
+      }
+
+      if (!client.partyId) {
+        sendWs(ws, { type: "error", message: "Authenticate first." });
+        return;
+      }
+
+      const actor = partyData.users.find((u) => u.partyId === client.partyId);
+      if (!actor) {
+        sendWs(ws, { type: "error", message: "Profile not found." });
+        return;
+      }
+      if (isTimeRestrictionActive(actor.bannedUntilIso)) {
+        removeUserFromRoom(client, actor.banReason || "Your account is suspended.");
+        sendWs(ws, {
+          type: "banned",
+          reason: actor.banReason || "Your account is suspended.",
+          untilIso: actor.bannedUntilIso,
+        });
+        return;
+      }
+
+      if (type === "join_room") {
+        const roomId = String(msg.roomId || "").trim();
+        const pin = String(msg.pin || "").trim();
+        const room = liveRooms.get(roomId);
+        if (!room || !room.isActive) {
+          sendWs(ws, { type: "join_error", message: "This Party Room is closed or does not exist." });
+          return;
+        }
+        const host = partyData.users.find((u) => u.partyId === room.hostPartyId);
+        if (host && isBlacklistedEitherWay(actor, host)) {
+          sendWs(ws, {
+            type: "join_error",
+            message: "You cannot enter this room due to blacklist settings.",
+          });
+          return;
+        }
+        if (room.isLocked && room.hostPartyId !== actor.partyId) {
+          if (!pin) {
+            sendWs(ws, { type: "pin_required", roomId: room.roomId, title: room.title });
+            return;
+          }
+          if (!verifyRoomPin(pin, room.pinHash)) {
+            sendWs(ws, { type: "join_error", pinInvalid: true, message: "Incorrect Room PIN. Please try again." });
+            return;
+          }
+        }
+
+        if (client.roomId && client.roomId !== roomId) {
+          removeUserFromRoom(client);
+        }
+
+        client.roomId = room.roomId;
+        const alreadyIn = room.viewers.has(actor.partyId);
+        room.viewers.add(actor.partyId);
+
+        // If host rejoins, place them back on Throne Seat 0 automatically if vacant
+        if (room.hostPartyId === actor.partyId && !room.seats[0].occupantPartyId) {
+          room.seats[0].occupantPartyId = actor.partyId;
+        }
+
+        sendWs(ws, {
+          type: "room_joined",
+          room: buildRoomSnapshot(room, db, actor),
+        });
+
+        if (!alreadyIn) {
+          const levelMeta = calculatePartyLevel(actor.xp);
+          appendRoomMessage(room, {
+            id: `ENT-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "entry",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: levelMeta.level,
+            senderCountry: actor.country,
+            text:
+              levelMeta.level >= 10
+                ? `👑 Royal Lv.${levelMeta.level} ${levelMeta.badgeTitle} entered the room!`
+                : `entered the Party Room`,
+            createdAtIso: new Date().toISOString(),
+          });
+        }
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "leave_room") {
+        removeUserFromRoom(client);
+        return;
+      }
+
+      // Respond to a Host Seat Invite (works even if invitee was still in Lobby!)
+      if (type === "seat_invite_respond") {
+        const inviteId = String(msg.inviteId || "").trim();
+        const accept = Boolean(msg.accept);
+        const pending = activeSeatInvites.get(inviteId);
+        if (!pending || pending.targetPartyId !== actor.partyId) {
+          sendWs(ws, { type: "error", message: "This seat invitation has expired." });
+          return;
+        }
+        activeSeatInvites.delete(inviteId);
+        const targetRoom = liveRooms.get(pending.invite.roomId);
+        if (!targetRoom || !targetRoom.isActive) {
+          sendWs(ws, { type: "error", message: "That Party Room is already closed." });
+          return;
+        }
+        if (!accept) {
+          sendToPartyUser(pending.inviterPartyId, {
+            type: "info",
+            message: `${actor.name} declined your Crown Seat invitation.`,
+          });
+          sendWs(ws, { type: "info", message: "Invitation declined." });
+          return;
+        }
+
+        // Join room automatically if invitee wasn't already inside (bypass PIN since Host invited!)
+        if (client.roomId && client.roomId !== targetRoom.roomId) {
+          removeUserFromRoom(client);
+        }
+        client.roomId = targetRoom.roomId;
+        targetRoom.viewers.add(actor.partyId);
+
+        // Pick requested seat if open, else first open seat 1..8
+        let chosenSeat =
+          pending.invite.seatIndex >= 1 &&
+          pending.invite.seatIndex < SEAT_COUNT &&
+          !targetRoom.seats[pending.invite.seatIndex].occupantPartyId
+            ? targetRoom.seats[pending.invite.seatIndex]
+            : targetRoom.seats.find((s) => s.seatIndex >= 1 && !s.occupantPartyId);
+
+        if (!chosenSeat) {
+          sendWs(ws, {
+            type: "room_joined",
+            room: buildRoomSnapshot(targetRoom, db, actor),
+          });
+          sendWs(ws, { type: "error", message: "All Crown Seats are currently full. You joined as audience." });
+          broadcastRoomSnapshot(targetRoom);
+          return;
+        }
+
+        // Clear any prior seat of this actor
+        for (const s of targetRoom.seats) {
+          if (s.occupantPartyId === actor.partyId) {
+            s.occupantPartyId = null;
+            s.isSpeaking = false;
+            s.isMutedByHost = false;
+            s.isSelfMuted = true;
+          }
+        }
+        chosenSeat.isLocked = false;
+        chosenSeat.occupantPartyId = actor.partyId;
+        chosenSeat.isMutedByHost = false;
+        chosenSeat.isSelfMuted = false;
+        chosenSeat.isSpeaking = false;
+
+        sendWs(ws, {
+          type: "room_joined",
+          room: buildRoomSnapshot(targetRoom, db, actor),
+        });
+        appendRoomMessage(targetRoom, {
+          id: `INV-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: targetRoom.roomId,
+          type: "system",
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel: calculatePartyLevel(actor.xp).level,
+          senderCountry: actor.country,
+          text: `👑 ${actor.name} accepted the invite and joined Crown Seat #${chosenSeat.seatIndex}!`,
+          createdAtIso: new Date().toISOString(),
+        });
+        sendToPartyUser(pending.inviterPartyId, {
+          type: "info",
+          message: `${actor.name} accepted your invite and took Seat #${chosenSeat.seatIndex}!`,
+        });
+        broadcastRoomSnapshot(targetRoom);
+        return;
+      }
+
+      // Auto-recover room binding if client sent roomId on message after a quick WS reconnect
+      if (!client.roomId && typeof msg.roomId === "string" && msg.roomId.trim()) {
+        const candidate = liveRooms.get(msg.roomId.trim());
+        if (candidate && candidate.isActive) {
+          const isHostOrViewer =
+            candidate.hostPartyId === actor.partyId || candidate.viewers.has(actor.partyId);
+          if (isHostOrViewer) {
+            client.roomId = candidate.roomId;
+            candidate.viewers.add(actor.partyId);
+          }
+        }
+      }
+
+      if (!client.roomId) return;
+      const room = liveRooms.get(client.roomId);
+      if (!room || !room.isActive) return;
+      const isHost = room.hostPartyId === actor.partyId;
+
+      if (type === "host_invite_seat") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can invite audience to a Crown Seat." });
+          return;
+        }
+        const targetPartyId = String(msg.targetPartyId || "").trim();
+        if (!targetPartyId || targetPartyId === actor.partyId) {
+          sendWs(ws, { type: "error", message: "Select an audience member to invite." });
+          return;
+        }
+        const targetUser = partyData.users.find(
+          (u) => u.partyId.toLowerCase() === targetPartyId.toLowerCase()
+        );
+        if (!targetUser) {
+          sendWs(ws, { type: "error", message: "User not found." });
+          return;
+        }
+        if (room.seats.some((s) => s.occupantPartyId === targetUser.partyId)) {
+          sendWs(ws, { type: "error", message: `${targetUser.name} is already on a Crown Seat.` });
+          return;
+        }
+        const requestedSeat = Number(msg.seatIndex);
+        let seatIdx =
+          Number.isInteger(requestedSeat) &&
+          requestedSeat >= 1 &&
+          requestedSeat < SEAT_COUNT &&
+          !room.seats[requestedSeat].occupantPartyId
+            ? requestedSeat
+            : -1;
+        if (seatIdx === -1) {
+          const openSeat = room.seats.find((s) => s.seatIndex >= 1 && !s.occupantPartyId);
+          seatIdx = openSeat ? openSeat.seatIndex : -1;
+        }
+        if (seatIdx === -1) {
+          sendWs(ws, { type: "error", message: "No empty Crown Seats available right now." });
+          return;
+        }
+
+        const inviteId = `SINV-${crypto.randomBytes(4).toString("hex")}`;
+        const invite: PartySeatInvite = {
+          inviteId,
+          roomId: room.roomId,
+          roomTitle: room.title,
+          seatIndex: seatIdx,
+          fromPartyId: actor.partyId,
+          fromName: actor.name,
+          fromDp: actor.dp,
+          fromLevel: calculatePartyLevel(actor.xp).level,
+          createdAtIso: new Date().toISOString(),
+          expiresAtMs: Date.now() + 45_000,
+        };
+        activeSeatInvites.set(inviteId, {
+          invite,
+          targetPartyId: targetUser.partyId,
+          inviterPartyId: actor.partyId,
+        });
+        setTimeout(() => {
+          activeSeatInvites.delete(inviteId);
+        }, 48_000);
+
+        const delivered = sendToPartyUser(targetUser.partyId, {
+          type: "seat_invite_received",
+          invite,
+        });
+        pushNotificationToUser(db, targetUser, {
+          type: "seat_invite",
+          fromPartyId: actor.partyId,
+          fromName: actor.name,
+          fromDp: actor.dp,
+          fromLevel: invite.fromLevel,
+          roomId: room.roomId,
+          roomTitle: room.title,
+          seatIndex: seatIdx,
+          message: `${actor.name} invited you to Crown Seat #${seatIdx} in "${room.title}"!`,
+        });
+
+        sendWs(ws, {
+          type: "info",
+          message:
+            delivered > 0
+              ? `Seat #${seatIdx} invite sent to ${targetUser.name}! Waiting for Accept/Reject.`
+              : `Invite notification sent to ${targetUser.name} (currently offline).`,
+        });
+        return;
+      }
+
+      if (type === "seat_take") {
+        const seatIndex = Number(msg.seatIndex);
+        if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= SEAT_COUNT) return;
+        if (seatIndex === 0 && !isHost) {
+          sendWs(ws, { type: "error", message: "Seat 0 is reserved exclusively for the Room Host." });
+          return;
+        }
+        const targetSeat = room.seats[seatIndex];
+        if (targetSeat.isLocked && !isHost) {
+          sendWs(ws, { type: "error", message: "This Crown Seat is locked by the Host." });
+          return;
+        }
+        if (targetSeat.occupantPartyId && targetSeat.occupantPartyId !== actor.partyId) {
+          sendWs(ws, { type: "error", message: "This Crown Seat is already occupied." });
+          return;
+        }
+
+        // Leave any previous seat first
+        for (const s of room.seats) {
+          if (s.occupantPartyId === actor.partyId) {
+            s.occupantPartyId = null;
+            s.isSpeaking = false;
+            s.isMutedByHost = false;
+            s.isSelfMuted = true;
+          }
+        }
+        targetSeat.occupantPartyId = actor.partyId;
+        targetSeat.isMutedByHost = false;
+        targetSeat.isSelfMuted = false; // Turn mic ready upon sitting
+        targetSeat.isSpeaking = false;
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "seat_leave") {
+        let changed = false;
+        for (const s of room.seats) {
+          if (s.occupantPartyId === actor.partyId) {
+            s.occupantPartyId = null;
+            s.isSpeaking = false;
+            s.isMutedByHost = false;
+            s.isSelfMuted = true;
+            changed = true;
+          }
+        }
+        if (changed) {
+          broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: actor.partyId });
+          broadcastRoomSnapshot(room);
+        }
+        return;
+      }
+
+      if (type === "seat_toggle_self_mute") {
+        const seat = room.seats.find((s) => s.occupantPartyId === actor.partyId);
+        if (!seat) {
+          sendWs(ws, { type: "error", message: "Take a Crown Seat first to use your microphone." });
+          return;
+        }
+        if (seat.isMutedByHost) {
+          sendWs(ws, { type: "error", message: "Your mic is muted by the Room Host." });
+          return;
+        }
+        seat.isSelfMuted = Boolean(msg.muted);
+        if (seat.isSelfMuted) seat.isSpeaking = false;
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "seat_speaking") {
+        const seat = room.seats.find((s) => s.occupantPartyId === actor.partyId);
+        if (!seat) return;
+        const speaking = Boolean(msg.speaking) && !seat.isSelfMuted && !seat.isMutedByHost;
+        if (seat.isSpeaking !== speaking) {
+          seat.isSpeaking = speaking;
+          broadcastToRoom(room.roomId, {
+            type: "seat_speaking_update",
+            seatIndex: seat.seatIndex,
+            partyId: actor.partyId,
+            speaking,
+          });
+        }
+        return;
+      }
+
+      if (type === "host_seat_action") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can manage seats." });
+          return;
+        }
+        const seatIndex = Number(msg.seatIndex);
+        const action = String(msg.action || "");
+        if (!Number.isInteger(seatIndex) || seatIndex < 1 || seatIndex >= SEAT_COUNT) return;
+        const seat = room.seats[seatIndex];
+        if (action === "lock") {
+          if (seat.occupantPartyId) {
+            broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: seat.occupantPartyId });
+            seat.occupantPartyId = null;
+          }
+          seat.isLocked = true;
+          seat.isSpeaking = false;
+          persistRoomMetadata(room, db);
+        } else if (action === "unlock") {
+          seat.isLocked = false;
+          persistRoomMetadata(room, db);
+        } else if (action === "mute") {
+          seat.isMutedByHost = true;
+          seat.isSpeaking = false;
+        } else if (action === "unmute") {
+          seat.isMutedByHost = false;
+        } else if (action === "kick") {
+          if (seat.occupantPartyId) {
+            broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: seat.occupantPartyId });
+            seat.occupantPartyId = null;
+            seat.isMutedByHost = false;
+            seat.isSelfMuted = true;
+            seat.isSpeaking = false;
+          }
+        }
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "host_mute_comment") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can mute room comments." });
+          return;
+        }
+        const targetId = String(msg.targetPartyId || "").trim();
+        const duration = String(msg.duration || "1h").toLowerCase();
+        if (!targetId || targetId === room.hostPartyId) return;
+
+        if (duration === "unmute") {
+          delete room.mutedUsers[targetId];
+        } else if (duration === "permanent") {
+          room.mutedUsers[targetId] = {
+            untilIso: "PERMANENT",
+            reason: "Muted in this room by Host.",
+            mutedBy: actor.partyId,
+          };
+        } else {
+          const minsMap: Record<string, number> = {
+            "10m": 10,
+            "1h": 60,
+            "6h": 360,
+            "24h": 1440,
+          };
+          const mins = minsMap[duration] || 60;
+          room.mutedUsers[targetId] = {
+            untilIso: new Date(Date.now() + mins * 60000).toISOString(),
+            reason: `Muted from commenting for ${duration} by Host.`,
+            mutedBy: actor.partyId,
+          };
+        }
+        persistRoomMetadata(room, db);
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "host_close_room") {
+        if (!isHost) {
+          sendWs(ws, { type: "error", message: "Only the Room Host can close this room." });
+          return;
+        }
+        forceCloseRoom(room.roomId, "Host ended the Live Party Room.");
+        return;
+      }
+
+      if (type === "chat_send") {
+        const text = String(msg.text || "").trim().replace(/\s+/g, " ").slice(0, 260);
+        if (!text) return;
+        const nowMs = Date.now();
+        if (nowMs - client.lastChatAtMs < 650) {
+          sendWs(ws, { type: "error", message: "Slow down a moment before sending another message." });
+          return;
+        }
+        if (isTimeRestrictionActive(actor.globalCommentMutedUntilIso, nowMs)) {
+          sendWs(ws, {
+            type: "error",
+            message: `You are muted from commenting by Admin (${formatRemainingRestriction(actor.globalCommentMutedUntilIso, nowMs)}).`,
+          });
+          return;
+        }
+        const roomMute = room.mutedUsers[actor.partyId];
+        if (roomMute && isTimeRestrictionActive(roomMute.untilIso, nowMs)) {
+          sendWs(ws, {
+            type: "error",
+            message: `You are muted in this room (${formatRemainingRestriction(roomMute.untilIso, nowMs)}).`,
+          });
+          return;
+        }
+        client.lastChatAtMs = nowMs;
+        const levelMeta = calculatePartyLevel(actor.xp);
+        appendRoomMessage(room, {
+          id: `MSG-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: room.roomId,
+          type: "chat",
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel: levelMeta.level,
+          senderCountry: actor.country,
+          text,
+          createdAtIso: new Date(nowMs).toISOString(),
+        });
+        return;
+      }
+
+      if (type === "reaction_send") {
+        const emoji = String(msg.emoji || "").trim().slice(0, 8);
+        const allowed = ["👑", "🔥", "❤️", "👏", "🎉", "💎"];
+        if (!allowed.includes(emoji)) return;
+        broadcastToRoom(room.roomId, {
+          type: "reaction_burst",
+          id: `RX-${crypto.randomBytes(3).toString("hex")}`,
+          emoji,
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+        });
+        return;
+      }
+
+      // Free Peer-to-Peer WebRTC Voice Signaling strictly scoped to participants in the same room
+      if (type === "webrtc_offer" || type === "webrtc_answer" || type === "webrtc_ice") {
+        const toPartyId = String(msg.toPartyId || "").trim();
+        if (!toPartyId || toPartyId === actor.partyId) return;
+        for (const peer of connectedClients) {
+          if (
+            peer.roomId === room.roomId &&
+            peer.partyId === toPartyId &&
+            peer.ws.readyState === WebSocket.OPEN
+          ) {
+            sendWs(peer.ws, {
+              type,
+              fromPartyId: actor.partyId,
+              sdp: msg.sdp,
+              candidate: msg.candidate,
+            });
+          }
+        }
+      }
+    });
+
+    ws.on("close", () => {
+      connectedClients.delete(client);
+      removeUserFromRoom(client);
+    });
+
+    ws.on("error", () => {
+      connectedClients.delete(client);
+      removeUserFromRoom(client);
+    });
+  });
+
+  return { getActivePartyRoomSummaries, reconcileLiveStateAfterSheetPull };
+}

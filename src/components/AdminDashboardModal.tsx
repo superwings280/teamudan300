@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Code2,
   Copy,
+  Crown,
   ExternalLink,
   Eye,
   EyeOff,
@@ -35,6 +36,7 @@ import {
   XCircle,
 } from "lucide-react";
 import codeGsTemplate from "../../google-apps-script/Code.gs?raw";
+import { AdminPartyManagerTab } from "./AdminPartyManagerTab";
 import { AdminSlotManagerTab } from "./AdminSlotManagerTab";
 import { CreatorInsightsChart } from "./CreatorInsightsChart";
 import {
@@ -70,6 +72,7 @@ import type {
 type AdminTab =
   | "requests"
   | "slot"
+  | "party"
   | "insights"
   | "feedback"
   | "links"
@@ -502,6 +505,7 @@ export function AdminDashboardModal({
   const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof FileSignature; count?: number }[] = [
     { id: "requests", label: "NOC Requests", icon: FileSignature, count: pendingCount },
     { id: "slot", label: "3D Slot & Rewards", icon: Trophy, count: pendingRedemptionCount },
+    { id: "party", label: "Live Party Rooms", icon: Crown, count: adminData.activePartyRooms?.length || 0 },
     { id: "insights", label: "Creator Insights", icon: BarChart3 },
     { id: "feedback", label: "Creator Feedback", icon: MessageSquare, count: newFeedbackCount },
     { id: "links", label: "Links & Hub", icon: Link2 },
@@ -623,6 +627,18 @@ export function AdminDashboardModal({
                 onSyncAdminData={(nextAdmin, isUpdateAction = true) =>
                   onAdminDataUpdate(nextAdmin, nextAdmin.publicData, isUpdateAction)
                 }
+                onToast={onToast}
+              />
+            )}
+
+            {/* TAB: LIVE PARTY ROOMS & USER MODERATION */}
+            {activeTab === "party" && (
+              <AdminPartyManagerTab
+                token={token}
+                partyData={adminData.partyData || { nextIdSeq: 501001, users: [], rooms: [] }}
+                activeRooms={adminData.activePartyRooms || []}
+                sheetSyncStatus={adminData.sheetSyncStatus}
+                onAdminDataUpdate={onAdminDataUpdate}
                 onToast={onToast}
               />
             )}

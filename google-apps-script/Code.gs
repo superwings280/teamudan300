@@ -1,9 +1,9 @@
 /**
  * ============================================================
- * TEAM UDAN | UNIFIED 8-TAB PRIMARY GOOGLE SHEET API (Code.gs)
+ * TEAM UDAN | UNIFIED 10-TAB PRIMARY GOOGLE SHEET API (Code.gs)
  * Linked Sheet ID: 19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI
  *
- * Manages ALL 8 primary data tabs automatically (20-second bidirectional server sync):
+ * Manages ALL 10 primary data tabs automatically (20-second bidirectional server sync):
  *   1. PortalSettings       (Admin portal branding, links & live Slot economy rewards)
  *   2. NocPolicy            (Guaranteed NOC Exit Tiers & USD Fees)
  *   3. NocRequests          (NOC Applications, Approval Status & Digital Certificates)
@@ -14,16 +14,22 @@
  *                            auto-saved as PENDING; change Payout Status to PAID to credit Coins!)
  *   7. SlotRedemptions      (Poppo Coin Payouts - mark PAID here to auto-deduct Coins!)
  *   8. CreatorFeedback      (Creator Feedback & Voice Box)
+ *   9. PartyUsers           (Live Party Room Google Accounts, Unique Team Party IDs, Country,
+ *                            DOB/Age, 3D Level/XP, Ban/Suspension, Comment Mute & Blacklist -
+ *                            Two-way synced! Edit Country, XP, Ban [6h/12h/24h/7d/PERMANENT/UNBAN]
+ *                            or Comment Mute [1h/6h/12h/24h/PERMANENT/UNMUTE] directly here!)
+ *  10. PartyRooms           (Live & Recent Royal Crown Party Rooms - edit Title/Notice/Theme
+ *                            or change Status from ACTIVE to CLOSED to end a room remotely!)
  *
  * ONE-TIME 30-SECOND SETUP:
  * 1. Open your Google Sheet -> Extensions -> Apps Script
  * 2. Delete any default code, paste this ENTIRE file into Code.gs, and click Save
- * 3. Click Deploy -> New Deployment -> Select type: Web App
+ * 3. Click Deploy -> Manage Deployments -> Edit (or New Deployment) -> Web App
  *    - Execute as: Me
  *    - Who has access: Anyone
  * 4. Authorize when prompted & copy the Web App URL (ends with /exec)
- * 5. Paste the Web App URL into TEAM UDAN Admin Panel -> Slot & Sheet Sync
- *    -> Your server immediately starts syncing every 20 seconds 24/7!
+ * 5. Paste the Web App URL into TEAM UDAN Admin Panel -> 3D Slot / Live Party Rooms
+ *    -> Your server immediately starts two-way syncing all 10 tabs every 20 seconds 24/7!
  * ============================================================
  */
 
@@ -37,6 +43,8 @@ var SLOT_RANKINGS_SHEET_NAME = "SlotRankingHistory";
 var SLOT_DAILY_TOP3_SHEET_NAME = "SlotDailyTop3Archive";
 var SLOT_REDEMPTIONS_SHEET_NAME = "SlotRedemptions";
 var FEEDBACK_SHEET_NAME = "CreatorFeedback";
+var PARTY_USERS_SHEET_NAME = "PartyUsers";
+var PARTY_ROOMS_SHEET_NAME = "PartyRooms";
 
 var SETTINGS_HEADERS = ["Key", "Value", "Updated At ISO"];
 
@@ -136,6 +144,45 @@ var FEEDBACK_HEADERS = [
   "Admin Note"
 ];
 
+var PARTY_USERS_HEADERS = [
+  "Team Party ID",
+  "Google UID",
+  "Email",
+  "Display Name",
+  "Gender",
+  "DOB (YYYY-MM-DD)",
+  "Age",
+  "Country",
+  "DP Avatar",
+  "Bio",
+  "XP",
+  "Level",
+  "Watch Mins",
+  "Shares Count",
+  "Profile Completed",
+  "Ban Status / Until",
+  "Ban Reason",
+  "Comment Mute Until",
+  "Mute Reason",
+  "Blacklist IDs",
+  "Created At ISO",
+  "Updated At ISO"
+];
+
+var PARTY_ROOMS_HEADERS = [
+  "Room ID",
+  "Title",
+  "Notice",
+  "Host Party ID",
+  "Host Name",
+  "Locked (PIN)",
+  "Theme",
+  "Status",
+  "Muted Users JSON",
+  "Created At ISO",
+  "Updated At ISO"
+];
+
 function setupAllTeamUdanSheets() {
   var s0 = getOrCreateSettingsSheet_();
   var s1 = getOrCreateNocPolicySheet_();
@@ -145,6 +192,8 @@ function setupAllTeamUdanSheets() {
   var s5 = getOrCreateSlotDailyTop3Sheet_();
   var s6 = getOrCreateSlotRedemptionsSheet_();
   var s7 = getOrCreateFeedbackSheet_();
+  var s8 = getOrCreatePartyUsersSheet_();
+  var s9 = getOrCreatePartyRoomsSheet_();
   return {
     success: true,
     sheets: [
@@ -155,7 +204,9 @@ function setupAllTeamUdanSheets() {
       s4.getName(),
       s5.getName(),
       s6.getName(),
-      s7.getName()
+      s7.getName(),
+      s8.getName(),
+      s9.getName()
     ]
   };
 }
@@ -164,7 +215,7 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu("TEAM UDAN Control")
-      .addItem("Setup All 8 Primary Tabs", "setupAllTeamUdanSheets")
+      .addItem("Setup All 10 Primary Tabs", "setupAllTeamUdanSheets")
       .addItem("Refresh Daily 12 AM IST Rankings Now", "pruneOldSlotRankingHistory")
       .addItem("Enable 12:00 AM IST Daily Auto-Refresh", "setupDailyRetentionTrigger")
       .addToUi();
@@ -242,6 +293,14 @@ function getOrCreateSlotRedemptionsSheet_() {
 
 function getOrCreateFeedbackSheet_() {
   return getOrCreateSheet_(FEEDBACK_SHEET_NAME, FEEDBACK_HEADERS, "#F9ECEE", "#7A1E36");
+}
+
+function getOrCreatePartyUsersSheet_() {
+  return getOrCreateSheet_(PARTY_USERS_SHEET_NAME, PARTY_USERS_HEADERS, "#FDF2DC", "#7A183B");
+}
+
+function getOrCreatePartyRoomsSheet_() {
+  return getOrCreateSheet_(PARTY_ROOMS_SHEET_NAME, PARTY_ROOMS_HEADERS, "#F3E8FF", "#581C87");
 }
 
 function getTodayIstKey_() {
@@ -409,9 +468,9 @@ function readFullState_() {
       totalSpins: Number(r[6] || 0),
       totalWonCredits: Number(r[7] || 0),
       biggestWin: Number(r[8] || 0),
-      lastDailyClaimIso: String(r[9] || ""),
-      createdAtIso: String(r[10] || ""),
-      updatedAtIso: String(r[11] || ""),
+      lastDailyClaimIso: r[9] instanceof Date ? r[9].toISOString() : String(r[9] || ""),
+      createdAtIso: r[10] instanceof Date ? r[10].toISOString() : String(r[10] || ""),
+      updatedAtIso: r[11] instanceof Date ? r[11].toISOString() : String(r[11] || ""),
       pinHash: String(r[12] || "")
     });
   }
@@ -499,6 +558,70 @@ function readFullState_() {
     });
   }
 
+  // 9. PartyUsers (Live Party Room Google accounts, unique Team Party ID, moderation & XP)
+  var puRows = getOrCreatePartyUsersSheet_().getDataRange().getValues();
+  var partyUsers = [];
+  for (var pu = 1; pu < puRows.length; pu++) {
+    var pru = puRows[pu];
+    if (!pru[0]) continue;
+    var dobStr = normalizeIstDateCell_(pru[5], "");
+    var rawBl = String(pru[19] || "").trim();
+    var blArr = rawBl
+      ? rawBl.split(/[,\s]+/).map(function (x) { return String(x || "").trim(); }).filter(function (x) { return x.length > 0; })
+      : [];
+    partyUsers.push({
+      partyId: String(pru[0] || "").trim(),
+      googleUid: String(pru[1] || "").trim(),
+      email: String(pru[2] || "").trim(),
+      name: String(pru[3] || "").trim(),
+      gender: String(pru[4] || "male").trim().toLowerCase(),
+      dob: dobStr,
+      country: String(pru[7] || "India").trim(),
+      dp: String(pru[8] || "avatar:champagne-crown").trim(),
+      bio: String(pru[9] || "").trim(),
+      xp: Number(pru[10] || 0),
+      level: Number(pru[11] || 1),
+      watchMinutesTotal: Number(pru[12] || 0),
+      sharesCount: Number(pru[13] || 0),
+      profileCompleted: String(pru[14] || "NO").toUpperCase() === "YES",
+      bannedUntilIso: pru[15] instanceof Date ? pru[15].toISOString() : String(pru[15] || "").trim(),
+      banReason: String(pru[16] || "").trim(),
+      globalCommentMutedUntilIso: pru[17] instanceof Date ? pru[17].toISOString() : String(pru[17] || "").trim(),
+      globalMuteReason: String(pru[18] || "").trim(),
+      blacklist: blArr,
+      createdAtIso: pru[20] instanceof Date ? pru[20].toISOString() : String(pru[20] || "").trim(),
+      updatedAtIso: pru[21] instanceof Date ? pru[21].toISOString() : String(pru[21] || "").trim()
+    });
+  }
+
+  // 10. PartyRooms (Live & recent Royal Crown Party Rooms)
+  var prmRows = getOrCreatePartyRoomsSheet_().getDataRange().getValues();
+  var partyRooms = [];
+  for (var prm = 1; prm < prmRows.length; prm++) {
+    var rmr = prmRows[prm];
+    if (!rmr[0]) continue;
+    var parsedMutes = {};
+    try {
+      var rawM = String(rmr[8] || "").trim();
+      if (rawM && rawM.indexOf("{") === 0) parsedMutes = JSON.parse(rawM);
+    } catch (eMute) {
+      parsedMutes = {};
+    }
+    partyRooms.push({
+      roomId: String(rmr[0] || "").trim(),
+      title: String(rmr[1] || "").trim(),
+      notice: String(rmr[2] || "").trim(),
+      hostPartyId: String(rmr[3] || "").trim(),
+      hostName: String(rmr[4] || "").trim(),
+      isLocked: String(rmr[5] || "NO").toUpperCase() === "YES",
+      theme: String(rmr[6] || "vanijya-crown").trim(),
+      isActive: String(rmr[7] || "ACTIVE").toUpperCase() === "ACTIVE",
+      mutedUsers: parsedMutes,
+      createdAtIso: rmr[9] instanceof Date ? rmr[9].toISOString() : String(rmr[9] || "").trim(),
+      updatedAtIso: rmr[10] instanceof Date ? rmr[10].toISOString() : String(rmr[10] || "").trim()
+    });
+  }
+
   return {
     success: true,
     istDayKey: todayIst,
@@ -510,7 +633,9 @@ function readFullState_() {
     rankingHistory: rankingHistory,
     dailyTop3Archive: dailyTop3Archive,
     redemptions: redemptions,
-    feedback: feedback
+    feedback: feedback,
+    partyUsers: partyUsers,
+    partyRooms: partyRooms
   };
 }
 
@@ -527,7 +652,7 @@ function doGet(e) {
         success: true,
         spreadsheetTitle: getTargetSpreadsheet_().getName(),
         sheets: setup.sheets,
-        message: "TEAM UDAN 8-Tab Primary Sheet API active (20s sync ready)"
+        message: "TEAM UDAN 10-Tab Primary Sheet API active (20s bidirectional sync ready)"
       });
     }
     if (action === "getFullState") {
@@ -545,7 +670,7 @@ function doGet(e) {
 
 /**
  * POST API Endpoint
- * Supports atomic syncFullState (all 8 tabs) + instant incremental upserts
+ * Supports atomic syncFullState (all 10 tabs) + instant incremental upserts
  */
 function doPost(e) {
   try {
@@ -559,7 +684,7 @@ function doPost(e) {
         success: true,
         spreadsheetTitle: getTargetSpreadsheet_().getName(),
         sheets: setup.sheets,
-        message: "Connected! All 8 tabs (PortalSettings, NocPolicy, NocRequests, SlotProfiles, SlotRankingHistory, SlotDailyTop3Archive, SlotRedemptions, CreatorFeedback) are ready."
+        message: "Connected! All 10 tabs (PortalSettings, NocPolicy, NocRequests, SlotProfiles, SlotRankingHistory, SlotDailyTop3Archive, SlotRedemptions, CreatorFeedback, PartyUsers, PartyRooms) are ready."
       });
     }
 
@@ -691,7 +816,7 @@ function doPost(e) {
             safeSheetCell_(orig[12] || "")
           ]);
         }
-        replaceSheetRows_(profSheetSync, SLOT_PROFILE_HEADERS, pRows, [1, 3]);
+        replaceSheetRows_(profSheetSync, SLOT_PROFILE_HEADERS, pRows, [1, 3, 10, 11, 12]);
       }
 
       // 5. SlotRankingHistory (today IST only, plain-text Col 3 so Sheets never converts yyyy-MM-dd to Date)
@@ -817,6 +942,121 @@ function doPost(e) {
           ]);
         }
         replaceSheetRows_(getOrCreateFeedbackSheet_(), FEEDBACK_HEADERS, fbRows);
+      }
+
+      // 9. PartyUsers (PERMANENT & merge-safe: never wipe existing users unless explicitly in deletedPartyUserIds)
+      if (Array.isArray(payload.partyUsers)) {
+        var puSheetSync = getOrCreatePartyUsersSheet_();
+        var existingPuData = puSheetSync.getDataRange().getValues();
+        var deletedPuMap = {};
+        if (Array.isArray(payload.deletedPartyUserIds)) {
+          for (var dpi = 0; dpi < payload.deletedPartyUserIds.length; dpi++) {
+            var dpk = String(payload.deletedPartyUserIds[dpi] || "").trim().toLowerCase();
+            if (dpk) deletedPuMap[dpk] = true;
+          }
+        }
+        var existingPuByKey = {};
+        for (var epu = 1; epu < existingPuData.length; epu++) {
+          var epuId = String(existingPuData[epu][0] || "").trim();
+          var epuKey = epuId.toLowerCase();
+          if (epuKey) existingPuByKey[epuKey] = existingPuData[epu];
+        }
+        var seenPuKeys = {};
+        var puWriteRows = [];
+        for (var pui = 0; pui < payload.partyUsers.length; pui++) {
+          var u = payload.partyUsers[pui];
+          var uId = String(u.partyId || "").trim();
+          var uKey = uId.toLowerCase();
+          if (!uKey || deletedPuMap[uKey]) continue;
+          seenPuKeys[uKey] = true;
+          var uDp = String(u.dp || "");
+          if (uDp.indexOf("data:image/") === 0 && uDp.length > 45000) uDp = "Custom Uploaded DP";
+          var blStr = Array.isArray(u.blacklist) ? u.blacklist.join(", ") : String(u.blacklist || "");
+          puWriteRows.push([
+            safeSheetCell_(uId),
+            safeSheetCell_(u.googleUid || ""),
+            safeSheetCell_(u.email || ""),
+            safeSheetCell_(u.name || ""),
+            safeSheetCell_(u.gender || "male"),
+            safeSheetCell_(u.dob || ""),
+            u.age !== undefined && u.age !== null && u.age !== "" ? Number(u.age) : "",
+            safeSheetCell_(u.country || "India"),
+            safeSheetCell_(uDp),
+            safeSheetCell_(u.bio || ""),
+            Number(u.xp || 0),
+            Number(u.level || 1),
+            Number(u.watchMinutesTotal || 0),
+            Number(u.sharesCount || 0),
+            u.profileCompleted ? "YES" : "NO",
+            safeSheetCell_(u.bannedUntilIso || ""),
+            safeSheetCell_(u.banReason || ""),
+            safeSheetCell_(u.globalCommentMutedUntilIso || ""),
+            safeSheetCell_(u.globalMuteReason || ""),
+            safeSheetCell_(blStr),
+            safeSheetCell_(u.createdAtIso || ""),
+            safeSheetCell_(u.updatedAtIso || "")
+          ]);
+        }
+        // Preserve any permanent Sheet PartyUser missing from a stale instance push unless explicitly deleted
+        var exPuKeys = Object.keys(existingPuByKey);
+        for (var ekp = 0; ekp < exPuKeys.length; ekp++) {
+          var kpKey = exPuKeys[ekp];
+          if (seenPuKeys[kpKey] || deletedPuMap[kpKey]) continue;
+          var origU = existingPuByKey[kpKey];
+          puWriteRows.push([
+            safeSheetCell_(origU[0]),
+            safeSheetCell_(origU[1]),
+            safeSheetCell_(origU[2]),
+            safeSheetCell_(origU[3]),
+            safeSheetCell_(origU[4]),
+            safeSheetCell_(normalizeIstDateCell_(origU[5], "")),
+            origU[6] === "" || origU[6] === null || origU[6] === undefined ? "" : Number(origU[6]),
+            safeSheetCell_(origU[7]),
+            safeSheetCell_(origU[8]),
+            safeSheetCell_(origU[9]),
+            Number(origU[10] || 0),
+            Number(origU[11] || 1),
+            Number(origU[12] || 0),
+            Number(origU[13] || 0),
+            safeSheetCell_(origU[14] || "NO"),
+            safeSheetCell_(origU[15] instanceof Date ? origU[15].toISOString() : String(origU[15] || "")),
+            safeSheetCell_(origU[16] || ""),
+            safeSheetCell_(origU[17] instanceof Date ? origU[17].toISOString() : String(origU[17] || "")),
+            safeSheetCell_(origU[18] || ""),
+            safeSheetCell_(origU[19] || ""),
+            safeSheetCell_(origU[20] instanceof Date ? origU[20].toISOString() : String(origU[20] || "")),
+            safeSheetCell_(origU[21] instanceof Date ? origU[21].toISOString() : String(origU[21] || ""))
+          ]);
+        }
+        replaceSheetRows_(puSheetSync, PARTY_USERS_HEADERS, puWriteRows, [1, 2, 6]);
+      }
+
+      // 10. PartyRooms
+      if (Array.isArray(payload.partyRooms)) {
+        var prmWriteRows = [];
+        for (var rmi = 0; rmi < payload.partyRooms.length; rmi++) {
+          var rmObj = payload.partyRooms[rmi];
+          var mutesJson = "{}";
+          try {
+            mutesJson = JSON.stringify(rmObj.mutedUsers || {});
+          } catch (eM) {
+            mutesJson = "{}";
+          }
+          prmWriteRows.push([
+            safeSheetCell_(rmObj.roomId || ""),
+            safeSheetCell_(rmObj.title || ""),
+            safeSheetCell_(rmObj.notice || ""),
+            safeSheetCell_(rmObj.hostPartyId || ""),
+            safeSheetCell_(rmObj.hostName || ""),
+            rmObj.isLocked ? "YES" : "NO",
+            safeSheetCell_(rmObj.theme || "vanijya-crown"),
+            rmObj.isActive ? "ACTIVE" : "CLOSED",
+            safeSheetCell_(mutesJson),
+            safeSheetCell_(rmObj.createdAtIso || ""),
+            safeSheetCell_(rmObj.updatedAtIso || nowIso)
+          ]);
+        }
+        replaceSheetRows_(getOrCreatePartyRoomsSheet_(), PARTY_ROOMS_HEADERS, prmWriteRows, [1, 4]);
       }
 
       return jsonOut_({
@@ -1060,6 +1300,8 @@ function doPost(e) {
       else if (targetTable === "nocRequests") delSheet = getOrCreateNocRequestsSheet_();
       else if (targetTable === "feedback") delSheet = getOrCreateFeedbackSheet_();
       else if (targetTable === "redemptions") delSheet = getOrCreateSlotRedemptionsSheet_();
+      else if (targetTable === "partyUsers") delSheet = getOrCreatePartyUsersSheet_();
+      else if (targetTable === "partyRooms") delSheet = getOrCreatePartyRoomsSheet_();
 
       if (!delSheet) return jsonOut_({ success: false, message: "Unsupported delete table" });
 

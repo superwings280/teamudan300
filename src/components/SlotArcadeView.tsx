@@ -510,12 +510,13 @@ export function SlotArcadeView({
     if (!profile?.lastDailyClaimIso) return 0;
     const lastTs = Date.parse(profile.lastDailyClaimIso);
     if (Number.isNaN(lastTs)) return 0;
-    const claimedTodayIst = getIstDateKey(lastTs) === getIstDateKey(nowMs);
+    const activeIstDay = istDayKey || getIstDateKey(nowMs);
+    const claimedTodayIst = getIstDateKey(lastTs) === activeIstDay;
     if (!claimedTodayIst) return 0;
-    const midnightTarget = Date.parse(getNextIstMidnightIso(nowMs));
+    const midnightTarget = Date.parse(nextResetIso || getNextIstMidnightIso(nowMs));
     if (Number.isNaN(midnightTarget)) return 0;
     return Math.max(0, midnightTarget - nowMs);
-  }, [profile?.lastDailyClaimIso, nowMs]);
+  }, [profile?.lastDailyClaimIso, istDayKey, nextResetIso, nowMs]);
 
   const istResetCountdownMs = useMemo(() => {
     const target = Date.parse(nextResetIso);

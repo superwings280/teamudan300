@@ -514,7 +514,7 @@ export function AdminSlotManagerTab({
     try {
       await navigator.clipboard.writeText(appsScriptRaw);
       onToast(
-        "Unified 8-Tab Code.gs copied! Paste into Extensions → Apps Script in your Google Sheet and Deploy as Web App."
+        "Unified 10-Tab Code.gs copied! Paste into Extensions → Apps Script in your Google Sheet and Deploy as Web App."
       );
     } catch {
       onToast("Copy blocked by browser clipboard permissions");
@@ -1626,7 +1626,7 @@ export function AdminSlotManagerTab({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A85B]/70 bg-[#FAF0DC] px-3 py-1.5 text-xs font-bold text-[#6E4511] transition-colors hover:bg-[#F3DFB7]"
               >
                 <Copy className="h-3.5 w-3.5" />
-                <span>Copy Unified 8-Tab Code.gs</span>
+                <span>Copy Unified 10-Tab Code.gs</span>
               </button>
               {adminData.sheetSyncStatus?.webhookConfigured && (
                 <button
