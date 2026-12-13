@@ -354,6 +354,7 @@ export async function claimPartyWatchXp(
 ): Promise<{
   success: boolean;
   grantedXp: number;
+  mode?: "live" | "watch" | "none";
   leveledUp?: boolean;
   newLevel?: number;
   profile: PartyUserProfile;
@@ -375,6 +376,10 @@ export async function claimPartyShareXp(
   success: boolean;
   grantedXp: number;
   cooldownSec?: number;
+  dailyLimitReached?: boolean;
+  usedToday?: number;
+  remainingToday?: number;
+  maxPerDay?: number;
   leveledUp?: boolean;
   newLevel?: number;
   profile: PartyUserProfile;

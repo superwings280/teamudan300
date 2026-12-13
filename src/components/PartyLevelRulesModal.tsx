@@ -112,17 +112,29 @@ export function PartyLevelRulesModal({
           </div>
 
           {/* How to Earn XP */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.08] p-3">
               <p className="text-[10px] font-extrabold tracking-wider text-amber-300 uppercase">
-                Live Stay / Hosting
+                Live Hosting / On Seat
+              </p>
+              <p className="font-mono-tabular mt-1 text-lg font-black text-white">
+                +{PARTY_XP_REWARDS.LIVE_PER_MINUTE} XP
+                <span className="text-xs font-semibold text-white/65"> / min</span>
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#E6D4C2]/75">
+                Strict live timer while Host or seated on Crown Seat (active tab only).
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <p className="text-[10px] font-extrabold tracking-wider text-rose-300 uppercase">
+                Audience Watch Time
               </p>
               <p className="font-mono-tabular mt-1 text-lg font-black text-white">
                 +{PARTY_XP_REWARDS.WATCH_PER_MINUTE} XP
                 <span className="text-xs font-semibold text-white/65"> / min</span>
               </p>
               <p className="mt-0.5 text-[11px] text-[#E6D4C2]/75">
-                Auto-earned every minute in any active Party Room.
+                Verified active audience presence inside any live Party Room.
               </p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
@@ -133,7 +145,7 @@ export function PartyLevelRulesModal({
                 +{PARTY_XP_REWARDS.SHARE_ROOM} XP
               </p>
               <p className="mt-0.5 text-[11px] text-[#E6D4C2]/75">
-                Share an active room link (cooldown every 3 min).
+                Max {PARTY_XP_REWARDS.SHARE_MAX_PER_DAY}/day · 5m cooldown · resets 12:00 AM.
               </p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">

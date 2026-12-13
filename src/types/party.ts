@@ -98,7 +98,10 @@ export interface PartyUserProfile {
   xp: number;
   level: number;
   watchMinutesTotal: number;
+  liveMinutesTotal?: number;
   sharesCount: number;
+  dailyShareDateKey?: string;
+  dailyShareCount?: number;
   lastWatchXpAtIso?: string;
   lastShareXpAtIso?: string;
   equippedFrameId?: PartyProfileFrameId;
@@ -132,6 +135,7 @@ export interface PartyPublicUserCard {
   equippedFrameId?: PartyProfileFrameId;
   equippedEntryBadgeId?: string;
   watchMinutesTotal: number;
+  liveMinutesTotal?: number;
   sharesCount: number;
   isBanned: boolean;
   isGlobalCommentMuted: boolean;

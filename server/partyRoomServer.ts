@@ -12,6 +12,8 @@ import {
   calculateAgeFromDob,
   calculatePartyLevel,
   formatRemainingRestriction,
+  getDailyShareUsage,
+  getPartyDailyDateKey,
   getPartyEntryBadge,
   isTimeRestrictionActive,
 } from "../src/lib/partyEngine.ts";
@@ -543,6 +545,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       equippedFrameId: target.equippedFrameId,
       equippedEntryBadgeId: target.equippedEntryBadgeId,
       watchMinutesTotal: Math.max(0, Math.round(target.watchMinutesTotal || 0)),
+      liveMinutesTotal: Math.max(0, Math.round(target.liveMinutesTotal || 0)),
       sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
       isBanned: isTimeRestrictionActive(target.bannedUntilIso),
       isGlobalCommentMuted: isTimeRestrictionActive(target.globalCommentMutedUntilIso),
@@ -1053,7 +1056,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           xp: 50, // Welcome starter XP
           level: 1,
           watchMinutesTotal: 0,
+          liveMinutesTotal: 0,
           sharesCount: 0,
+          dailyShareDateKey: getPartyDailyDateKey(),
+          dailyShareCount: 0,
           privacyAccepted: bodyPrivacyAccepted,
           profileCompleted: false,
           bannedUntilIso: "",
@@ -2063,20 +2069,44 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Room is no longer active." });
       return;
     }
+
+    const isSeatedSpeaker = room.seats.some((s) => s.occupantPartyId === user.partyId);
+    const isHost = room.hostPartyId === user.partyId;
+    const isActiveViewer = room.viewers.has(user.partyId);
+    if (!isHost && !isSeatedSpeaker && !isActiveViewer) {
+      res.json({
+        success: true,
+        grantedXp: 0,
+        mode: "none",
+        profile: user,
+      });
+      return;
+    }
+
     const lastMs = Date.parse(user.lastWatchXpAtIso || "");
     const nowMs = Date.now();
     if (!Number.isNaN(lastMs) && nowMs - lastMs < PARTY_XP_REWARDS.WATCH_TICK_MIN_INTERVAL_MS) {
       res.json({
         success: true,
         grantedXp: 0,
+        mode: "none",
         profile: user,
       });
       return;
     }
 
+    const isLiveOnStage = isHost || isSeatedSpeaker;
+    const xpGain = isLiveOnStage
+      ? PARTY_XP_REWARDS.LIVE_PER_MINUTE
+      : PARTY_XP_REWARDS.WATCH_PER_MINUTE;
+
     user.lastWatchXpAtIso = new Date(nowMs).toISOString();
-    user.watchMinutesTotal = (user.watchMinutesTotal || 0) + 1;
-    const { leveledUp, newLevel } = awardUserXp(user, PARTY_XP_REWARDS.WATCH_PER_MINUTE);
+    if (isLiveOnStage) {
+      user.liveMinutesTotal = Math.max(0, Math.round(user.liveMinutesTotal || 0)) + 1;
+    } else {
+      user.watchMinutesTotal = Math.max(0, Math.round(user.watchMinutesTotal || 0)) + 1;
+    }
+    const { leveledUp, newLevel } = awardUserXp(user, xpGain);
     user.sheetSynced = false;
     saveDatabase(db);
     schedulePartySheetPush(false);
@@ -2099,7 +2129,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     res.json({
       success: true,
-      grantedXp: PARTY_XP_REWARDS.WATCH_PER_MINUTE,
+      grantedXp: xpGain,
+      mode: isLiveOnStage ? "live" : "watch",
       leveledUp,
       newLevel,
       profile: user,
@@ -2127,6 +2158,27 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
 
     const nowMs = Date.now();
+    const quota = getDailyShareUsage(user, nowMs);
+    if (user.dailyShareDateKey !== quota.dateKey) {
+      user.dailyShareDateKey = quota.dateKey;
+      user.dailyShareCount = 0;
+    }
+
+    if (quota.remainingToday <= 0) {
+      saveDatabase(db);
+      res.json({
+        success: true,
+        grantedXp: 0,
+        dailyLimitReached: true,
+        usedToday: quota.usedToday,
+        remainingToday: 0,
+        maxPerDay: quota.maxPerDay,
+        profile: user,
+        message: `Room link copied! Daily share XP limit (${quota.maxPerDay}/${quota.maxPerDay}) reached — resets at 12:00 AM midnight.`,
+      });
+      return;
+    }
+
     const lastShareMs = Date.parse(user.lastShareXpAtIso || "");
     if (!Number.isNaN(lastShareMs) && nowMs - lastShareMs < PARTY_XP_REWARDS.SHARE_COOLDOWN_MS) {
       const waitSec = Math.ceil((PARTY_XP_REWARDS.SHARE_COOLDOWN_MS - (nowMs - lastShareMs)) / 1000);
@@ -2134,13 +2186,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         success: true,
         grantedXp: 0,
         cooldownSec: waitSec,
+        usedToday: quota.usedToday,
+        remainingToday: quota.remainingToday,
+        maxPerDay: quota.maxPerDay,
         profile: user,
-        message: `Room link copied! Share XP bonus unlocks again in ${waitSec}s.`,
+        message: `Room link copied! Next share XP unlocks in ${waitSec}s (${quota.usedToday}/${quota.maxPerDay} used today).`,
       });
       return;
     }
 
     user.lastShareXpAtIso = new Date(nowMs).toISOString();
+    user.dailyShareDateKey = quota.dateKey;
+    user.dailyShareCount = quota.usedToday + 1;
     user.sharesCount = (user.sharesCount || 0) + 1;
     const { leveledUp, newLevel } = awardUserXp(user, PARTY_XP_REWARDS.SHARE_ROOM);
     user.sheetSynced = false;
@@ -2163,15 +2220,19 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       broadcastRoomSnapshot(room);
     }
 
+    const updatedRemaining = Math.max(0, quota.maxPerDay - user.dailyShareCount);
     res.json({
       success: true,
       grantedXp: PARTY_XP_REWARDS.SHARE_ROOM,
       leveledUp,
       newLevel,
+      usedToday: user.dailyShareCount,
+      remainingToday: updatedRemaining,
+      maxPerDay: quota.maxPerDay,
       profile: user,
       message: leveledUp
-        ? `Room shared! +${PARTY_XP_REWARDS.SHARE_ROOM} XP earned — Level Up to Lv.${newLevel}!`
-        : `Room shared! +${PARTY_XP_REWARDS.SHARE_ROOM} Bonus XP added to your profile.`,
+        ? `Room shared! +${PARTY_XP_REWARDS.SHARE_ROOM} XP earned (${user.dailyShareCount}/${quota.maxPerDay} today) — Level Up to Lv.${newLevel}!`
+        : `Room shared! +${PARTY_XP_REWARDS.SHARE_ROOM} Bonus XP (${user.dailyShareCount}/${quota.maxPerDay} today, resets 12:00 AM).`,
     });
   });
 

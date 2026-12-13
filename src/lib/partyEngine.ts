@@ -219,12 +219,51 @@ export function formatRemainingRestriction(untilIso: string | undefined, nowMs =
   return `${mins}m left`;
 }
 
+export function getPartyDailyDateKey(nowMs = Date.now()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(nowMs));
+  } catch {
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    return new Date(nowMs + istOffsetMs).toISOString().slice(0, 10);
+  }
+}
+
+export function getDailyShareUsage(
+  user?: { dailyShareDateKey?: string; dailyShareCount?: number } | null,
+  nowMs = Date.now()
+): {
+  dateKey: string;
+  usedToday: number;
+  remainingToday: number;
+  maxPerDay: number;
+} {
+  const maxPerDay = PARTY_XP_REWARDS.SHARE_MAX_PER_DAY;
+  const dateKey = getPartyDailyDateKey(nowMs);
+  const usedToday =
+    user && user.dailyShareDateKey === dateKey
+      ? Math.max(0, Math.min(maxPerDay, Math.floor(Number(user.dailyShareCount || 0))))
+      : 0;
+  return {
+    dateKey,
+    usedToday,
+    remainingToday: Math.max(0, maxPerDay - usedToday),
+    maxPerDay,
+  };
+}
+
 export const PARTY_XP_REWARDS = {
-  WATCH_PER_MINUTE: 15,
-  SHARE_ROOM: 80,
-  SHARE_REFERRAL_JOIN: 120,
-  SHARE_COOLDOWN_MS: 3 * 60 * 1000, // 3 minutes between share XP awards
-  WATCH_TICK_MIN_INTERVAL_MS: 52 * 1000, // ~1 min server anti-cheat guard
+  WATCH_PER_MINUTE: 6, // Strict audience watch XP
+  LIVE_PER_MINUTE: 10, // Strict Host / Crown Seat live time XP
+  SHARE_ROOM: 40, // Strict share reward
+  SHARE_REFERRAL_JOIN: 60, // Strict referral bonus
+  SHARE_MAX_PER_DAY: 4, // Max 4 shares per 24h cycle (resets daily 12:00 AM midnight IST)
+  SHARE_COOLDOWN_MS: 5 * 60 * 1000, // 5-minute cooldown between rewarded shares
+  WATCH_TICK_MIN_INTERVAL_MS: 58 * 1000, // Strict ~1 min server anti-cheat guard
 } as const;
 
 export interface PartyEntryBadgeSpec {
