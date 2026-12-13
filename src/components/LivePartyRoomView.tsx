@@ -8,6 +8,7 @@ import {
   BellRing,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Copyright,
   Crown,
@@ -410,6 +411,8 @@ export function LivePartyRoomView({
   const [showViewersModal, setShowViewersModal] = useState(false);
   const [showLevelRulesModal, setShowLevelRulesModal] = useState(false);
   const [showMusicDeckModal, setShowMusicDeckModal] = useState(false);
+  const [baggageOpen, setBaggageOpen] = useState(false);
+  const [baggageCategory, setBaggageCategory] = useState<"frames" | "badges">("frames");
   const [legalModalTab, setLegalModalTab] = useState<LegalTabId | null>(null);
 
   // Private Messaging (PM / Direct 1-on-1 Chat) state
@@ -4416,164 +4419,231 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
-                  {/* BAGGAGE STUDIO: Equip Unlocked Animated Profile Frames & Room Entry Badges */}
-                  <div className="rounded-3xl border border-[#D4B48C] bg-white/95 p-5 text-[#240F19] shadow-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="font-display flex items-center gap-2 text-base font-extrabold text-[#240F19]">
-                          <Package className="h-5 w-5 text-[#8E1E3B]" />
-                          <span>My Baggage (Unlocked Props &amp; Cosmetics)</span>
-                        </h3>
-                        <p className="mt-0.5 text-xs text-[#6E4D59]">
-                          Equip any unlocked Animated Profile Frame or Grand Entry Badge below.
-                        </p>
+                  {/* BAGGAGE DROPDOWN ACCORDION: Collapsed by default + Horizontal Slide Inventory */}
+                  <div className="overflow-hidden rounded-3xl border border-[#D4B48C] bg-white/95 text-[#240F19] shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => setBaggageOpen((prev) => !prev)}
+                      aria-expanded={baggageOpen}
+                      className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-[#FCF7EF]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#DEC49E] bg-[#FCF7EF] text-[#8E1E3B]">
+                          <Package className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-base font-extrabold text-[#240F19]">
+                              My Baggage
+                            </h3>
+                            <PartyLevelBadge xp={profile.xp} size="xs" />
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-[#6E4D59]">
+                            {getPartyProfileFrame(myLevelMeta.level, profile.equippedFrameId).name} ·{" "}
+                            {getPartyEntryBadge(myLevelMeta.level, profile.equippedEntryBadgeId).icon}{" "}
+                            {getPartyEntryBadge(myLevelMeta.level, profile.equippedEntryBadgeId).title}
+                          </p>
+                        </div>
                       </div>
-                      <PartyLevelBadge xp={profile.xp} size="sm" />
-                    </div>
-
-                    {/* Section A: Animated Profile Frames */}
-                    <div className="mt-4">
-                      <p className="mb-2.5 text-xs font-extrabold tracking-wider text-[#8E1E3B] uppercase">
-                        Animated Profile Frames
-                      </p>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                        {PARTY_PROFILE_FRAMES.map((frame) => {
-                          const unlocked = myLevelMeta.level >= frame.minLevel;
-                          const activeFrame = getPartyProfileFrame(
-                            myLevelMeta.level,
-                            profile.equippedFrameId
-                          );
-                          const isEquipped = unlocked && activeFrame.id === frame.id;
-                          return (
-                            <div
-                              key={frame.id}
-                              className={`flex flex-col justify-between rounded-2xl border p-3 transition-colors ${
-                                isEquipped
-                                  ? "border-[#C8923E] bg-[#2C101D] text-white shadow-md"
-                                  : unlocked
-                                    ? "border-[#DEC49E] bg-[#FCF7EF] text-[#240F19] hover:border-[#8E1E3B]"
-                                    : "border-[#E6D9C7] bg-[#F5EFE6] text-[#7D5B66] opacity-70"
-                              }`}
-                            >
-                              <div className="flex items-center gap-3">
-                                <PartyAvatar
-                                  dp={profile.dp}
-                                  name={profile.name}
-                                  level={Math.max(myLevelMeta.level, frame.minLevel)}
-                                  frameId={frame.id}
-                                  showFrame
-                                  size="md"
-                                />
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-extrabold">
-                                    {frame.name}
-                                  </p>
-                                  <p
-                                    className="font-mono-tabular text-[10px] font-bold"
-                                    style={{
-                                      color: isEquipped ? frame.secondaryHex : "#8E1E3B",
-                                    }}
-                                  >
-                                    {unlocked ? `Unlocked · ${frame.rangeLabel}` : `🔒 Requires Lv.${frame.minLevel}`}
-                                  </p>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={!unlocked || isEquipped || equippingBaggage}
-                                onClick={() => void handleEquipBaggage({ frameId: frame.id })}
-                                className={`mt-3 flex h-9 w-full items-center justify-center gap-1 rounded-xl text-[11px] font-extrabold transition-colors ${
-                                  isEquipped
-                                    ? "bg-emerald-600 text-white"
-                                    : unlocked
-                                      ? "bg-gradient-to-r from-[#8E1E3B] to-[#C8923E] text-white hover:brightness-105"
-                                      : "border border-[#DEC49E] bg-white text-[#7D5B66]"
-                                }`}
-                              >
-                                {isEquipped ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5" />
-                                    <span>Equipped</span>
-                                  </>
-                                ) : unlocked ? (
-                                  <span>Use Frame</span>
-                                ) : (
-                                  <>
-                                    <Lock className="h-3 w-3" />
-                                    <span>Lv.{frame.minLevel}</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          );
-                        })}
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="hidden text-[11px] font-extrabold text-[#8E1E3B] sm:inline">
+                          {baggageOpen ? "Hide" : "Open Props"}
+                        </span>
+                        <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#DEC49E] bg-[#FCF7EF] text-[#8E1E3B]">
+                          <ChevronDown
+                            className={`h-4 w-4 transition-transform duration-200 ${
+                              baggageOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </span>
                       </div>
-                    </div>
+                    </button>
 
-                    {/* Section B: Room Entry Badges */}
-                    <div className="mt-5">
-                      <p className="mb-2.5 text-xs font-extrabold tracking-wider text-[#8E1E3B] uppercase">
-                        Room Entrance Badges
-                      </p>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                        {PARTY_ENTRY_BADGES.map((badge) => {
-                          const unlocked = myLevelMeta.level >= badge.minLevel;
-                          const activeBadge = getPartyEntryBadge(
-                            myLevelMeta.level,
-                            profile.equippedEntryBadgeId
-                          );
-                          const isEquipped = unlocked && activeBadge.id === badge.id;
-                          return (
-                            <div
-                              key={badge.id}
-                              className={`flex items-center justify-between gap-2.5 rounded-2xl border p-3 ${
-                                isEquipped
-                                  ? "border-[#C8923E] bg-[#2C101D] text-white"
-                                  : unlocked
-                                    ? "border-[#DEC49E] bg-[#FCF7EF] text-[#240F19]"
-                                    : "border-[#E6D9C7] bg-[#F5EFE6] text-[#7D5B66] opacity-70"
-                              }`}
-                            >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <div
-                                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border bg-gradient-to-br text-lg ${badge.bannerGradient} ${badge.borderClass}`}
+                    <AnimatePresence initial={false}>
+                      {baggageOpen && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.22 }}
+                          className="overflow-hidden border-t border-[#EADBC7]"
+                        >
+                          <div className="space-y-3 px-5 py-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="inline-flex rounded-xl border border-[#DEC49E] bg-[#FCF7EF] p-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setBaggageCategory("frames")}
+                                  className={`h-8 rounded-lg px-3 text-xs font-extrabold transition-colors ${
+                                    baggageCategory === "frames"
+                                      ? "bg-[#2C101D] text-[#FDE047]"
+                                      : "text-[#6E4D59] hover:text-[#240F19]"
+                                  }`}
                                 >
-                                  {badge.icon}
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="truncate text-xs font-extrabold">
-                                    {badge.title}
-                                  </p>
-                                  <p
-                                    className={`text-[10px] font-bold ${
-                                      isEquipped ? badge.textClass : "text-[#8E1E3B]"
-                                    }`}
-                                  >
-                                    {unlocked ? badge.rangeLabel : `🔒 Unlocks at Lv.${badge.minLevel}`}
-                                  </p>
-                                </div>
+                                  Animated Frames ({PARTY_PROFILE_FRAMES.length})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBaggageCategory("badges")}
+                                  className={`h-8 rounded-lg px-3 text-xs font-extrabold transition-colors ${
+                                    baggageCategory === "badges"
+                                      ? "bg-[#2C101D] text-[#FDE047]"
+                                      : "text-[#6E4D59] hover:text-[#240F19]"
+                                  }`}
+                                >
+                                  Entry Badges ({PARTY_ENTRY_BADGES.length})
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                disabled={!unlocked || isEquipped || equippingBaggage}
-                                onClick={() =>
-                                  void handleEquipBaggage({ entryBadgeId: badge.id })
-                                }
-                                className={`h-8 shrink-0 rounded-lg px-2.5 text-[10px] font-extrabold ${
-                                  isEquipped
-                                    ? "bg-emerald-600 text-white"
-                                    : unlocked
-                                      ? "bg-[#2C101D] text-[#FDE047] hover:bg-[#3F1629]"
-                                      : "border border-[#DEC49E] bg-white text-[#7D5B66]"
-                                }`}
-                              >
-                                {isEquipped ? "Equipped" : unlocked ? "Equip" : `Lv.${badge.minLevel}`}
-                              </button>
+                              <span className="text-[11px] font-bold text-[#8E6A75]">
+                                Slide sideways →
+                              </span>
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+
+                            {baggageCategory === "frames" ? (
+                              <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2">
+                                {PARTY_PROFILE_FRAMES.map((frame) => {
+                                  const unlocked = myLevelMeta.level >= frame.minLevel;
+                                  const activeFrame = getPartyProfileFrame(
+                                    myLevelMeta.level,
+                                    profile.equippedFrameId
+                                  );
+                                  const isEquipped = unlocked && activeFrame.id === frame.id;
+                                  return (
+                                    <div
+                                      key={frame.id}
+                                      className={`flex w-52 shrink-0 snap-start flex-col justify-between rounded-2xl border p-3 transition-colors ${
+                                        isEquipped
+                                          ? "border-[#C8923E] bg-[#2C101D] text-white shadow-md"
+                                          : unlocked
+                                            ? "border-[#DEC49E] bg-[#FCF7EF] text-[#240F19] hover:border-[#8E1E3B]"
+                                            : "border-[#E6D9C7] bg-[#F5EFE6] text-[#7D5B66] opacity-70"
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2.5">
+                                        <PartyAvatar
+                                          dp={profile.dp}
+                                          name={profile.name}
+                                          level={Math.max(myLevelMeta.level, frame.minLevel)}
+                                          frameId={frame.id}
+                                          showFrame
+                                          size="md"
+                                        />
+                                        <div className="min-w-0">
+                                          <p className="truncate text-xs font-extrabold">
+                                            {frame.name}
+                                          </p>
+                                          <p
+                                            className="font-mono-tabular text-[10px] font-bold"
+                                            style={{
+                                              color: isEquipped ? frame.secondaryHex : "#8E1E3B",
+                                            }}
+                                          >
+                                            {unlocked
+                                              ? `Unlocked · ${frame.rangeLabel}`
+                                              : `🔒 Lv.${frame.minLevel}`}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={!unlocked || isEquipped || equippingBaggage}
+                                        onClick={() => void handleEquipBaggage({ frameId: frame.id })}
+                                        className={`mt-2.5 flex h-9 w-full items-center justify-center gap-1 rounded-xl text-[11px] font-extrabold transition-colors ${
+                                          isEquipped
+                                            ? "bg-emerald-600 text-white"
+                                            : unlocked
+                                              ? "bg-gradient-to-r from-[#8E1E3B] to-[#C8923E] text-white hover:brightness-105"
+                                              : "border border-[#DEC49E] bg-white text-[#7D5B66]"
+                                        }`}
+                                      >
+                                        {isEquipped ? (
+                                          <>
+                                            <Check className="h-3.5 w-3.5" />
+                                            <span>Equipped</span>
+                                          </>
+                                        ) : unlocked ? (
+                                          <span>Use Frame</span>
+                                        ) : (
+                                          <>
+                                            <Lock className="h-3 w-3" />
+                                            <span>Lv.{frame.minLevel}</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2">
+                                {PARTY_ENTRY_BADGES.map((badge) => {
+                                  const unlocked = myLevelMeta.level >= badge.minLevel;
+                                  const activeBadge = getPartyEntryBadge(
+                                    myLevelMeta.level,
+                                    profile.equippedEntryBadgeId
+                                  );
+                                  const isEquipped = unlocked && activeBadge.id === badge.id;
+                                  return (
+                                    <div
+                                      key={badge.id}
+                                      className={`flex w-60 shrink-0 snap-start flex-col justify-between gap-2.5 rounded-2xl border p-3 ${
+                                        isEquipped
+                                          ? "border-[#C8923E] bg-[#2C101D] text-white shadow-md"
+                                          : unlocked
+                                            ? "border-[#DEC49E] bg-[#FCF7EF] text-[#240F19]"
+                                            : "border-[#E6D9C7] bg-[#F5EFE6] text-[#7D5B66] opacity-70"
+                                      }`}
+                                    >
+                                      <div className="flex min-w-0 items-center gap-2.5">
+                                        <div
+                                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border bg-gradient-to-br text-lg ${badge.bannerGradient} ${badge.borderClass}`}
+                                        >
+                                          {badge.icon}
+                                        </div>
+                                        <div className="min-w-0">
+                                          <p className="truncate text-xs font-extrabold">
+                                            {badge.title}
+                                          </p>
+                                          <p
+                                            className={`text-[10px] font-bold ${
+                                              isEquipped ? badge.textClass : "text-[#8E1E3B]"
+                                            }`}
+                                          >
+                                            {unlocked
+                                              ? badge.rangeLabel
+                                              : `🔒 Unlocks at Lv.${badge.minLevel}`}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={!unlocked || isEquipped || equippingBaggage}
+                                        onClick={() =>
+                                          void handleEquipBaggage({ entryBadgeId: badge.id })
+                                        }
+                                        className={`h-9 w-full rounded-xl text-[11px] font-extrabold ${
+                                          isEquipped
+                                            ? "bg-emerald-600 text-white"
+                                            : unlocked
+                                              ? "bg-[#2C101D] text-[#FDE047] hover:bg-[#3F1629]"
+                                              : "border border-[#DEC49E] bg-white text-[#7D5B66]"
+                                        }`}
+                                      >
+                                        {isEquipped
+                                          ? "Equipped"
+                                          : unlocked
+                                            ? "Equip Badge"
+                                            : `🔒 Lv.${badge.minLevel}`}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
 
                   {/* Privacy Policy, Safety, Notifications & Logout */}
