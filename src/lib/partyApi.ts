@@ -1,5 +1,7 @@
 import { ApiError } from "./api";
 import type {
+  PartyDirectMessage,
+  PartyDmThreadSummary,
   PartyGender,
   PartyNotification,
   PartyPublicUserCard,
@@ -147,6 +149,7 @@ export async function fetchPartyConnections(
   success: boolean;
   targetPartyId: string;
   targetName: string;
+  friends: PartyPublicUserCard[];
   followers: PartyPublicUserCard[];
   following: PartyPublicUserCard[];
 }> {
@@ -238,6 +241,84 @@ export async function markPartyNotificationsRead(
       method: "POST",
       body: JSON.stringify({ notificationId }),
     },
+    token
+  );
+}
+
+export async function clearPartyNotifications(
+  notificationId?: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  notifications: PartyNotification[];
+  unreadCount: number;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/notifications/clear",
+    {
+      method: "POST",
+      body: JSON.stringify({ notificationId }),
+    },
+    token
+  );
+}
+
+export async function fetchPartyDmThreads(token?: string): Promise<{
+  success: boolean;
+  threads: PartyDmThreadSummary[];
+  totalUnread: number;
+}> {
+  return partyRequest("/api/party/dm/threads", { method: "GET" }, token);
+}
+
+export async function fetchPartyDmMessages(
+  partnerPartyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  conversationId: string;
+  partner: PartyPublicUserCard;
+  messages: PartyDirectMessage[];
+  totalUnread: number;
+}> {
+  return partyRequest(
+    `/api/party/dm/messages/${encodeURIComponent(partnerPartyId)}`,
+    { method: "GET" },
+    token
+  );
+}
+
+export async function sendPartyDmMessage(
+  toPartyId: string,
+  text: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  message: PartyDirectMessage;
+  partner: PartyPublicUserCard;
+}> {
+  return partyRequest(
+    "/api/party/dm/send",
+    {
+      method: "POST",
+      body: JSON.stringify({ toPartyId, text }),
+    },
+    token
+  );
+}
+
+export async function clearPartyDmConversation(
+  partnerPartyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  totalUnread: number;
+  message: string;
+}> {
+  return partyRequest(
+    `/api/party/dm/clear/${encodeURIComponent(partnerPartyId)}`,
+    { method: "POST" },
     token
   );
 }

@@ -25,6 +25,7 @@ interface LegalPolicyViewProps {
   initialTab: LegalTabId;
   onCopyAgencyId: () => void;
   onClose: () => void;
+  zIndexClass?: string;
 }
 
 const LEGAL_TABS: {
@@ -56,6 +57,7 @@ export function LegalPolicyView({
   initialTab,
   onCopyAgencyId,
   onClose,
+  zIndexClass = "z-50",
 }: LegalPolicyViewProps) {
   const [activeTab, setActiveTab] = useState<LegalTabId>(initialTab);
   const [viewLang, setViewLang] = useState<PolicyLang>(
@@ -94,8 +96,8 @@ export function LegalPolicyView({
       transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
       role="dialog"
       aria-modal="true"
-      aria-label="Privacy Policy, Terms and Copyright"
-      className="studio-light-canvas fixed inset-0 z-50 flex flex-col overflow-hidden text-stone-900 dark:text-stone-100"
+      aria-label="TEAM PARTY Privacy Policy, Terms and Copyright"
+      className={`studio-light-canvas fixed inset-0 ${zIndexClass} flex flex-col overflow-hidden text-stone-900 dark:text-stone-100`}
     >
       {/* Compact Sticky Top Bar */}
       <header className="shrink-0 border-b border-[#E5D7C4] bg-[#FFFDF9]/94 backdrop-blur-xl dark:border-white/10 dark:bg-[#16141A]/94">
@@ -116,7 +118,7 @@ export function LegalPolicyView({
                 <FileText className="h-4 w-4" />
               </span>
               <span className="brand-animated-text font-display truncate text-sm font-black tracking-tight uppercase sm:text-lg">
-                {agencyName} · Legal
+                TEAM PARTY · {agencyName} Legal
               </span>
             </div>
           </div>
@@ -181,23 +183,28 @@ export function LegalPolicyView({
                 </span>
                 <h1 className="font-display mt-3 text-2xl font-black tracking-tight sm:text-3xl">
                   {isHg
-                    ? `${agencyName} — Privacy Policy, Rules aur Copyright`
-                    : `${agencyName} — Privacy Policy, Terms & Copyright`}
+                    ? `TEAM PARTY & ${agencyName} — Privacy Policy, Rules aur Copyright`
+                    : `TEAM PARTY & ${agencyName} — Privacy Policy, Terms & Copyright`}
                 </h1>
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-rose-100/80 sm:text-sm">
                   {isHg
-                    ? "Hamare portal ke data safety rules, NOC policy disclaimer aur copyright ownership ki poori jankari niche saaf shabdon me di gayi hai."
-                    : "Complete details regarding creator data privacy, approximate NOC policy guidelines, fair-play rules, and intellectual property rights."}
+                    ? "TEAM PARTY Live Audio Rooms, Private Messaging, Local Music Playback, Creator Data Safety aur Copyright Ownership ki poori jankari niche di gayi hai."
+                    : "Complete details regarding TEAM PARTY Live Audio Rooms, Private Messaging, Local Device Music Privacy, NOC guidelines, and Copyright ownership."}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onCopyAgencyId}
-                className="font-mono-tabular inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-black text-stone-950 hover:bg-amber-300"
-              >
-                <span>Poppo ID: {agencyId}</span>
-                <Copy className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex flex-col items-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={onCopyAgencyId}
+                  className="font-mono-tabular inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-black text-stone-950 hover:bg-amber-300"
+                >
+                  <span>Poppo ID: {agencyId}</span>
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+                <span className="font-mono-tabular text-[10px] font-bold tracking-[0.22em] text-amber-200/65 uppercase">
+                  © {currentYear} TEAM PARTY
+                </span>
+              </div>
             </div>
           </div>
 
@@ -261,16 +268,18 @@ export function LegalPolicyView({
                         : "1. Information We Collect & Process",
                       points: isHg
                         ? [
-                            "Host ID Lookup: Creator Dashboard aur Previous Records dekhne ke liye aapki Poppo Live Host ID ka use sirf aapke task aur monthly record show karne ke liye hota hai.",
-                            "Feedback & Suggestions: Agar aap Creator Voice Box me apna feedback ya sujhav bhejte hain (nam ke saath ya Anonymous), to wo sirf agency management tak support aur improvement ke liye jata hai.",
-                            "3D Royal Slot Profile: Free-to-play arcade me diya gaya naam, Poppo ID aur optional contact number sirf leaderboard aur reward verification ke liye store hota hai.",
-                            "Browser Preferences: Aapka Light/Dark theme aur selected language aapke apne phone/browser ke local storage me save rehta hai.",
+                            "TEAM PARTY Google Sign-In & Profile: Aapka Google account sirf secure login aur unique Team Party ID (TP-XXXXXX) generate karne ke liye verify hota hai. Aapka naam, avatar, country aur level sirf Party Room me show hota hai.",
+                            "Live Audio & Microphone Privacy: Crown Seats par bolne ke liye Microphone permission aapke browser me save rehti hai (logout tak). Live voice peer-to-peer WebRTC par chalti hai aur server par record nahi hoti.",
+                            "Phone Storage Music Privacy: Party Room me phone storage se jo audio/song aap play karte hain, wo file kabhi bhi server par upload ya store nahi hoti — sirf aapke device se temporary live stream hoti hai.",
+                            "Private Social Circle & PM: Aapki Followers, Following aur Friends list strictly private hai (koi dusra user nahi dekh sakta). Private Messages (PM) blacklist rules ke tahat surakshit hain.",
+                            "Host ID Lookup & 3D Slot Arcade: Poppo Host ID sirf live tasks/records dekhne aur 100% free-to-play 3D Slot reward verification ke liye use hoti hai.",
                           ]
                         : [
-                            "Host ID Lookup: Your Poppo Live Host ID is used strictly to fetch your own live tasks, current month metrics, and previous monthly records.",
-                            "Creator Feedback: Optional messages submitted through the Creator Voice Box (named or anonymous) are reviewed only by agency management to resolve issues and improve support.",
-                            "Free-to-Play Arcade Profile: Display name, Poppo ID, and optional contact details provided in the 3D Slot arcade are used strictly for free-play leaderboard rankings and coin reward verification.",
-                            "Local Preferences: Theme mode (Light/Dark) and preferred language are saved locally on your own device for a smoother experience.",
+                            "TEAM PARTY Google Sign-In & Profile: Google Authentication is used strictly to verify your identity and assign your unique Team Party ID (TP-XXXXXX).",
+                            "Live Audio & Microphone Privacy: Microphone access is used exclusively for live Crown Seat voice chat via peer-to-peer WebRTC; voice audio is never recorded or sold.",
+                            "Phone Storage Music Player Privacy: Audio/song files picked from your phone storage stay strictly on your device in temporary browser memory and are NEVER uploaded to our servers.",
+                            "Private Social Lists & Direct Messages: Your Followers, Following, and Friends lists are strictly private to your own account. Direct Messages (PMs) enforce two-way Blacklist protection.",
+                            "Host Lookup & Free-to-Play Arcade: Poppo Host IDs and optional feedback submissions are used solely for creator dashboards, agency support, and free-play 3D Slot rankings.",
                           ],
                     },
                     {
@@ -393,10 +402,10 @@ export function LegalPolicyView({
                     </span>
                     <div>
                       <h2 className="font-display text-xl font-extrabold text-stone-950 dark:text-white">
-                        © {currentYear} {agencyName}. All Rights Reserved.
+                        © {currentYear} TEAM PARTY · {agencyName}. All Rights Reserved.
                       </h2>
                       <p className="mt-1 text-xs font-semibold text-[#9F1239] dark:text-amber-300">
-                        Official Creator Agency Portal · Poppo Live Agency ID: {agencyId}
+                        Official TEAM PARTY Audio Lounge & Creator Portal · Agency ID: {agencyId}
                       </p>
                     </div>
                   </div>
@@ -404,19 +413,25 @@ export function LegalPolicyView({
                   <div className="space-y-3 rounded-2xl border border-[#EAE0D2] bg-white/90 p-5 text-xs leading-relaxed text-stone-700 sm:text-sm dark:border-white/10 dark:bg-[#1A1721] dark:text-stone-300">
                     <p>
                       {isHg
-                        ? `Is website/app ka poora design, branding, logo, custom graphics, Host Training Center curriculum, calculators, aur agency content ${agencyName} ki exclusive property hai aur copyright laws ke tahat protected hai.`
-                        : `All original portal design, branding, logos, custom illustrations, Host Training Center curriculum, interactive tools, and agency documentation displayed on this application are the exclusive intellectual property of ${agencyName} and protected under applicable copyright laws.`}
+                        ? `TEAM PARTY™ brand name, Party Room UI, animated level frames, 3D level crests, entry badges, 3D Slot arcade, aur ${agencyName} ka poora design aur content exclusive intellectual property hai aur copyright laws ke tahat protected hai.`
+                        : `The TEAM PARTY™ brand, Live Audio Party Room interface, animated level profile frames, 3D level badges, entry crests, 3D Slot arcade, and ${agencyName} portal assets are protected intellectual property.`}
                     </p>
                     <p>
                       {isHg
-                        ? `${agencyName} ki written permission ke bina is app ke kisi bhi hisse ko copy, clone, re-upload, ya kisi dusri agency ke promotion ke liye use karna sakht mana hai.`
-                        : `Unauthorized copying, cloning, scraping, redistribution, or commercial reuse of any part of this application, its training content, or visual assets without prior written consent from ${agencyName} is strictly prohibited.`}
+                        ? `Audio & Music Copyright Responsibility: Party Room me phone storage se play kiye jaane wale kisi bhi gaane ya audio ke rights ki zimmedari host/user ki hogi. Bina permission copyrighted commercial broadcast ya TEAM PARTY ke UI/assets ki copying sakht mana hai.`
+                        : `User Audio & Music Copyright Notice: Users playing local songs from device storage inside Party Rooms are responsible for ensuring lawful personal playback. Unauthorized copying, cloning, or redistribution of TEAM PARTY™ software, watermarks, or artwork is strictly prohibited.`}
                     </p>
                     <p className="border-t border-[#EFE3D2] pt-3 text-xs text-stone-500 dark:border-white/10 dark:text-stone-400">
                       {isHg
-                        ? `Trademark Notice: "Poppo Live" aur usse jude sabhi platform trademarks unke respective owners ki property hain. ${agencyName} ek independent live creator agency partner ke roop me kaam karti hai.`
-                        : `Trademark Disclaimer: "Poppo Live" and related platform names or marks belong solely to their respective owners. ${agencyName} operates as an independent verified creator agency partner.`}
+                        ? `Trademark Notice: "TEAM PARTY" aur "${agencyName}" brand marks humare official portal ke hain. "Poppo Live" uske respective owners ka trademark hai.`
+                        : `Trademark Disclaimer: "TEAM PARTY" and "${agencyName}" are official brand marks of this portal. "Poppo Live" belongs solely to its respective owners.`}
                     </p>
+                  </div>
+
+                  {/* Official TEAM PARTY Copyright Watermark Stamp */}
+                  <div className="flex items-center justify-between rounded-2xl border border-[#E5D7C4] bg-[#FAF4EC]/80 px-4 py-3 text-[11px] font-bold tracking-[0.18em] text-stone-600 uppercase dark:border-white/10 dark:bg-white/[0.04] dark:text-amber-200/70">
+                    <span>© {currentYear} TEAM PARTY</span>
+                    <span>VERIFIED BRAND WATERMARK</span>
                   </div>
                 </div>
               )}

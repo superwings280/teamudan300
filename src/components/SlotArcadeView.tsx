@@ -1160,7 +1160,7 @@ export function SlotArcadeView({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[100] flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#040B1B] text-white select-none"
+      className="fixed inset-0 z-[195] flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#040B1B] text-white select-none"
     >
       {/* DEDICATED GAME LOADING SPLASH SCREEN (Asset Preload + Overview Hydration) */}
       <SlotGameLoader

@@ -10,17 +10,35 @@ export type PartyRoomMap = "royal-grid" | "imperial-circle" | "pk-duel";
 
 export interface PartyNotification {
   id: string;
-  type: "follow" | "seat_invite" | "room_live" | "system";
+  type: "follow" | "seat_invite" | "room_live" | "dm" | "system";
   fromPartyId: string;
   fromName: string;
   fromDp: string;
   fromLevel: number;
   roomId?: string;
   roomTitle?: string;
+  roomLocked?: boolean;
   seatIndex?: number;
   message: string;
   read: boolean;
   createdAtIso: string;
+}
+
+export interface PartyDirectMessage {
+  id: string;
+  conversationId: string;
+  fromPartyId: string;
+  toPartyId: string;
+  text: string;
+  createdAtIso: string;
+  read: boolean;
+}
+
+export interface PartyDmThreadSummary {
+  conversationId: string;
+  partner: PartyPublicUserCard;
+  lastMessage: PartyDirectMessage;
+  unreadCount: number;
 }
 
 export interface PartySeatInvite {
@@ -87,7 +105,10 @@ export interface PartyPublicUserCard {
   isBlacklistedByMe?: boolean;
   followersCount?: number;
   followingCount?: number;
+  friendsCount?: number;
   isFollowingByMe?: boolean;
+  followsMe?: boolean;
+  isFriendWithMe?: boolean;
 }
 
 export interface PartySeatState {
@@ -166,4 +187,5 @@ export interface PartyDatabaseSlice {
   nextIdSeq: number;
   users: PartyUserProfile[];
   rooms: StoredPartyRoomRecord[];
+  directMessages?: PartyDirectMessage[];
 }

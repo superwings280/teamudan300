@@ -723,6 +723,75 @@
   will-change: transform;
 }
 
+/* ========================================================================== */
+/* TEAM PARTY — LEVEL-TIERED ANIMATED PROFILE FRAMES (GPU COMPOSITED)         */
+/* ========================================================================== */
+
+@keyframes tpFrameSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tpFrameSpinReverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes tpFramePulse {
+  0%,
+  100% {
+    transform: scale(0.98);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes tpFrameCrownFloat {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.08);
+  }
+}
+
+.tp-frame-spin {
+  animation: tpFrameSpin 7s linear infinite;
+  will-change: transform;
+}
+
+.tp-frame-spin-fast {
+  animation: tpFrameSpin 4.4s linear infinite;
+  will-change: transform;
+}
+
+.tp-frame-spin-rev {
+  animation: tpFrameSpinReverse 9.5s linear infinite;
+  will-change: transform;
+}
+
+.tp-frame-pulse {
+  animation: tpFramePulse 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.tp-frame-crown {
+  animation: tpFrameCrownFloat 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -753,7 +822,12 @@
   .clam-pearl-aura,
   .seahorse-body,
   .seahorse-fin,
-  .starfish-pulse {
+  .starfish-pulse,
+  .tp-frame-spin,
+  .tp-frame-spin-fast,
+  .tp-frame-spin-rev,
+  .tp-frame-pulse,
+  .tp-frame-crown {
     animation: none !important;
     transition: none !important;
   }

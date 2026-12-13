@@ -9,8 +9,10 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Copyright,
   Crown,
   Edit3,
+  FileText,
   Globe,
   Heart,
   KeyRound,
@@ -18,10 +20,12 @@ import {
   Link2,
   Lock,
   LogOut,
+  MessageCircle,
   MessageSquareOff,
   Mic,
   MicOff,
   MoreVertical,
+  Music2,
   Palette,
   Plus,
   Power,
@@ -34,6 +38,8 @@ import {
   ShieldCheck,
   Smile,
   Sparkles,
+  Trash2,
+  Trophy,
   Unlock,
   Upload,
   UserCheck,
@@ -62,15 +68,20 @@ import {
   claimPartyReferralXp,
   claimPartyShareXp,
   claimPartyWatchXp,
+  clearPartyDmConversation,
+  clearPartyNotifications,
   closePartyRoomApi,
   createPartyRoom,
   fetchPartyConnections,
+  fetchPartyDmMessages,
+  fetchPartyDmThreads,
   fetchPartyMe,
   fetchPartyNotifications,
   fetchPartyUserCard,
   logoutPartySession,
   markPartyNotificationsRead,
   searchPartyUsers,
+  sendPartyDmMessage,
   togglePartyBlacklist,
   togglePartyFollow,
   updatePartyProfile,
@@ -85,10 +96,13 @@ import {
   formatRemainingRestriction,
   getCountryMeta,
   getPartyEntryBadge,
+  getPartyProfileFrame,
   isTimeRestrictionActive,
 } from "../lib/partyEngine";
 import type {
   PartyChatMessage,
+  PartyDirectMessage,
+  PartyDmThreadSummary,
   PartyGender,
   PartyNotification,
   PartyPublicUserCard,
@@ -100,10 +114,17 @@ import type {
   PartySeatState,
   PartyUserProfile,
 } from "../types/party";
+import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
-import { SLOT_PRESET_AVATARS } from "./SlotArtwork";
+import { PartyLevelRulesModal } from "./PartyLevelRulesModal";
+import { PartyMusicDeckModal } from "./PartyMusicDeckModal";
+import { PartyPmModal } from "./PartyPmModal";
+import { SlotArcadeView } from "./SlotArcadeView";
+import { SLOT_PRESET_AVATARS, SlotSymbolGraphic } from "./SlotArtwork";
 
 interface LivePartyRoomViewProps {
+  agencyName?: string;
+  balanceRefreshVersion?: number;
   initialRoomId?: string;
   initialRefPartyId?: string;
   onClose: () => void;
@@ -260,6 +281,8 @@ interface PermissionPromptState {
 }
 
 export function LivePartyRoomView({
+  agencyName = "TEAM UDAN",
+  balanceRefreshVersion = 0,
   initialRoomId = "",
   initialRefPartyId = "",
   onClose,
@@ -314,10 +337,9 @@ export function LivePartyRoomView({
   const [userFilterType, setUserFilterType] = useState<"all" | "live" | "male" | "female">("all");
   const [userCountryFilter, setUserCountryFilter] = useState<string>("ALL");
 
+  const [lobbyPage, setLobbyPage] = useState<"public" | "private">("public");
   const [roomSearchQuery, setRoomSearchQuery] = useState("");
-  const [roomFilterType, setRoomFilterType] = useState<
-    "all" | "public" | "locked" | "open_seats"
-  >("all");
+  const [roomFilterType, setRoomFilterType] = useState<"all" | "open_seats">("all");
   const [roomCountryFilter, setRoomCountryFilter] = useState<string>("ALL");
 
   // Instant On-the-Spot Permission Access Prompt Modal
@@ -328,6 +350,7 @@ export function LivePartyRoomView({
   // Active Live Room state
   const [activeRoom, setActiveRoom] = useState<PartyRoomSnapshot | null>(null);
   activeRoomIdRef.current = activeRoom?.roomId || null;
+  const [showSlotInRoom, setShowSlotInRoom] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [chatInput, setChatInput] = useState("");
   const [floatingReactions, setFloatingReactions] = useState<FloatingReaction[]>([]);
@@ -345,6 +368,24 @@ export function LivePartyRoomView({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showBlacklistModal, setShowBlacklistModal] = useState(false);
   const [showViewersModal, setShowViewersModal] = useState(false);
+  const [showLevelRulesModal, setShowLevelRulesModal] = useState(false);
+  const [showMusicDeckModal, setShowMusicDeckModal] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTabId | null>(null);
+
+  // Private Messaging (PM / Direct 1-on-1 Chat) state
+  const [showPmModal, setShowPmModal] = useState(false);
+  const [dmThreads, setDmThreads] = useState<PartyDmThreadSummary[]>([]);
+  const [dmTotalUnread, setDmTotalUnread] = useState(0);
+  const [dmLoadingThreads, setDmLoadingThreads] = useState(false);
+  const [dmActivePartner, setDmActivePartner] = useState<PartyPublicUserCard | null>(null);
+  const dmActivePartnerRef = useRef<PartyPublicUserCard | null>(null);
+  dmActivePartnerRef.current = dmActivePartner;
+  const showPmModalRef = useRef(false);
+  showPmModalRef.current = showPmModal;
+  const [dmMessages, setDmMessages] = useState<PartyDirectMessage[]>([]);
+  const [dmLoadingMessages, setDmLoadingMessages] = useState(false);
+  const [dmSending, setDmSending] = useState(false);
+
   const [pinPromptRoom, setPinPromptRoom] = useState<{ roomId: string; title: string } | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [inspectedUser, setInspectedUser] = useState<PartyPublicUserCard | null>(null);
@@ -352,8 +393,9 @@ export function LivePartyRoomView({
   const [connectionsModal, setConnectionsModal] = useState<{
     targetPartyId: string;
     targetName: string;
-    tab: "followers" | "following";
+    tab: "friends" | "followers" | "following";
     loading: boolean;
+    friends: PartyPublicUserCard[];
     followers: PartyPublicUserCard[];
     following: PartyPublicUserCard[];
     search: string;
@@ -370,6 +412,7 @@ export function LivePartyRoomView({
   const [uploadingDp, setUploadingDp] = useState(false);
 
   // Create Room Form State
+  const [roomVisibility, setRoomVisibility] = useState<"public" | "private">("public");
   const [roomTitle, setRoomTitle] = useState("");
   const [roomNotice, setRoomNotice] = useState(
     "Welcome to our Royal Vanijya Crown Party Room! Take a Crown Seat & talk live."
@@ -419,6 +462,24 @@ export function LivePartyRoomView({
     unlockRoomAudio,
     handleIncomingSignal,
     stopVoice,
+    musicPlaylist,
+    currentTrack,
+    musicPlaying,
+    musicCurrentTime,
+    musicDuration,
+    musicVolume,
+    setMusicVolume,
+    musicLoop,
+    setMusicLoop,
+    broadcastMusicToRoom,
+    setBroadcastMusicToRoom,
+    addLocalAudioFiles,
+    removeLocalAudioTrack,
+    playLocalTrack,
+    toggleMusicPlay,
+    nextLocalTrack,
+    prevLocalTrack,
+    seekLocalMusic,
   } = usePartyVoice({
     myPartyId: profile?.partyId || null,
     activeRoom,
@@ -579,6 +640,17 @@ export function LivePartyRoomView({
     }
   }, []);
 
+  const refreshDmThreads = useCallback(async () => {
+    if (!tokenRef.current) return;
+    try {
+      const res = await fetchPartyDmThreads(tokenRef.current);
+      setDmThreads(res.threads || []);
+      setDmTotalUnread(res.totalUnread || 0);
+    } catch {
+      // Ignore transient DM fetch error
+    }
+  }, []);
+
   // Load saved session & active rooms on mount
   const loadLobbyState = useCallback(async () => {
     try {
@@ -593,10 +665,13 @@ export function LivePartyRoomView({
           setShowProfileModal(true);
         }
         void refreshNotifications();
+        void refreshDmThreads();
       } else {
         setProfile(null);
         setNotifications([]);
         setUnreadNotifCount(0);
+        setDmThreads([]);
+        setDmTotalUnread(0);
         if (tokenRef.current) updateToken("");
       }
     } catch (err) {
@@ -604,7 +679,7 @@ export function LivePartyRoomView({
     } finally {
       setLoading(false);
     }
-  }, [refreshNotifications, syncProfileForm, updateToken]);
+  }, [refreshDmThreads, refreshNotifications, syncProfileForm, updateToken]);
 
   const loadLobbyStateRef = useRef(loadLobbyState);
   useEffect(() => {
@@ -685,6 +760,14 @@ export function LivePartyRoomView({
           return;
         }
 
+        if (type === "rooms_updated") {
+          const nextRooms = msg.rooms as PartyRoomSummary[] | undefined;
+          if (Array.isArray(nextRooms)) {
+            setRooms(nextRooms);
+          }
+          return;
+        }
+
         if (type === "room_joined" || type === "room_snapshot") {
           const room = msg.room as PartyRoomSnapshot;
           if (room) {
@@ -757,7 +840,82 @@ export function LivePartyRoomView({
             ]);
             setUnreadNotifCount((c) => c + 1);
             onToastRef.current(notif.message);
-            fireBrowserNotification("TEAM UDAN Party Room", notif.message);
+            fireBrowserNotification("TEAM PARTY", notif.message);
+          }
+          return;
+        }
+
+        if (type === "dm_received") {
+          const dm = msg.message as PartyDirectMessage | undefined;
+          const sender = msg.sender as PartyPublicUserCard | undefined;
+          if (dm && sender) {
+            const viewingSamePartner =
+              showPmModalRef.current &&
+              dmActivePartnerRef.current?.partyId.toLowerCase() ===
+                sender.partyId.toLowerCase();
+            if (viewingSamePartner) {
+              setDmMessages((prev) =>
+                prev.some((x) => x.id === dm.id) ? prev : [...prev, { ...dm, read: true }]
+              );
+              // Mark read on server right away
+              void fetchPartyDmMessages(sender.partyId, tokenRef.current || undefined)
+                .then((r) => setDmTotalUnread(r.totalUnread || 0))
+                .catch(() => {});
+            } else {
+              if (typeof msg.totalUnread === "number") {
+                setDmTotalUnread(msg.totalUnread);
+              } else {
+                setDmTotalUnread((c) => c + 1);
+              }
+              onToastRef.current(`💬 PM from ${sender.name}: ${dm.text.slice(0, 70)}`);
+              fireBrowserNotification(`PM from ${sender.name}`, dm.text.slice(0, 120));
+            }
+            setDmThreads((prev) => {
+              const filtered = prev.filter(
+                (t) => t.partner.partyId.toLowerCase() !== sender.partyId.toLowerCase()
+              );
+              const existing = prev.find(
+                (t) => t.partner.partyId.toLowerCase() === sender.partyId.toLowerCase()
+              );
+              const nextThread: PartyDmThreadSummary = {
+                conversationId: dm.conversationId,
+                partner: sender,
+                lastMessage: dm,
+                unreadCount: viewingSamePartner ? 0 : (existing?.unreadCount || 0) + 1,
+              };
+              return [nextThread, ...filtered];
+            });
+          }
+          return;
+        }
+
+        if (type === "dm_sent") {
+          const dm = msg.message as PartyDirectMessage | undefined;
+          const partner = msg.partner as PartyPublicUserCard | undefined;
+          if (dm && partner) {
+            if (
+              dmActivePartnerRef.current?.partyId.toLowerCase() ===
+              partner.partyId.toLowerCase()
+            ) {
+              setDmMessages((prev) => (prev.some((x) => x.id === dm.id) ? prev : [...prev, dm]));
+            }
+            setDmThreads((prev) => {
+              const filtered = prev.filter(
+                (t) => t.partner.partyId.toLowerCase() !== partner.partyId.toLowerCase()
+              );
+              const existing = prev.find(
+                (t) => t.partner.partyId.toLowerCase() === partner.partyId.toLowerCase()
+              );
+              return [
+                {
+                  conversationId: dm.conversationId,
+                  partner,
+                  lastMessage: dm,
+                  unreadCount: existing?.unreadCount || 0,
+                },
+                ...filtered,
+              ];
+            });
           }
           return;
         }
@@ -798,6 +956,7 @@ export function LivePartyRoomView({
 
         if (type === "room_closed" || type === "kicked") {
           stopVoiceRef.current();
+          setShowSlotInRoom(false);
           setActiveRoom(null);
           setShowRoomMenu(false);
           setShowInviteModal(false);
@@ -810,6 +969,7 @@ export function LivePartyRoomView({
 
         if (type === "banned") {
           stopVoiceRef.current();
+          setShowSlotInRoom(false);
           setActiveRoom(null);
           setShowRoomMenu(false);
           onToastRef.current(String(msg.reason || "Your account has been suspended."));
@@ -961,6 +1121,7 @@ export function LivePartyRoomView({
   };
 
   const handleLogout = async () => {
+    setShowSlotInRoom(false);
     if (activeRoom) {
       sendWsMessage({ type: "leave_room", roomId: activeRoom.roomId });
       stopVoice();
@@ -1038,8 +1199,10 @@ export function LivePartyRoomView({
   const handleCreateRoom = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
-    if (roomPin.trim() && !/^\d{4,8}$/.test(roomPin.trim())) {
-      onToast("PIN must be 4–8 digits (or leave empty for Public Room).");
+    const isPrivate = roomVisibility === "private";
+    const cleanPin = isPrivate ? roomPin.trim() : "";
+    if (isPrivate && !/^\d{4,8}$/.test(cleanPin)) {
+      onToast("Private Party Room requires a 4–8 digit PIN.");
       return;
     }
     // Directly prompt native Mic & Notification access right inside the user gesture if not yet granted
@@ -1056,12 +1219,13 @@ export function LivePartyRoomView({
         {
           title: roomTitle.trim() || `${profile.name}'s Royal Lounge`,
           notice: roomNotice.trim(),
-          pin: roomPin.trim() || undefined,
+          pin: isPrivate ? cleanPin : undefined,
           theme: roomTheme,
           roomMap,
         },
         tokenRef.current || undefined
       );
+      setLobbyPage(isPrivate ? "private" : "public");
       setShowCreateModal(false);
       setRoomPin("");
       onToast(res.message);
@@ -1111,6 +1275,7 @@ export function LivePartyRoomView({
   const handleLeaveRoom = () => {
     sendWsMessage({ type: "leave_room", roomId: activeRoom?.roomId });
     stopVoice();
+    setShowSlotInRoom(false);
     setActiveRoom(null);
     setShowRoomMenu(false);
     setShowInviteModal(false);
@@ -1123,11 +1288,13 @@ export function LivePartyRoomView({
   };
 
   // Guaranteed Room Close: fires BOTH live WebSocket close AND authoritative REST close
+  // Immediately closes room across Public & Private lobbies for ALL users in real time!
   const handleEndRoom = async () => {
     if (!activeRoom || closingRoom) return;
     const targetRoomId = activeRoom.roomId;
     setClosingRoom(true);
     setShowRoomMenu(false);
+    setShowSlotInRoom(false);
     try {
       sendWsMessage({ type: "host_close_room", roomId: targetRoomId });
       const res = await closePartyRoomApi(targetRoomId, tokenRef.current || undefined);
@@ -1139,7 +1306,7 @@ export function LivePartyRoomView({
       setShowViewersModal(false);
       setInspectedUser(null);
       setInspectedSeat(null);
-      onToast(res.message || "Party Room closed.");
+      onToast(res.message || "Party Room closed everywhere.");
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Could not close Party Room");
     } finally {
@@ -1184,20 +1351,27 @@ export function LivePartyRoomView({
       );
       setConnectionsModal((prev) => {
         if (!prev) return prev;
+        const updatedCard = res.targetUser;
         const patchList = (list: PartyPublicUserCard[]) =>
           list.map((item) =>
-            item.partyId === targetPartyId
-              ? {
-                  ...item,
-                  isFollowingByMe: !currentlyFollowing,
-                  followersCount: res.targetUser.followersCount,
-                }
-              : item
+            item.partyId === targetPartyId ? { ...item, ...updatedCard } : item
           );
+        const nextFollowers = patchList(prev.followers);
+        const nextFollowing = currentlyFollowing
+          ? prev.following.filter((item) => item.partyId !== targetPartyId)
+          : prev.following.some((item) => item.partyId === targetPartyId)
+            ? patchList(prev.following)
+            : [updatedCard, ...prev.following];
+        const nextFriends = updatedCard.isFriendWithMe
+          ? prev.friends.some((item) => item.partyId === targetPartyId)
+            ? patchList(prev.friends)
+            : [updatedCard, ...prev.friends]
+          : prev.friends.filter((item) => item.partyId !== targetPartyId);
         return {
           ...prev,
-          followers: patchList(prev.followers),
-          following: patchList(prev.following),
+          friends: nextFriends,
+          followers: nextFollowers,
+          following: nextFollowing,
         };
       });
       onToast(res.message);
@@ -1393,13 +1567,32 @@ export function LivePartyRoomView({
     [activeRoom, amIHost, amIRoomAdmin, myLevelMeta.level, profile]
   );
 
+  const myFriendsCount = useMemo(() => {
+    if (!profile) return 0;
+    const followers = Array.isArray(profile.followers) ? profile.followers : [];
+    const followingSet = new Set(
+      (Array.isArray(profile.following) ? profile.following : []).map((id) => id.toLowerCase())
+    );
+    return followers.filter((id) => followingSet.has(id.toLowerCase())).length;
+  }, [profile]);
+
   const handleOpenConnections = useCallback(
-    async (targetPartyId: string, targetName: string, tab: "followers" | "following") => {
+    async (
+      targetPartyId: string,
+      targetName: string,
+      tab: "friends" | "followers" | "following"
+    ) => {
+      // STRICT PRIVACY: Users can ONLY open their own Friends / Followers / Following list!
+      if (!profile || targetPartyId.toLowerCase() !== profile.partyId.toLowerCase()) {
+        onToastRef.current("Other users' Followers, Following & Friends lists are private.");
+        return;
+      }
       setConnectionsModal({
         targetPartyId,
         targetName,
         tab,
         loading: true,
+        friends: [],
         followers: [],
         following: [],
         search: "",
@@ -1411,6 +1604,7 @@ export function LivePartyRoomView({
             ? {
                 ...prev,
                 loading: false,
+                friends: res.friends || [],
                 followers: res.followers || [],
                 following: res.following || [],
               }
@@ -1418,12 +1612,12 @@ export function LivePartyRoomView({
         );
       } catch (err) {
         onToastRef.current(
-          err instanceof Error ? err.message : "Could not load followers/following list"
+          err instanceof Error ? err.message : "Could not load your social list"
         );
-        setConnectionsModal((prev) => (prev ? { ...prev, loading: false } : null));
+        setConnectionsModal(null);
       }
     },
-    []
+    [profile]
   );
 
   const handleToggleLockAllSeats = useCallback(
@@ -1476,6 +1670,121 @@ export function LivePartyRoomView({
     [activeRoom, amIHost, sendWsMessage]
   );
 
+  const handleClearNotifications = useCallback(async (notificationId?: string) => {
+    try {
+      const res = await clearPartyNotifications(notificationId, tokenRef.current || undefined);
+      setNotifications(res.notifications || []);
+      setUnreadNotifCount(res.unreadCount || 0);
+      if (!notificationId) {
+        onToastRef.current("All notifications cleared.");
+      }
+    } catch (err) {
+      onToastRef.current(
+        err instanceof Error ? err.message : "Could not clear notifications"
+      );
+    }
+  }, []);
+
+  const handleOpenPmInbox = useCallback(async () => {
+    setShowPmModal(true);
+    setDmActivePartner(null);
+    setDmLoadingThreads(true);
+    try {
+      const res = await fetchPartyDmThreads(tokenRef.current || undefined);
+      setDmThreads(res.threads || []);
+      setDmTotalUnread(res.totalUnread || 0);
+    } catch (err) {
+      onToastRef.current(
+        err instanceof Error ? err.message : "Could not load private messages"
+      );
+    } finally {
+      setDmLoadingThreads(false);
+    }
+  }, []);
+
+  const handleOpenPmWithUser = useCallback(
+    async (partnerPartyId: string, previewCard?: PartyPublicUserCard) => {
+      if (!profile || partnerPartyId.toLowerCase() === profile.partyId.toLowerCase()) {
+        return;
+      }
+      setShowPmModal(true);
+      if (previewCard) {
+        setDmActivePartner(previewCard);
+      }
+      setDmLoadingMessages(true);
+      try {
+        const res = await fetchPartyDmMessages(partnerPartyId, tokenRef.current || undefined);
+        setDmActivePartner(res.partner);
+        setDmMessages(res.messages || []);
+        setDmTotalUnread(res.totalUnread || 0);
+        setDmThreads((prev) =>
+          prev.map((t) =>
+            t.partner.partyId.toLowerCase() === res.partner.partyId.toLowerCase()
+              ? { ...t, unreadCount: 0 }
+              : t
+          )
+        );
+      } catch (err) {
+        onToastRef.current(
+          err instanceof Error ? err.message : "Could not open private chat"
+        );
+        setDmActivePartner(null);
+      } finally {
+        setDmLoadingMessages(false);
+      }
+    },
+    [profile]
+  );
+
+  const handleSendPm = useCallback(
+    async (toPartyId: string, text: string): Promise<boolean> => {
+      setDmSending(true);
+      try {
+        const res = await sendPartyDmMessage(toPartyId, text, tokenRef.current || undefined);
+        if (res.message) {
+          setDmMessages((prev) =>
+            prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+          );
+          setDmThreads((prev) => {
+            const filtered = prev.filter(
+              (t) => t.partner.partyId.toLowerCase() !== res.partner.partyId.toLowerCase()
+            );
+            return [
+              {
+                conversationId: res.message.conversationId,
+                partner: res.partner,
+                lastMessage: res.message,
+                unreadCount: 0,
+              },
+              ...filtered,
+            ];
+          });
+        }
+        return true;
+      } catch (err) {
+        onToastRef.current(err instanceof Error ? err.message : "Failed to send PM");
+        return false;
+      } finally {
+        setDmSending(false);
+      }
+    },
+    []
+  );
+
+  const handleClearPm = useCallback(async (partnerPartyId: string) => {
+    try {
+      const res = await clearPartyDmConversation(partnerPartyId, tokenRef.current || undefined);
+      setDmMessages([]);
+      setDmTotalUnread(res.totalUnread || 0);
+      setDmThreads((prev) =>
+        prev.filter((t) => t.partner.partyId.toLowerCase() !== partnerPartyId.toLowerCase())
+      );
+      onToastRef.current("Private chat cleared.");
+    } catch (err) {
+      onToastRef.current(err instanceof Error ? err.message : "Could not clear chat");
+    }
+  }, []);
+
   const unseatedViewers = useMemo(() => {
     if (!activeRoom) return [];
     const seatedSet = new Set(
@@ -1496,11 +1805,13 @@ export function LivePartyRoomView({
     });
   }, [searchResults, userCountryFilter, userFilterType]);
 
+  const publicRooms = useMemo(() => rooms.filter((r) => !r.isLocked), [rooms]);
+  const privateRooms = useMemo(() => rooms.filter((r) => r.isLocked), [rooms]);
+
   const filteredRooms = useMemo(() => {
+    const source = lobbyPage === "public" ? publicRooms : privateRooms;
     const q = roomSearchQuery.trim().toLowerCase();
-    return rooms.filter((r) => {
-      if (roomFilterType === "public" && r.isLocked) return false;
-      if (roomFilterType === "locked" && !r.isLocked) return false;
+    return source.filter((r) => {
       if (roomFilterType === "open_seats" && r.seatedCount >= 9) return false;
       if (roomCountryFilter !== "ALL" && r.hostCountry !== roomCountryFilter) return false;
       if (q) {
@@ -1509,7 +1820,7 @@ export function LivePartyRoomView({
       }
       return true;
     });
-  }, [roomCountryFilter, roomFilterType, roomSearchQuery, rooms]);
+  }, [lobbyPage, privateRooms, publicRooms, roomCountryFilter, roomFilterType, roomSearchQuery]);
 
   // Direct user-gesture Mic Unmute + Instant Browser Permission Request
   const handleToggleMyMic = async () => {
@@ -1695,16 +2006,9 @@ export function LivePartyRoomView({
               <PartyAvatar
                 dp={occ.dp}
                 name={occ.name}
+                level={occ.level}
+                showFrame
                 size={isHostThrone ? (compact ? "md" : "lg") : compact ? "sm" : "md"}
-                className={
-                  isHostThrone
-                    ? "border-[2.5px] border-[#FDE047] shadow-[0_0_22px_rgba(245,158,11,0.55)]"
-                    : isOccAdmin
-                      ? "border-[2px] border-cyan-300 shadow-[0_0_14px_rgba(56,189,248,0.45)]"
-                      : isMe
-                        ? "border-[#FDE047]"
-                        : "border-[#E2B257]/80"
-                }
               />
             ) : (
               <div
@@ -1894,6 +2198,21 @@ export function LivePartyRoomView({
                 <span className="font-mono-tabular">{activeRoom.viewerCount}</span>
               </button>
 
+              {/* Private Messages (PM) Inbox Button */}
+              <button
+                type="button"
+                onClick={() => void handleOpenPmInbox()}
+                className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-black/45 text-amber-100 hover:bg-white/10"
+                title="Private Messages (PM)"
+              >
+                <MessageCircle className="h-4 w-4 text-sky-300" />
+                {dmTotalUnread > 0 && (
+                  <span className="font-mono-tabular absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
+                    {dmTotalUnread > 9 ? "9+" : dmTotalUnread}
+                  </span>
+                )}
+              </button>
+
               {/* Notification Bell */}
               <button
                 type="button"
@@ -1912,6 +2231,22 @@ export function LivePartyRoomView({
                   </span>
                 )}
               </button>
+
+              {/* Direct 1-Tap Host Close Room Button */}
+              {amIHost && (
+                <button
+                  type="button"
+                  disabled={closingRoom}
+                  onClick={() => void handleEndRoom()}
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-rose-400/50 bg-rose-700/85 px-2.5 text-[11px] font-extrabold text-white shadow-sm hover:bg-rose-600 disabled:opacity-60"
+                  title="Close Party Room Everywhere"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">
+                    {closingRoom ? "Closing..." : "Close Room"}
+                  </span>
+                </button>
+              )}
 
               {/* 3-DOT ROOM MENU BUTTON */}
               <div className="relative">
@@ -1962,13 +2297,81 @@ export function LivePartyRoomView({
                               {profile.xp.toLocaleString("en-IN")} /{" "}
                               {myLevelMeta.nextLevelXp.toLocaleString("en-IN")} XP
                             </span>
-                            <span>
-                              Watch +{PARTY_XP_REWARDS.WATCH_PER_MINUTE}/m
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowRoomMenu(false);
+                                setShowLevelRulesModal(true);
+                              }}
+                              className="font-extrabold text-[#FDE047] hover:underline"
+                            >
+                              Level Rules →
+                            </button>
                           </div>
                         </div>
 
                         <div className="mt-2 space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              setShowMusicDeckModal(true);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Music2 className="h-4 w-4 text-emerald-300" />
+                              <span>Phone Music &amp; Audio</span>
+                            </span>
+                            {musicPlaying && (
+                              <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-300 uppercase">
+                                Live
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              void handleOpenPmInbox();
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <MessageCircle className="h-4 w-4 text-sky-300" />
+                              <span>Private Messages (PM)</span>
+                            </span>
+                            {dmTotalUnread > 0 && (
+                              <span className="font-mono-tabular rounded-full bg-rose-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                                {dmTotalUnread}
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              setShowLevelRulesModal(true);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                          >
+                            <Trophy className="h-4 w-4 text-[#FDE047]" />
+                            <span>Level Rules, Badges &amp; Frames</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              setLegalModalTab("privacy");
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                          >
+                            <FileText className="h-4 w-4 text-amber-300" />
+                            <span>Privacy Policy &amp; Copyright</span>
+                          </button>
                           {amIHost && (
                             <>
                               <button
@@ -2023,11 +2426,40 @@ export function LivePartyRoomView({
 
                           <button
                             type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              unlockRoomAudio();
+                              setShowSlotInRoom(true);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#8E1E3B]/75 to-[#C8923E]/55 px-3 py-2 text-left text-xs font-extrabold text-[#FEF08A] hover:brightness-110"
+                          >
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                              <SlotSymbolGraphic symbol="crown" size="sm" />
+                            </span>
+                            <span>Play 3D Royal Slot (Live Voice)</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => void handleShareActiveRoom()}
                             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
                           >
                             <Share2 className="h-4 w-4 text-[#FDE047]" />
                             <span>Share Invite Link (+{PARTY_XP_REWARDS.SHARE_ROOM} XP)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              void handleOpenConnections(profile.partyId, profile.name, "friends");
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                          >
+                            <Users className="h-4 w-4 text-[#FDE047]" />
+                            <span>
+                              My Friends &amp; Followers ({myFriendsCount} Friends)
+                            </span>
                           </button>
 
                           <button
@@ -2323,6 +2755,16 @@ export function LivePartyRoomView({
                   <span>Allow Microphone Now</span>
                 </button>
               )}
+
+              {/* Subtle TEAM PARTY Stage Watermark */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none mt-1.5 flex items-center gap-1.5 text-[9px] font-bold tracking-[0.22em] text-[#FDE68A]/45 uppercase select-none"
+              >
+                <span>© TEAM PARTY</span>
+                <span>·</span>
+                <span>LIVE AUDIO STAGE</span>
+              </div>
             </div>
 
             {/* TRANSLUCENT LIVE CHAT STREAM (Clean, Floating, No Bottom Level Bar Clutter!) */}
@@ -2510,6 +2952,46 @@ export function LivePartyRoomView({
                 )}
               </button>
 
+              {/* Phone Storage Music & Song Player Trigger */}
+              <button
+                type="button"
+                onClick={() => {
+                  unlockRoomAudio();
+                  setShowMusicDeckModal(true);
+                }}
+                className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                  musicPlaying
+                    ? "border-emerald-400/70 bg-emerald-600/35 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.45)]"
+                    : "border-white/15 bg-white/10 text-amber-100 hover:bg-white/20"
+                }`}
+                title={
+                  currentTrack && musicPlaying
+                    ? `Playing: ${currentTrack.name}`
+                    : "Play Downloaded Audio / Song from Phone Storage"
+                }
+              >
+                <Music2 className="h-4 w-4" />
+                {musicPlaying && (
+                  <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400" />
+                )}
+              </button>
+
+              {/* Play 3D Royal Slot While Staying Live in Party Room! */}
+              <button
+                type="button"
+                onClick={() => {
+                  unlockRoomAudio();
+                  setShowSlotInRoom(true);
+                }}
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#FDE047]/65 bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-2.5 text-xs font-extrabold whitespace-nowrap text-[#FFFDF8] shadow-md transition-transform hover:brightness-110 active:scale-95"
+                title="Play 3D Royal Slot while talking live in Party Room"
+              >
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#FFF9EB]/95 p-0.5">
+                  <SlotSymbolGraphic symbol="crown" size="sm" />
+                </span>
+                <span className="hidden sm:inline">3D Slot</span>
+              </button>
+
               {/* Invite Audience / Share Link Button */}
               <button
                 type="button"
@@ -2568,13 +3050,27 @@ export function LivePartyRoomView({
               <div className="flex items-center gap-2">
                 <Crown className="h-5 w-5 text-[#FDE047]" />
                 <span className="font-display text-base font-extrabold tracking-tight text-white sm:text-lg whitespace-nowrap">
-                  TEAM UDAN Party Room
+                  TEAM PARTY
                 </span>
               </div>
             </div>
 
             {profile && (
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPmInbox()}
+                  className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-amber-100 hover:bg-white/15"
+                  title="Private Messages (PM)"
+                >
+                  <MessageCircle className="h-4 w-4 text-sky-300" />
+                  {dmTotalUnread > 0 && (
+                    <span className="font-mono-tabular absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
+                      {dmTotalUnread > 9 ? "9+" : dmTotalUnread}
+                    </span>
+                  )}
+                </button>
+
                 <button
                   type="button"
                   onClick={() => void handleOpenNotifications()}
@@ -2730,14 +3226,15 @@ export function LivePartyRoomView({
               ) : (
                 /* AUTHENTICATED PARTY LOBBY */
                 <div className="space-y-6">
-                  {/* Luxury Tier-Matched My Profile Showcase Card */}
+                  {/* Luxury Tier-Matched My Profile Showcase Card (Clean Top Banner — Zero Text Crossing DP!) */}
                   {(() => {
                     const palette = getProfileCardPalette(myLevelMeta.level);
+                    const myFrame = getPartyProfileFrame(myLevelMeta.level);
                     return (
                       <div
                         className={`relative overflow-hidden rounded-3xl border ${palette.cardBorder} bg-gradient-to-br from-[#230B15]/95 via-[#180810]/95 to-[#12060B]/95 ${palette.glowShadow} backdrop-blur-md`}
                       >
-                        {/* Metallic Royal Tier Banner Strip */}
+                        {/* Clean Visual Metallic Banner Strip — Zero Overlapping Text */}
                         <div
                           className={`relative h-16 bg-gradient-to-r ${palette.bannerGradient} px-5 sm:h-20`}
                         >
@@ -2749,12 +3246,15 @@ export function LivePartyRoomView({
                             aria-hidden="true"
                             className="pointer-events-none absolute top-2 right-5 h-14 w-14 text-white/12 sm:h-16 sm:w-16"
                           />
-                          <div className="relative z-10 flex h-full items-center justify-between">
-                            <span
-                              className={`text-[11px] font-extrabold tracking-[0.16em] uppercase ${palette.accentText}`}
+                          <div className="relative z-10 flex h-full items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowLevelRulesModal(true)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#FDE047]/45 bg-black/35 px-3 py-1.5 text-[11px] font-extrabold text-[#FDE68A] backdrop-blur-sm transition-colors hover:bg-black/55"
                             >
-                              {palette.tierName} · {myLevelMeta.tierTitle}
-                            </span>
+                              <Trophy className="h-3.5 w-3.5 text-[#FDE047]" />
+                              <span>Level Rules</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() =>
@@ -2777,28 +3277,30 @@ export function LivePartyRoomView({
                                   ),
                                   followersCount: profile.followers?.length || 0,
                                   followingCount: profile.following?.length || 0,
+                                  friendsCount: myFriendsCount,
                                 })
                               }
                               className="rounded-xl border border-white/25 bg-black/30 px-3 py-1.5 text-[11px] font-extrabold text-white backdrop-blur-sm transition-colors hover:bg-black/50"
                             >
-                              Preview My Card
+                              Preview Card
                             </button>
                           </div>
                         </div>
 
-                        <div className="-mt-9 px-5 pb-5 sm:-mt-10 sm:px-6 sm:pb-6">
+                        <div className="-mt-10 px-5 pb-5 sm:-mt-11 sm:px-6 sm:pb-6">
                           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-end">
-                            {/* Left: Avatar + Name + Meta + XP */}
+                            {/* Left: Animated Level-Framed Avatar + Name + Meta + XP */}
                             <div className="flex flex-col gap-4 sm:flex-row sm:items-end lg:col-span-7">
                               <div className="relative w-fit shrink-0">
                                 <PartyAvatar
                                   dp={profile.dp}
                                   name={profile.name}
+                                  level={myLevelMeta.level}
+                                  showFrame
                                   size="xl"
-                                  className={`border-[3px] ${palette.avatarRing} shadow-2xl`}
                                 />
                                 {myAge !== null && (
-                                  <span className="font-mono-tabular absolute -right-1 -bottom-1 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-md">
+                                  <span className="font-mono-tabular absolute right-0 bottom-0 z-20 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-md">
                                     {profile.gender === "female"
                                       ? "♀"
                                       : profile.gender === "male"
@@ -2833,6 +3335,13 @@ export function LivePartyRoomView({
                                   <span>
                                     {getCountryMeta(profile.country).flag} {profile.country}
                                   </span>
+                                  <span className="text-white/30">·</span>
+                                  <span
+                                    className="text-[11px] font-bold"
+                                    style={{ color: myFrame.secondaryHex }}
+                                  >
+                                    {myFrame.name}
+                                  </span>
                                 </div>
 
                                 {/* Metallic XP Progress Gauge */}
@@ -2856,9 +3365,27 @@ export function LivePartyRoomView({
                               </div>
                             </div>
 
-                            {/* Right: 3-Column Tabular Stats Strip + Quick Actions */}
+                            {/* Right: 4-Column Tabular Stats Strip (Friends · Followers · Following · Watch Time) + Quick Actions */}
                             <div className="space-y-3 lg:col-span-5">
-                              <div className="grid grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/10 bg-black/35 py-2 text-center">
+                              <div className="grid grid-cols-4 divide-x divide-white/10 rounded-2xl border border-white/10 bg-black/35 py-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenConnections(
+                                      profile.partyId,
+                                      profile.name,
+                                      "friends"
+                                    )
+                                  }
+                                  className="rounded-l-2xl px-1.5 py-0.5 transition-colors hover:bg-white/10"
+                                >
+                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
+                                    {myFriendsCount.toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/85 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
+                                    Friends
+                                  </p>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2868,12 +3395,12 @@ export function LivePartyRoomView({
                                       "followers"
                                     )
                                   }
-                                  className="rounded-l-2xl px-2 py-0.5 transition-colors hover:bg-white/10"
+                                  className="px-1.5 py-0.5 transition-colors hover:bg-white/10"
                                 >
                                   <p className="font-mono-tabular text-base font-extrabold text-white">
                                     {(profile.followers?.length ?? 0).toLocaleString("en-IN")}
                                   </p>
-                                  <p className="text-[10px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2">
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
                                     Followers
                                   </p>
                                 </button>
@@ -2886,21 +3413,21 @@ export function LivePartyRoomView({
                                       "following"
                                     )
                                   }
-                                  className="px-2 py-0.5 transition-colors hover:bg-white/10"
+                                  className="px-1.5 py-0.5 transition-colors hover:bg-white/10"
                                 >
                                   <p className="font-mono-tabular text-base font-extrabold text-white">
                                     {(profile.following?.length ?? 0).toLocaleString("en-IN")}
                                   </p>
-                                  <p className="text-[10px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2">
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
                                     Following
                                   </p>
                                 </button>
-                                <div className="px-2 py-0.5">
-                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
+                                <div className="px-1.5 py-0.5">
+                                  <p className="font-mono-tabular text-base font-extrabold text-emerald-300">
                                     {formatWatchDuration(profile.watchMinutesTotal)}
                                   </p>
-                                  <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
-                                    Watch Time
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/70 uppercase sm:text-[10px]">
+                                    Watch
                                   </p>
                                 </div>
                               </div>
@@ -2912,7 +3439,7 @@ export function LivePartyRoomView({
                                   className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-bold text-amber-100 hover:bg-white/15 sm:flex-none"
                                 >
                                   <Edit3 className="h-3.5 w-3.5" />
-                                  <span>Edit</span>
+                                  <span>Profile</span>
                                 </button>
 
                                 <button
@@ -2926,7 +3453,10 @@ export function LivePartyRoomView({
 
                                 <button
                                   type="button"
-                                  onClick={() => setShowCreateModal(true)}
+                                  onClick={() => {
+                                    setRoomVisibility(lobbyPage);
+                                    setShowCreateModal(true);
+                                  }}
                                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9F1239] via-[#B42A4E] to-[#C8923E] px-5 text-xs font-extrabold text-white shadow-lg hover:brightness-110 sm:w-auto sm:flex-1"
                                 >
                                   <Crown className="h-4 w-4 text-[#FDE047]" />
@@ -3081,21 +3611,108 @@ export function LivePartyRoomView({
                     )}
                   </div>
 
-                  {/* Active Public & PIN-Locked Party Rooms Grid + Search & Filter Bar */}
+                  {/* DEDICATED PUBLIC vs PRIVATE PARTY ROOM PAGES */}
                   <div>
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-display text-lg font-extrabold text-white">
-                        Live Party Rooms ({filteredRooms.length}
-                        {filteredRooms.length !== rooms.length ? ` / ${rooms.length}` : ""})
-                      </h3>
+                    {/* Clean 2-Page Switcher */}
+                    <div className="mb-4 grid grid-cols-2 gap-2.5 rounded-2xl border border-[#E2B257]/35 bg-[#1B0A12]/90 p-1.5 backdrop-blur-md">
                       <button
                         type="button"
-                        onClick={() => void loadLobbyState()}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/6 px-3 text-xs font-bold text-amber-200 hover:bg-white/12 hover:text-white"
+                        onClick={() => {
+                          setLobbyPage("public");
+                          setRoomFilterType("all");
+                        }}
+                        className={`flex items-center justify-center gap-2 rounded-xl px-3 py-3 text-xs font-extrabold transition-all sm:text-sm ${
+                          lobbyPage === "public"
+                            ? "bg-gradient-to-r from-[#9F1239] via-[#B42A4E] to-[#C8923E] text-white shadow-lg"
+                            : "text-amber-100/75 hover:bg-white/8 hover:text-white"
+                        }`}
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        <span>Refresh</span>
+                        <Globe className="h-4 w-4 text-[#FDE047]" />
+                        <span>Public Party Rooms</span>
+                        <span className="font-mono-tabular rounded-lg bg-black/35 px-2 py-0.5 text-[11px] font-extrabold text-[#FDE047]">
+                          {publicRooms.length}
+                        </span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLobbyPage("private");
+                          setRoomFilterType("all");
+                        }}
+                        className={`flex items-center justify-center gap-2 rounded-xl px-3 py-3 text-xs font-extrabold transition-all sm:text-sm ${
+                          lobbyPage === "private"
+                            ? "bg-gradient-to-r from-[#4C1D95] via-[#7E22CE] to-[#C8923E] text-white shadow-lg"
+                            : "text-amber-100/75 hover:bg-white/8 hover:text-white"
+                        }`}
+                      >
+                        <Lock className="h-4 w-4 text-[#FDE047]" />
+                        <span>Private Party Rooms</span>
+                        <span className="font-mono-tabular rounded-lg bg-black/35 px-2 py-0.5 text-[11px] font-extrabold text-[#FDE047]">
+                          {privateRooms.length}
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Active Page Header & Dedicated CTA */}
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-display flex items-center gap-2 text-lg font-extrabold text-white">
+                          {lobbyPage === "public" ? (
+                            <>
+                              <Globe className="h-5 w-5 text-emerald-300" />
+                              <span>
+                                Public Party Rooms ({filteredRooms.length}
+                                {filteredRooms.length !== publicRooms.length
+                                  ? ` / ${publicRooms.length}`
+                                  : ""}
+                                )
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="h-5 w-5 text-[#FDE047]" />
+                              <span>
+                                Private PIN Rooms ({filteredRooms.length}
+                                {filteredRooms.length !== privateRooms.length
+                                  ? ` / ${privateRooms.length}`
+                                  : ""}
+                                )
+                              </span>
+                            </>
+                          )}
+                        </h3>
+                        <p className="text-xs text-amber-100/70">
+                          {lobbyPage === "public"
+                            ? "Open live audio rooms anyone can join — play 3D Slot live inside any room."
+                            : "PIN-protected private rooms — enter the Host PIN to join."}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoomVisibility(lobbyPage);
+                            setShowCreateModal(true);
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-3 text-xs font-extrabold text-[#1E0B0E] shadow-sm hover:brightness-105"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>
+                            {lobbyPage === "public" ? "New Public Room" : "New Private Room"}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void loadLobbyState()}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/6 px-3 text-xs font-bold text-amber-200 hover:bg-white/12 hover:text-white"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Refresh</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Interactive Room Search & Filter Controls */}
@@ -3106,7 +3723,11 @@ export function LivePartyRoomView({
                           type="text"
                           value={roomSearchQuery}
                           onChange={(e) => setRoomSearchQuery(e.target.value)}
-                          placeholder="Filter live rooms by title, host name, Party ID, or country..."
+                          placeholder={
+                            lobbyPage === "public"
+                              ? "Search public rooms by title, host name, Party ID, or country..."
+                              : "Search private PIN rooms by title, host name, Party ID..."
+                          }
                           className="h-10 w-full rounded-xl border border-white/15 bg-black/40 pr-9 pl-10 text-xs text-white placeholder:text-white/45 focus:border-[#E2B257] focus:outline-none sm:text-sm"
                         />
                         {roomSearchQuery && (
@@ -3124,9 +3745,7 @@ export function LivePartyRoomView({
                       <div className="flex flex-wrap items-center gap-1.5">
                         {(
                           [
-                            { id: "all", label: "All Rooms" },
-                            { id: "public", label: "Public" },
-                            { id: "locked", label: "PIN Locked" },
+                            { id: "all", label: lobbyPage === "public" ? "All Public" : "All Private" },
                             { id: "open_seats", label: "Open Seats" },
                           ] as const
                         ).map((tab) => (
@@ -3160,33 +3779,47 @@ export function LivePartyRoomView({
                       </div>
                     </div>
 
-                    {rooms.length === 0 ? (
+                    {(lobbyPage === "public" ? publicRooms.length : privateRooms.length) === 0 ? (
                       <div className="rounded-3xl border border-[#E2B257]/30 bg-[#1B0A12]/80 px-6 py-12 text-center">
-                        <Crown className="mx-auto h-10 w-10 text-[#E2B257]/70" />
+                        {lobbyPage === "public" ? (
+                          <Crown className="mx-auto h-10 w-10 text-[#E2B257]/70" />
+                        ) : (
+                          <Lock className="mx-auto h-10 w-10 text-[#FDE047]/75" />
+                        )}
                         <h4 className="font-display mt-3 text-base font-extrabold text-white">
-                          No Live Party Rooms Open Right Now
+                          {lobbyPage === "public"
+                            ? "No Public Party Rooms Live Right Now"
+                            : "No Private PIN Rooms Live Right Now"}
                         </h4>
                         <p className="mx-auto mt-1 max-w-md text-xs text-amber-100/75">
-                          Be the first host! Open a Public or PIN-Locked Royal Vanijya Crown Room,
-                          invite creators on Crown Seats, and start talking live.
+                          {lobbyPage === "public"
+                            ? "Be the first host! Open a Public Royal Crown Room — your followers get notified instantly & everyone can play 3D Slot live inside."
+                            : "Create a PIN-locked Private Party Room for your VIP squad or agency meeting."}
                         </p>
                         <button
                           type="button"
-                          onClick={() => setShowCreateModal(true)}
+                          onClick={() => {
+                            setRoomVisibility(lobbyPage);
+                            setShowCreateModal(true);
+                          }}
                           className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-[#9F1239] to-[#C8923E] px-6 text-xs font-extrabold text-white shadow-lg"
                         >
                           <Plus className="h-4 w-4" />
-                          <span>Create Your Party Room</span>
+                          <span>
+                            {lobbyPage === "public"
+                              ? "Open Public Party Room"
+                              : "Create Private PIN Room"}
+                          </span>
                         </button>
                       </div>
                     ) : filteredRooms.length === 0 ? (
                       <div className="rounded-3xl border border-[#E2B257]/30 bg-[#1B0A12]/80 px-6 py-10 text-center">
                         <Search className="mx-auto h-8 w-8 text-[#E2B257]/70" />
                         <h4 className="font-display mt-2.5 text-base font-extrabold text-white">
-                          No Party Rooms Match Your Filter
+                          No {lobbyPage === "public" ? "Public" : "Private"} Rooms Match Your Filter
                         </h4>
                         <p className="mx-auto mt-1 max-w-md text-xs text-amber-100/75">
-                          Try clearing your room search or switching back to All Rooms.
+                          Try clearing your room search or country filter.
                         </p>
                         <button
                           type="button"
@@ -3257,6 +3890,44 @@ export function LivePartyRoomView({
                       </div>
                     )}
                   </div>
+
+                  {/* Official TEAM PARTY Copyright Watermark & Legal Footer */}
+                  <footer className="mt-8 flex flex-col items-center justify-between gap-3 rounded-2xl border border-[#E2B257]/25 bg-black/40 px-4 py-4 text-center backdrop-blur-md sm:flex-row sm:text-left">
+                    <div className="flex items-center gap-2 text-xs font-extrabold tracking-[0.14em] text-[#FDE68A]/85 uppercase">
+                      <Copyright className="h-4 w-4 text-[#FDE047]" />
+                      <span>© 2026 TEAM PARTY · All Rights Reserved</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowLevelRulesModal(true)}
+                        className="rounded-lg border border-white/12 bg-white/6 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-white/12"
+                      >
+                        Level Rules
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab("privacy")}
+                        className="rounded-lg border border-white/12 bg-white/6 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-white/12"
+                      >
+                        Privacy Policy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab("terms")}
+                        className="rounded-lg border border-white/12 bg-white/6 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-white/12"
+                      >
+                        Terms &amp; Rules
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab("copyright")}
+                        className="rounded-lg border border-white/12 bg-white/6 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-white/12"
+                      >
+                        Copyright
+                      </button>
+                    </div>
+                  </footer>
                 </div>
               )}
             </div>
@@ -3301,6 +3972,63 @@ export function LivePartyRoomView({
                   </button>
                 )}
               </div>
+
+              {/* My Private Social Circle Directly Inside Profile (Friends · Followers · Following) */}
+              {profile.profileCompleted && (
+                <div className="mt-4 rounded-2xl border border-[#E2B257]/35 bg-black/40 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#FDE68A]">
+                      <Users className="h-3.5 w-3.5 text-[#FDE047]" />
+                      <span>My Social Circle</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-200/70">
+                      <Lock className="h-3 w-3" />
+                      <span>Private · Only You</span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowProfileModal(false);
+                        void handleOpenConnections(profile.partyId, profile.name, "friends");
+                      }}
+                      className="rounded-xl border border-[#FDE047]/35 bg-[#C8923E]/15 px-2 py-2 text-center transition-colors hover:bg-[#C8923E]/30"
+                    >
+                      <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
+                        {myFriendsCount.toLocaleString("en-IN")}
+                      </p>
+                      <p className="text-[10px] font-extrabold text-amber-100">Friends</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowProfileModal(false);
+                        void handleOpenConnections(profile.partyId, profile.name, "followers");
+                      }}
+                      className="rounded-xl border border-white/12 bg-white/6 px-2 py-2 text-center transition-colors hover:bg-white/14"
+                    >
+                      <p className="font-mono-tabular text-base font-extrabold text-white">
+                        {(profile.followers?.length ?? 0).toLocaleString("en-IN")}
+                      </p>
+                      <p className="text-[10px] font-extrabold text-amber-100/85">Followers</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowProfileModal(false);
+                        void handleOpenConnections(profile.partyId, profile.name, "following");
+                      }}
+                      className="rounded-xl border border-white/12 bg-white/6 px-2 py-2 text-center transition-colors hover:bg-white/14"
+                    >
+                      <p className="font-mono-tabular text-base font-extrabold text-white">
+                        {(profile.following?.length ?? 0).toLocaleString("en-IN")}
+                      </p>
+                      <p className="text-[10px] font-extrabold text-amber-100/85">Following</p>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Avatar Preview + Upload + Presets */}
               <div className="mt-4 flex items-center gap-4">
@@ -3561,25 +4289,63 @@ export function LivePartyRoomView({
                   </div>
                 </div>
 
+                {/* Explicit Room Type Selector: Public vs Private PIN Room */}
                 <div>
-                  <label className="mb-1 flex items-center gap-1.5 text-xs font-bold text-amber-100/85">
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-amber-100/85">
                     <KeyRound className="h-3.5 w-3.5 text-[#FDE047]" />
-                    <span>Optional Room PIN (Leave empty for Public Room)</span>
+                    <span>Room Privacy</span>
                   </label>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={8}
-                    value={roomPin}
-                    onChange={(e) => setRoomPin(e.target.value.replace(/\D/g, ""))}
-                    placeholder="4–8 digit PIN (optional)"
-                    className="h-11 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-[#E2B257] focus:outline-none"
-                  />
-                  <p className="mt-1 text-[11px] text-amber-200/70">
-                    {roomPin.trim()
-                      ? "Private PIN Room: Visible in lobby with lock icon; only users who enter this PIN can join."
-                      : "Public Room: Visible to everyone (except blacklisted users) for instant entry."}
-                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRoomVisibility("public");
+                        setRoomPin("");
+                      }}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-extrabold transition-colors ${
+                        roomVisibility === "public"
+                          ? "border-[#FDE047] bg-[#C8923E]/30 text-[#FDE047]"
+                          : "border-white/15 bg-white/5 text-amber-100/80 hover:bg-white/10"
+                      }`}
+                    >
+                      <Globe className="h-4 w-4" />
+                      <span>Public Room</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoomVisibility("private")}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-extrabold transition-colors ${
+                        roomVisibility === "private"
+                          ? "border-[#FDE047] bg-[#7E22CE]/40 text-[#FDE047]"
+                          : "border-white/15 bg-white/5 text-amber-100/80 hover:bg-white/10"
+                      }`}
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span>Private PIN Room</span>
+                    </button>
+                  </div>
+
+                  {roomVisibility === "private" ? (
+                    <div className="mt-2.5">
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        required
+                        maxLength={8}
+                        value={roomPin}
+                        onChange={(e) => setRoomPin(e.target.value.replace(/\D/g, ""))}
+                        placeholder="Enter 4–8 digit Private Room PIN"
+                        className="h-11 w-full rounded-xl border border-[#FDE047]/45 bg-black/45 px-3.5 text-sm text-white placeholder:text-white/45 focus:border-[#FDE047] focus:outline-none"
+                      />
+                      <p className="mt-1 text-[11px] text-amber-200/75">
+                        Lists on the Private Party Rooms page — only users with this PIN can enter.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-[11px] text-amber-200/75">
+                      Lists on the Public Party Rooms page — instant entry &amp; live alert sent to all your followers.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -3588,7 +4354,11 @@ export function LivePartyRoomView({
                 disabled={creatingRoom}
                 className="mt-5 h-12 w-full rounded-xl bg-gradient-to-r from-[#9F1239] via-[#B42A4E] to-[#C8923E] text-sm font-extrabold text-white shadow-lg hover:brightness-110 disabled:opacity-60"
               >
-                {creatingRoom ? "Opening Crown Stage..." : "Launch Live Party Room"}
+                {creatingRoom
+                  ? "Opening Crown Stage..."
+                  : roomVisibility === "private"
+                    ? "Launch Private PIN Party Room"
+                    : "Launch Public Party Room"}
               </button>
             </motion.form>
           </motion.div>
@@ -3685,9 +4455,9 @@ export function LivePartyRoomView({
                 onClick={(e) => e.stopPropagation()}
                 className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 ${palette.cardBorder} bg-gradient-to-b from-[#230B15] via-[#17070F] to-[#0F050A] text-white ${palette.glowShadow}`}
               >
-                {/* Tier-Matched Royal Metallic Banner */}
+                {/* Clean Tier-Matched Metallic Banner — Zero Text Crossing Over DP! */}
                 <div
-                  className={`relative h-28 bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4`}
+                  className={`relative h-24 bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4`}
                 >
                   <div
                     aria-hidden="true"
@@ -3695,19 +4465,9 @@ export function LivePartyRoomView({
                   />
                   <Crown
                     aria-hidden="true"
-                    className="pointer-events-none absolute -right-2 bottom-1 h-24 w-24 rotate-12 text-white/12"
+                    className="pointer-events-none absolute -right-2 bottom-1 h-20 w-20 rotate-12 text-white/12"
                   />
-                  <div className="relative z-10 flex items-center justify-between">
-                    <div>
-                      <p
-                        className={`text-[10px] font-extrabold tracking-[0.18em] uppercase ${palette.accentText}`}
-                      >
-                        {palette.tierName}
-                      </p>
-                      <p className="font-display text-sm font-extrabold text-white/95">
-                        {lv.tierTitle}
-                      </p>
-                    </div>
+                  <div className="relative z-10 flex items-center justify-end">
                     <button
                       type="button"
                       onClick={() => {
@@ -3722,17 +4482,18 @@ export function LivePartyRoomView({
                 </div>
 
                 <div className="-mt-12 px-5 pb-5">
-                  {/* Glowing Portrait Avatar + 3D Level Emblem */}
+                  {/* Animated Level-Framed Portrait Avatar + 3D Level Emblem */}
                   <div className="relative z-10 flex items-end justify-between gap-3">
                     <div className="relative">
                       <PartyAvatar
                         dp={inspectedUser.dp}
                         name={inspectedUser.name}
+                        level={lv.level}
+                        showFrame
                         size="xl"
-                        className={`border-[3px] ${palette.avatarRing} shadow-2xl`}
                       />
                       {inspectedUser.age !== null && (
-                        <span className="font-mono-tabular absolute -right-1 -bottom-1 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-lg">
+                        <span className="font-mono-tabular absolute right-0 bottom-0 z-20 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-lg">
                           {genderGlyph} {inspectedUser.age}
                         </span>
                       )}
@@ -3755,6 +4516,12 @@ export function LivePartyRoomView({
                       <h3 className="font-display text-2xl leading-tight font-extrabold text-white">
                         {inspectedUser.name}
                       </h3>
+                      {inspectedUser.isFriendWithMe && (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-300/55 bg-emerald-900/55 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                          <UserCheck className="h-3 w-3" />
+                          <span>FRIEND</span>
+                        </span>
+                      )}
                       {activeRoom && inspectedUser.partyId === activeRoom.hostPartyId && (
                         <span className="inline-flex items-center gap-1 rounded-lg border border-[#FDE047]/55 bg-[#C8923E]/25 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE047]">
                           <Crown className="h-3 w-3" />
@@ -3798,53 +4565,119 @@ export function LivePartyRoomView({
                       </div>
                     )}
 
-                    {/* Clean 3-Column Tabular Stats Strip (Followers & Following Clickable!) */}
-                    <div className="mt-3.5 grid grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/12 bg-black/40 py-2.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleOpenConnections(
-                            inspectedUser.partyId,
-                            inspectedUser.name,
-                            "followers"
-                          )
-                        }
-                        className="rounded-l-2xl px-2 py-0.5 transition-colors hover:bg-white/10"
-                      >
-                        <p className="font-mono-tabular text-lg font-extrabold text-white">
-                          {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
-                        </p>
-                        <p className="text-[10px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2">
-                          Followers
-                        </p>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleOpenConnections(
-                            inspectedUser.partyId,
-                            inspectedUser.name,
-                            "following"
-                          )
-                        }
-                        className="px-2 py-0.5 transition-colors hover:bg-white/10"
-                      >
-                        <p className="font-mono-tabular text-lg font-extrabold text-white">
-                          {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
-                        </p>
-                        <p className="text-[10px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2">
-                          Following
-                        </p>
-                      </button>
-                      <div className="px-2 py-0.5">
-                        <p className="font-mono-tabular text-lg font-extrabold text-[#FDE047]">
-                          {formatWatchDuration(inspectedUser.watchMinutesTotal)}
-                        </p>
-                        <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
-                          Watch Time
-                        </p>
-                      </div>
-                    </div>
+                    {/* Clean 4-Column Tabular Stats Strip (STRICT PRIVACY: Clickable ONLY on Own Profile!) */}
+                    {(() => {
+                      const isOwnProfileCard = Boolean(
+                        profile && inspectedUser.partyId === profile.partyId
+                      );
+                      return (
+                        <div className="mt-3.5">
+                          <div className="grid grid-cols-4 divide-x divide-white/10 rounded-2xl border border-white/12 bg-black/40 py-2.5 text-center">
+                            {isOwnProfileCard ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenConnections(
+                                      inspectedUser.partyId,
+                                      inspectedUser.name,
+                                      "friends"
+                                    )
+                                  }
+                                  className="rounded-l-2xl px-1.5 py-0.5 transition-colors hover:bg-white/10"
+                                >
+                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
+                                    {(inspectedUser.friendsCount ?? myFriendsCount).toLocaleString(
+                                      "en-IN"
+                                    )}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/85 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
+                                    Friends
+                                  </p>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenConnections(
+                                      inspectedUser.partyId,
+                                      inspectedUser.name,
+                                      "followers"
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 transition-colors hover:bg-white/10"
+                                >
+                                  <p className="font-mono-tabular text-base font-extrabold text-white">
+                                    {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
+                                    Followers
+                                  </p>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenConnections(
+                                      inspectedUser.partyId,
+                                      inspectedUser.name,
+                                      "following"
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 transition-colors hover:bg-white/10"
+                                >
+                                  <p className="font-mono-tabular text-base font-extrabold text-white">
+                                    {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
+                                    Following
+                                  </p>
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <div className="px-1.5 py-0.5">
+                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
+                                    {(inspectedUser.friendsCount ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/65 uppercase sm:text-[10px]">
+                                    Friends
+                                  </p>
+                                </div>
+                                <div className="px-1.5 py-0.5">
+                                  <p className="font-mono-tabular text-base font-extrabold text-white">
+                                    {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/65 uppercase sm:text-[10px]">
+                                    Followers
+                                  </p>
+                                </div>
+                                <div className="px-1.5 py-0.5">
+                                  <p className="font-mono-tabular text-base font-extrabold text-white">
+                                    {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/65 uppercase sm:text-[10px]">
+                                    Following
+                                  </p>
+                                </div>
+                              </>
+                            )}
+                            <div className="px-1.5 py-0.5">
+                              <p className="font-mono-tabular text-base font-extrabold text-emerald-300">
+                                {formatWatchDuration(inspectedUser.watchMinutesTotal)}
+                              </p>
+                              <p className="text-[9px] font-bold tracking-wider text-amber-200/70 uppercase sm:text-[10px]">
+                                Watch
+                              </p>
+                            </div>
+                          </div>
+                          {!isOwnProfileCard && (
+                            <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-semibold text-amber-200/60">
+                              <Lock className="h-2.5 w-2.5" />
+                              <span>Followers, Following &amp; Friends lists are private</span>
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Metallic XP Progression Bar */}
                     <div className="mt-3 rounded-2xl border border-white/10 bg-black/35 p-3">
@@ -3865,7 +4698,7 @@ export function LivePartyRoomView({
                       </div>
                     </div>
 
-                  {/* Follow / Unfollow + Host Invite to Seat */}
+                  {/* Follow / Follow Back / Friends + Host Invite to Seat */}
                   {profile && inspectedUser.partyId !== profile.partyId && (
                     <div className="mt-3 flex gap-2">
                       <button
@@ -3878,17 +4711,45 @@ export function LivePartyRoomView({
                           )
                         }
                         className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-xs font-extrabold transition-colors disabled:opacity-60 ${
-                          inspectedUser.isFollowingByMe
-                            ? "border border-[#E2B257]/50 bg-white/10 text-[#FDE68A] hover:bg-white/15"
-                            : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow-md hover:brightness-110"
+                          inspectedUser.isFriendWithMe
+                            ? "border border-emerald-400/55 bg-emerald-950/65 text-emerald-200 hover:bg-emerald-900/70"
+                            : inspectedUser.isFollowingByMe
+                              ? "border border-[#E2B257]/50 bg-white/10 text-[#FDE68A] hover:bg-white/15"
+                              : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow-md hover:brightness-110"
                         }`}
                       >
-                        <Heart
-                          className={`h-4 w-4 ${
-                            inspectedUser.isFollowingByMe ? "fill-[#FDE047] text-[#FDE047]" : ""
-                          }`}
-                        />
-                        <span>{inspectedUser.isFollowingByMe ? "Following" : "Follow"}</span>
+                        {inspectedUser.isFriendWithMe ? (
+                          <UserCheck className="h-4 w-4 text-emerald-300" />
+                        ) : (
+                          <Heart
+                            className={`h-4 w-4 ${
+                              inspectedUser.isFollowingByMe ? "fill-[#FDE047] text-[#FDE047]" : ""
+                            }`}
+                          />
+                        )}
+                        <span>
+                          {inspectedUser.isFriendWithMe
+                            ? "Friends"
+                            : inspectedUser.isFollowingByMe
+                              ? "Following"
+                              : inspectedUser.followsMe
+                                ? "Follow Back (Friend)"
+                                : "Follow"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = inspectedUser;
+                          setInspectedUser(null);
+                          setInspectedSeat(null);
+                          void handleOpenPmWithUser(target.partyId, target);
+                        }}
+                        className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-950/70 text-xs font-extrabold text-sky-200 transition-colors hover:bg-sky-900/80"
+                      >
+                        <MessageCircle className="h-4 w-4 text-sky-300" />
+                        <span>PM</span>
                       </button>
 
                       {amIHost &&
@@ -4123,6 +4984,10 @@ export function LivePartyRoomView({
                       </button>
                     </div>
                   )}
+                  {/* Subtle TEAM PARTY Card Footer Watermark */}
+                  <p className="mt-4 text-center font-mono-tabular text-[9px] font-bold tracking-[0.2em] text-[#E2B257]/50 uppercase">
+                    © 2026 TEAM PARTY · {getPartyProfileFrame(lv.level).name}
+                  </p>
                 </div>
               </div>
             </motion.div>
@@ -4318,18 +5183,31 @@ export function LivePartyRoomView({
               onClick={(e) => e.stopPropagation()}
               className="max-h-[84dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-[#E2B257]/50 bg-[#1B0A12] p-5 text-white shadow-2xl"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display flex items-center gap-2 text-base font-extrabold">
                   <BellRing className="h-4 w-4 text-[#FDE047]" />
                   <span>Party Notifications</span>
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowNotifModal(false)}
-                  className="rounded-lg p-1.5 text-amber-200 hover:bg-white/10"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearNotifications()}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-950/60 px-2.5 text-[11px] font-extrabold text-rose-200 hover:bg-rose-900/75"
+                      title="Clear all notifications"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Clear All</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowNotifModal(false)}
+                    className="rounded-lg p-1.5 text-amber-200 hover:bg-white/10"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Browser Push Notification Permission Strip */}
@@ -4367,11 +5245,21 @@ export function LivePartyRoomView({
                     >
                       <PartyAvatar dp={n.fromDp} name={n.fromName} size="sm" />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-extrabold text-white">
-                            {n.fromName}
-                          </span>
-                          <PartyLevelBadge level={n.fromLevel} size="xs" />
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-xs font-extrabold text-white">
+                              {n.fromName}
+                            </span>
+                            <PartyLevelBadge level={n.fromLevel} size="xs" />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleClearNotifications(n.id)}
+                            aria-label="Clear notification"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-amber-200/60 hover:bg-white/10 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                         <p className="mt-0.5 text-xs leading-snug text-amber-100/90">
                           {n.message}
@@ -4388,11 +5276,15 @@ export function LivePartyRoomView({
                               type="button"
                               onClick={() => {
                                 setShowNotifModal(false);
-                                handleJoinRoom(n.roomId!, false, n.roomTitle || "Live Room");
+                                handleJoinRoom(
+                                  n.roomId!,
+                                  Boolean(n.roomLocked),
+                                  n.roomTitle || "Live Room"
+                                );
                               }}
                               className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-emerald-500"
                             >
-                              Join Live Room
+                              {n.roomLocked ? "Join Private Room" : "Join Live Room"}
                             </button>
                           )}
                         </div>
@@ -4751,184 +5643,240 @@ export function LivePartyRoomView({
         )}
       </AnimatePresence>
       {/* ================================================================= */}
-      {/* MODAL 11: FOLLOWERS & FOLLOWING CONNECTIONS LIST                  */}
+      {/* MODAL 11: PRIVATE MY SOCIAL CIRCLE (FRIENDS · FOLLOWERS · FOLLOWING) */}
       {/* ================================================================= */}
       <AnimatePresence>
-        {connectionsModal && (() => {
-          const activeList =
-            connectionsModal.tab === "followers"
-              ? connectionsModal.followers
-              : connectionsModal.following;
-          const q = connectionsModal.search.trim().toLowerCase();
-          const visibleList = q
-            ? activeList.filter((u) =>
-                `${u.name} ${u.partyId} ${u.country}`.toLowerCase().includes(q)
-              )
-            : activeList;
+        {connectionsModal &&
+          profile &&
+          connectionsModal.targetPartyId.toLowerCase() === profile.partyId.toLowerCase() &&
+          (() => {
+            const activeList =
+              connectionsModal.tab === "friends"
+                ? connectionsModal.friends
+                : connectionsModal.tab === "followers"
+                  ? connectionsModal.followers
+                  : connectionsModal.following;
+            const q = connectionsModal.search.trim().toLowerCase();
+            const visibleList = q
+              ? activeList.filter((u) =>
+                  `${u.name} ${u.partyId} ${u.country}`.toLowerCase().includes(q)
+                )
+              : activeList;
 
-          return (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setConnectionsModal(null)}
-              className="fixed inset-0 z-[185] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
-            >
+            return (
               <motion.div
-                initial={{ scale: 0.94, y: 14 }}
-                animate={{ scale: 1, y: 0 }}
-                exit={{ scale: 0.94, opacity: 0 }}
-                onClick={(e) => e.stopPropagation()}
-                className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-[#E2B257]/55 bg-[#1B0A12] p-5 text-white shadow-2xl"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setConnectionsModal(null)}
+                className="fixed inset-0 z-[185] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-display truncate text-base font-extrabold text-white">
-                      {connectionsModal.targetName}
-                    </h3>
-                    <p className="font-mono-tabular text-[11px] font-bold text-amber-200/75">
-                      {connectionsModal.targetPartyId} · Social Circle
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setConnectionsModal(null)}
-                    className="rounded-xl p-1.5 text-amber-200 hover:bg-white/10"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {/* Followers / Following Tabs */}
-                <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-white/10 bg-black/40 p-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConnectionsModal((prev) =>
-                        prev ? { ...prev, tab: "followers" } : null
-                      )
-                    }
-                    className={`h-9 rounded-xl text-xs font-extrabold transition-colors ${
-                      connectionsModal.tab === "followers"
-                        ? "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow"
-                        : "text-amber-100/75 hover:bg-white/8"
-                    }`}
-                  >
-                    Followers ({connectionsModal.followers.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConnectionsModal((prev) =>
-                        prev ? { ...prev, tab: "following" } : null
-                      )
-                    }
-                    className={`h-9 rounded-xl text-xs font-extrabold transition-colors ${
-                      connectionsModal.tab === "following"
-                        ? "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow"
-                        : "text-amber-100/75 hover:bg-white/8"
-                    }`}
-                  >
-                    Following ({connectionsModal.following.length})
-                  </button>
-                </div>
-
-                {/* Search Input */}
-                <div className="relative mt-3">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-amber-200/60" />
-                  <input
-                    type="text"
-                    value={connectionsModal.search}
-                    onChange={(e) =>
-                      setConnectionsModal((prev) =>
-                        prev ? { ...prev, search: e.target.value } : null
-                      )
-                    }
-                    placeholder="Search by name or Team Party ID..."
-                    className="h-10 w-full rounded-xl border border-white/15 bg-black/40 pr-3 pl-9 text-xs text-white placeholder:text-white/45 focus:border-[#E2B257] focus:outline-none"
-                  />
-                </div>
-
-                {/* Scrollable Connections List */}
-                <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
-                  {connectionsModal.loading ? (
-                    <div className="flex flex-col items-center justify-center gap-2 py-10 text-amber-200/75">
-                      <RefreshCw className="h-5 w-5 animate-spin text-[#FDE047]" />
-                      <p className="text-xs font-semibold">Loading list...</p>
+                <motion.div
+                  initial={{ scale: 0.94, y: 14 }}
+                  animate={{ scale: 1, y: 0 }}
+                  exit={{ scale: 0.94, opacity: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-[#E2B257]/55 bg-[#1B0A12] p-5 text-white shadow-2xl"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-display truncate text-base font-extrabold text-white">
+                        My Social Circle
+                      </h3>
+                      <p className="flex items-center gap-1 text-[11px] font-bold text-amber-200/75">
+                        <Lock className="h-3 w-3 text-[#FDE047]" />
+                        <span>Private · Only visible to you</span>
+                      </p>
                     </div>
-                  ) : visibleList.length === 0 ? (
-                    <p className="py-10 text-center text-xs text-amber-200/65">
-                      {q
-                        ? `No matches found for "${connectionsModal.search.trim()}".`
-                        : connectionsModal.tab === "followers"
-                          ? "No followers yet."
-                          : "Not following anyone yet."}
-                    </p>
-                  ) : (
-                    visibleList.map((u) => {
-                      const isSelf = Boolean(profile && u.partyId === profile.partyId);
-                      return (
-                        <div
-                          key={u.partyId}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/6 p-2.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConnectionsModal(null);
-                              void handleInspectUser(u.partyId, u);
-                            }}
-                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                          >
-                            <PartyAvatar dp={u.dp} name={u.name} size="sm" />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <p className="truncate text-xs font-extrabold text-white">
-                                  {u.name}
-                                </p>
-                                <PartyLevelBadge level={u.level} size="xs" />
-                                {u.liveRoomId && (
-                                  <span className="text-[9px] font-extrabold text-emerald-300">
-                                    LIVE
-                                  </span>
-                                )}
-                              </div>
-                              <p className="font-mono-tabular text-[10px] text-amber-200/75">
-                                {u.partyId} · {getCountryMeta(u.country).flag} {u.country}
-                              </p>
-                            </div>
-                          </button>
+                    <button
+                      type="button"
+                      onClick={() => setConnectionsModal(null)}
+                      className="rounded-xl p-1.5 text-amber-200 hover:bg-white/10"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
 
-                          {!isSelf && (
+                  {/* Friends / Followers / Following 3-Tab Switcher */}
+                  <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-black/40 p-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConnectionsModal((prev) =>
+                          prev ? { ...prev, tab: "friends" } : null
+                        )
+                      }
+                      className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
+                        connectionsModal.tab === "friends"
+                          ? "bg-gradient-to-r from-emerald-600 to-teal-500 text-white shadow"
+                          : "text-amber-100/75 hover:bg-white/8"
+                      }`}
+                    >
+                      Friends ({connectionsModal.friends.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConnectionsModal((prev) =>
+                          prev ? { ...prev, tab: "followers" } : null
+                        )
+                      }
+                      className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
+                        connectionsModal.tab === "followers"
+                          ? "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow"
+                          : "text-amber-100/75 hover:bg-white/8"
+                      }`}
+                    >
+                      Followers ({connectionsModal.followers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConnectionsModal((prev) =>
+                          prev ? { ...prev, tab: "following" } : null
+                        )
+                      }
+                      className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
+                        connectionsModal.tab === "following"
+                          ? "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow"
+                          : "text-amber-100/75 hover:bg-white/8"
+                      }`}
+                    >
+                      Following ({connectionsModal.following.length})
+                    </button>
+                  </div>
+
+                  {/* Search Input */}
+                  <div className="relative mt-3">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-amber-200/60" />
+                    <input
+                      type="text"
+                      value={connectionsModal.search}
+                      onChange={(e) =>
+                        setConnectionsModal((prev) =>
+                          prev ? { ...prev, search: e.target.value } : null
+                        )
+                      }
+                      placeholder="Search by name or Team Party ID..."
+                      className="h-10 w-full rounded-xl border border-white/15 bg-black/40 pr-3 pl-9 text-xs text-white placeholder:text-white/45 focus:border-[#E2B257] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Scrollable Connections List */}
+                  <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+                    {connectionsModal.loading ? (
+                      <div className="flex flex-col items-center justify-center gap-2 py-10 text-amber-200/75">
+                        <RefreshCw className="h-5 w-5 animate-spin text-[#FDE047]" />
+                        <p className="text-xs font-semibold">Loading your list...</p>
+                      </div>
+                    ) : visibleList.length === 0 ? (
+                      <p className="py-10 text-center text-xs text-amber-200/65">
+                        {q
+                          ? `No matches found for "${connectionsModal.search.trim()}".`
+                          : connectionsModal.tab === "friends"
+                            ? "No Friends yet — when both users follow each other, they automatically become Friends!"
+                            : connectionsModal.tab === "followers"
+                              ? "No followers yet."
+                              : "Not following anyone yet."}
+                      </p>
+                    ) : (
+                      visibleList.map((u) => {
+                        const isSelf = Boolean(profile && u.partyId === profile.partyId);
+                        return (
+                          <div
+                            key={u.partyId}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/6 p-2.5"
+                          >
                             <button
                               type="button"
-                              disabled={followBusyId === u.partyId}
-                              onClick={() =>
-                                void handleToggleFollow(u.partyId, Boolean(u.isFollowingByMe))
-                              }
-                              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors disabled:opacity-60 ${
-                                u.isFollowingByMe
-                                  ? "border border-[#E2B257]/45 bg-white/10 text-[#FDE68A] hover:bg-white/15"
-                                  : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white hover:brightness-110"
-                              }`}
+                              onClick={() => {
+                                setConnectionsModal(null);
+                                void handleInspectUser(u.partyId, u);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                             >
-                              <Heart
-                                className={`h-3 w-3 ${
-                                  u.isFollowingByMe ? "fill-[#FDE047] text-[#FDE047]" : ""
-                                }`}
-                              />
-                              <span>{u.isFollowingByMe ? "Following" : "Follow"}</span>
+                              <PartyAvatar dp={u.dp} name={u.name} size="sm" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="truncate text-xs font-extrabold text-white">
+                                    {u.name}
+                                  </p>
+                                  <PartyLevelBadge level={u.level} size="xs" />
+                                  {u.isFriendWithMe && (
+                                    <span className="rounded bg-emerald-900/70 px-1 py-0.5 text-[8px] font-extrabold text-emerald-200">
+                                      FRIEND
+                                    </span>
+                                  )}
+                                  {u.liveRoomId && (
+                                    <span className="text-[9px] font-extrabold text-emerald-300">
+                                      LIVE
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="font-mono-tabular text-[10px] text-amber-200/75">
+                                  {u.partyId} · {getCountryMeta(u.country).flag} {u.country}
+                                </p>
+                              </div>
                             </button>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+
+                            {!isSelf && (
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConnectionsModal(null);
+                                    void handleOpenPmWithUser(u.partyId, u);
+                                  }}
+                                  title={`Send PM to ${u.name}`}
+                                  aria-label={`Send PM to ${u.name}`}
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-400/45 bg-sky-950/70 text-sky-200 hover:bg-sky-900/80"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={followBusyId === u.partyId}
+                                  onClick={() =>
+                                    void handleToggleFollow(u.partyId, Boolean(u.isFollowingByMe))
+                                  }
+                                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors disabled:opacity-60 ${
+                                    u.isFriendWithMe
+                                      ? "border border-emerald-400/50 bg-emerald-950/65 text-emerald-200 hover:bg-emerald-900/70"
+                                      : u.isFollowingByMe
+                                        ? "border border-[#E2B257]/45 bg-white/10 text-[#FDE68A] hover:bg-white/15"
+                                        : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white hover:brightness-110"
+                                  }`}
+                                >
+                                  {u.isFriendWithMe ? (
+                                    <UserCheck className="h-3 w-3 text-emerald-300" />
+                                  ) : (
+                                    <Heart
+                                      className={`h-3 w-3 ${
+                                        u.isFollowingByMe ? "fill-[#FDE047] text-[#FDE047]" : ""
+                                      }`}
+                                    />
+                                  )}
+                                  <span>
+                                    {u.isFriendWithMe
+                                      ? "Friends"
+                                      : u.isFollowingByMe
+                                        ? "Following"
+                                        : u.followsMe
+                                          ? "Follow Back"
+                                          : "Follow"}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </motion.div>
               </motion.div>
-            </motion.div>
-          );
-        })()}
+            );
+          })()}
       </AnimatePresence>
 
       {/* ================================================================= */}
@@ -5041,6 +5989,131 @@ export function LivePartyRoomView({
               </div>
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* IN-ROOM 3D ROYAL SLOT OVERLAY (VOICE & PARTY ROOM STAY LIVE!)     */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {showSlotInRoom && activeRoom && (
+          <div key="in-room-3d-slot-layer">
+            <SlotArcadeView
+              agencyName={agencyName}
+              refreshSignal={balanceRefreshVersion}
+              onClose={() => setShowSlotInRoom(false)}
+              onToast={onToast}
+            />
+
+            {/* Floating Live Party Voice Mini-Dock Over 3D Slot */}
+            <div className="fixed right-3 bottom-3 z-[235] flex items-center gap-1.5 rounded-2xl border border-[#FDE047]/65 bg-[#1B0A12]/92 px-2.5 py-1.5 text-white shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+              <span className="max-w-[110px] truncate text-[11px] font-extrabold text-[#FEF08A] sm:max-w-[160px]">
+                {activeRoom.title}
+              </span>
+              {mySeat && (
+                <button
+                  type="button"
+                  disabled={mySeat.isMutedByHost}
+                  onClick={() => void handleToggleMyMic()}
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg text-white transition-colors disabled:opacity-50 ${
+                    mySeat.isSelfMuted || mySeat.isMutedByHost
+                      ? "bg-rose-600 hover:bg-rose-500"
+                      : "bg-emerald-600 hover:bg-emerald-500"
+                  }`}
+                  title={mySeat.isSelfMuted ? "Unmute Live Mic" : "Mute Live Mic"}
+                >
+                  {mySeat.isSelfMuted || mySeat.isMutedByHost ? (
+                    <MicOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowSlotInRoom(false)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-2.5 text-[10px] font-extrabold text-[#1E0B0E] hover:brightness-105"
+              >
+                <Crown className="h-3 w-3" />
+                <span>Stage</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* ================================================================= */}
+      {/* LEVEL RULES, PHONE MUSIC DECK, PRIVATE MESSAGES & LEGAL MODALS    */}
+      {/* ================================================================= */}
+      {profile && (
+        <>
+          <PartyLevelRulesModal
+            open={showLevelRulesModal}
+            onClose={() => setShowLevelRulesModal(false)}
+            currentXp={profile.xp}
+            userName={profile.name}
+            userDp={profile.dp}
+          />
+
+          <PartyMusicDeckModal
+            open={showMusicDeckModal}
+            onClose={() => setShowMusicDeckModal(false)}
+            playlist={musicPlaylist}
+            currentTrack={currentTrack}
+            playing={musicPlaying}
+            currentTime={musicCurrentTime}
+            duration={musicDuration}
+            volume={musicVolume}
+            loop={musicLoop}
+            broadcastToRoom={broadcastMusicToRoom}
+            onAddFiles={addLocalAudioFiles}
+            onRemoveTrack={removeLocalAudioTrack}
+            onPlayTrack={(id) => void playLocalTrack(id)}
+            onTogglePlay={() => void toggleMusicPlay()}
+            onNext={nextLocalTrack}
+            onPrev={prevLocalTrack}
+            onSeek={seekLocalMusic}
+            onVolumeChange={setMusicVolume}
+            onToggleLoop={() => setMusicLoop((v) => !v)}
+            onToggleBroadcast={() => setBroadcastMusicToRoom((v) => !v)}
+          />
+
+          <PartyPmModal
+            open={showPmModal}
+            onClose={() => setShowPmModal(false)}
+            myPartyId={profile.partyId}
+            threads={dmThreads}
+            loadingThreads={dmLoadingThreads}
+            activePartner={dmActivePartner}
+            messages={dmMessages}
+            loadingMessages={dmLoadingMessages}
+            sending={dmSending}
+            onSelectPartner={(pid) => void handleOpenPmWithUser(pid)}
+            onBackToInbox={() => setDmActivePartner(null)}
+            onSendMessage={handleSendPm}
+            onClearConversation={(pid) => void handleClearPm(pid)}
+            onInspectUser={(pid) => {
+              setShowPmModal(false);
+              void handleInspectUser(pid);
+            }}
+          />
+        </>
+      )}
+
+      <AnimatePresence>
+        {legalModalTab && (
+          <LegalPolicyView
+            agencyName={agencyName}
+            agencyId="2250342"
+            lang="hinglish"
+            initialTab={legalModalTab}
+            zIndexClass="z-[230]"
+            onCopyAgencyId={() => {
+              void navigator.clipboard.writeText("2250342").catch(() => {});
+              onToast("Copied Agency ID 2250342");
+            }}
+            onClose={() => setLegalModalTab(null)}
+          />
         )}
       </AnimatePresence>
     </div>

@@ -425,3 +425,178 @@ export const PARTY_ROOM_MAPS = [
   },
 ] as const;
 
+export type PartyProfileFrameId =
+  | "bronze-ember"
+  | "silver-wing"
+  | "emerald-lotus"
+  | "sapphire-crown"
+  | "ruby-phoenix"
+  | "amethyst-nebula"
+  | "sovereign-gold"
+  | "mythic-diamond";
+
+export interface PartyProfileFrameSpec {
+  id: PartyProfileFrameId;
+  minLevel: number;
+  rangeLabel: string;
+  name: string;
+  subtitle: string;
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  glowRgba: string;
+  ringGradient: string;
+}
+
+export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
+  {
+    id: "bronze-ember",
+    minLevel: 1,
+    rangeLabel: "Lv.1–4",
+    name: "Bronze Ember Ring",
+    subtitle: "Warm copper shimmer & golden spark orbit",
+    primaryHex: "#D97706",
+    secondaryHex: "#FDE68A",
+    accentHex: "#92400E",
+    glowRgba: "rgba(217,119,6,0.5)",
+    ringGradient: "conic-gradient(from 0deg, #92400E, #F59E0B, #FEF3C7, #B45309, #92400E)",
+  },
+  {
+    id: "silver-wing",
+    minLevel: 5,
+    rangeLabel: "Lv.5–9",
+    name: "Silver Falcon Halo",
+    subtitle: "Chrome wings with dual-sweep lunar sheen",
+    primaryHex: "#CBD5E1",
+    secondaryHex: "#FFFFFF",
+    accentHex: "#64748B",
+    glowRgba: "rgba(203,213,225,0.55)",
+    ringGradient: "conic-gradient(from 0deg, #475569, #E2E8F0, #FFFFFF, #94A3B8, #475569)",
+  },
+  {
+    id: "emerald-lotus",
+    minLevel: 10,
+    rangeLabel: "Lv.10–19",
+    name: "Emerald Lotus Aura",
+    subtitle: "Rotating jade lotus petals & gold gem nodes",
+    primaryHex: "#10B981",
+    secondaryHex: "#A7F3D0",
+    accentHex: "#FDE047",
+    glowRgba: "rgba(16,185,129,0.6)",
+    ringGradient: "conic-gradient(from 0deg, #064E3B, #10B981, #FDE047, #34D399, #064E3B)",
+  },
+  {
+    id: "sapphire-crown",
+    minLevel: 20,
+    rangeLabel: "Lv.20–29",
+    name: "Sapphire Sovereign Crown",
+    subtitle: "Celestial starlight orbit & royal top crown",
+    primaryHex: "#3B82F6",
+    secondaryHex: "#93C5FD",
+    accentHex: "#FCD34D",
+    glowRgba: "rgba(59,130,246,0.68)",
+    ringGradient: "conic-gradient(from 0deg, #1E3A8A, #38BDF8, #FEF08A, #2563EB, #1E3A8A)",
+  },
+  {
+    id: "ruby-phoenix",
+    minLevel: 30,
+    rangeLabel: "Lv.30–39",
+    name: "Ruby Phoenix Flame",
+    subtitle: "Counter-spinning crimson fire & solar jewels",
+    primaryHex: "#F43F5E",
+    secondaryHex: "#FDA4AF",
+    accentHex: "#F59E0B",
+    glowRgba: "rgba(244,63,94,0.72)",
+    ringGradient: "conic-gradient(from 0deg, #881337, #FB7185, #FDE047, #EA580C, #881337)",
+  },
+  {
+    id: "amethyst-nebula",
+    minLevel: 40,
+    rangeLabel: "Lv.40–49",
+    name: "Amethyst Nebula Prism",
+    subtitle: "Imperial violet energy ring & twin orbiting stars",
+    primaryHex: "#A855F7",
+    secondaryHex: "#F0ABFC",
+    accentHex: "#FACC15",
+    glowRgba: "rgba(168,85,247,0.78)",
+    ringGradient: "conic-gradient(from 0deg, #3B0764, #C084FC, #F472B6, #FDE047, #3B0764)",
+  },
+  {
+    id: "sovereign-gold",
+    minLevel: 50,
+    rangeLabel: "Lv.50–74",
+    name: "Sovereign Maharaja Gold",
+    subtitle: "Imperial sun-gold halo with radiant crown facets",
+    primaryHex: "#EAB308",
+    secondaryHex: "#FEF08A",
+    accentHex: "#F97316",
+    glowRgba: "rgba(234,179,8,0.85)",
+    ringGradient: "conic-gradient(from 0deg, #713F12, #FACC15, #FFFFFF, #F59E0B, #B45309, #713F12)",
+  },
+  {
+    id: "mythic-diamond",
+    minLevel: 75,
+    rangeLabel: "Lv.75+",
+    name: "Mythic Celestial Diamond",
+    subtitle: "Prismatic diamond crown & triple cosmic orbit",
+    primaryHex: "#38BDF8",
+    secondaryHex: "#E0F2FE",
+    accentHex: "#FDE047",
+    glowRgba: "rgba(56,189,248,0.92)",
+    ringGradient:
+      "conic-gradient(from 0deg, #0284C7, #67E8F9, #FDE047, #E879F9, #FFFFFF, #38BDF8, #0284C7)",
+  },
+];
+
+export function getPartyProfileFrame(rawLevel: number): PartyProfileFrameSpec {
+  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  for (let i = PARTY_PROFILE_FRAMES.length - 1; i >= 0; i--) {
+    if (lv >= PARTY_PROFILE_FRAMES[i].minLevel) {
+      return PARTY_PROFILE_FRAMES[i];
+    }
+  }
+  return PARTY_PROFILE_FRAMES[0];
+}
+
+export interface PartyLevelRuleRow {
+  level: number;
+  xpRequired: number;
+  xpFromPrev: number;
+  levelMeta: PartyLevelMeta;
+  entryBadge: PartyEntryBadgeSpec;
+  profileFrame: PartyProfileFrameSpec;
+  unlockNote: string;
+}
+
+export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
+  const lv = Math.max(1, Math.min(120, Math.floor(level)));
+  const xpRequired = getXpThresholdForLevel(lv);
+  const xpFromPrev = lv <= 1 ? 0 : xpRequired - getXpThresholdForLevel(lv - 1);
+  const levelMeta = calculatePartyLevel(xpRequired);
+  const entryBadge = getPartyEntryBadge(lv);
+  const profileFrame = getPartyProfileFrame(lv);
+
+  const unlocks: string[] = [];
+  if (lv === 1) {
+    unlocks.push("Bronze Crest", "Bronze Ember Frame", "Bronze Spark Entry");
+  } else {
+    if (profileFrame.minLevel === lv) unlocks.push(`Frame: ${profileFrame.name}`);
+    if (entryBadge.minLevel === lv) unlocks.push(`Entry: ${entryBadge.title}`);
+    if ([5, 10, 20, 35, 50, 75].includes(lv)) unlocks.push(`3D Crest: ${levelMeta.badgeTitle}`);
+  }
+  return {
+    level: lv,
+    xpRequired,
+    xpFromPrev,
+    levelMeta,
+    entryBadge,
+    profileFrame,
+    unlockNote: unlocks.length > 0 ? unlocks.join(" • ") : `Level ${lv} Rank Upgrade`,
+  };
+}
+
+export const PARTY_LEVEL_RULE_MILESTONES: PartyLevelRuleRow[] = [
+  1, 5, 10, 15, 20, 30, 35, 40, 50, 60, 75, 100,
+].map((lv) => getPartyLevelRuleRow(lv));
+
+

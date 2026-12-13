@@ -49,8 +49,6 @@ import {
   OfflineIndicator,
   PWAInstallBanner,
 } from "./components/PWAInstallUI";
-import { SlotArcadeView } from "./components/SlotArcadeView";
-import { SlotSymbolGraphic } from "./components/SlotArtwork";
 import { StudioGallerySection } from "./components/StudioGallerySection";
 import { ScrollProgressBar, StudioLoader } from "./components/StudioLoader";
 import {
@@ -255,7 +253,6 @@ export default function App() {
   const [legalTab, setLegalTab] = useState<LegalTabId>("privacy");
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
-  const [arcadeOpen, setArcadeOpen] = useState(false);
   const [initialPartyRoomId, setInitialPartyRoomId] = useState<string>(() => {
     try {
       return new URLSearchParams(window.location.search).get("party")?.trim() || "";
@@ -835,10 +832,10 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setArcadeOpen(true)}
+              onClick={() => setPartyOpen(true)}
               className="group relative py-1 shrink-0 whitespace-nowrap transition-colors hover:text-[#9F1239] dark:hover:text-amber-300"
             >
-              <span>3D Slot</span>
+              <span>Party Room</span>
               <span className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left scale-x-0 rounded-full bg-gradient-to-r from-[#9F1239] to-[#C8923E] transition-transform duration-200 ease-out group-hover:scale-x-100" />
             </button>
 
@@ -928,18 +925,6 @@ export default function App() {
                     >
                       <Crown className="h-4 w-4 text-[#C8923E] dark:text-amber-300" />
                       <span>Live Party Room</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        setArcadeOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-[#FAF1E4] dark:text-stone-100 dark:hover:bg-white/8"
-                    >
-                      <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-300" />
-                      <span>Play 3D Royal Slot</span>
                     </button>
                     <button
                       type="button"
@@ -1150,12 +1135,12 @@ export default function App() {
                 </motion.button>
 
                 <motion.button
-                  whileHover={{ y: -2.5, scale: 1.02 }}
+                  whileHover={{ y: -2.5, scale: 1.015 }}
                   whileTap={{ scale: 0.975 }}
                   transition={{ duration: 0.16 }}
                   type="button"
                   onClick={openTrainingCenter}
-                  className="btn-shimmer btn-training-animated group flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-extrabold whitespace-nowrap"
+                  className="btn-shimmer btn-training-animated group flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-extrabold whitespace-nowrap sm:col-span-2"
                 >
                   <motion.span
                     animate={
@@ -1190,21 +1175,7 @@ export default function App() {
                   </motion.span>
                 </motion.button>
 
-                <motion.button
-                  whileHover={{ y: -2, scale: 1.015 }}
-                  whileTap={{ scale: 0.975 }}
-                  transition={{ duration: 0.16 }}
-                  type="button"
-                  onClick={() => setArcadeOpen(true)}
-                  className="btn-shimmer flex items-center justify-center gap-2 rounded-xl border border-[#E2B257] bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-4 py-3.5 text-sm font-extrabold text-[#FFFDF8] shadow-[0_14px_30px_-12px_rgba(157,43,72,0.52)] whitespace-nowrap"
-                >
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#FFF9EB]/95 p-0.5">
-                    <SlotSymbolGraphic symbol="crown" size="sm" />
-                  </span>
-                  <span>Play 3D Slot</span>
-                </motion.button>
-
-                {/* Dedicated Live Party Room Flagship Launcher */}
+                {/* Dedicated Live Party Room Flagship Launcher (Includes 3D Slot Live Inside!) */}
                 <motion.button
                   whileHover={{ y: -2.5, scale: 1.012 }}
                   whileTap={{ scale: 0.98 }}
@@ -1234,11 +1205,11 @@ export default function App() {
                         <span>Live Party Room</span>
                         <span className="inline-flex items-center gap-1 rounded-md bg-emerald-400/20 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider text-emerald-200 ring-1 ring-emerald-300/35">
                           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
-                          LIVE VOICE
+                          LIVE VOICE + 3D SLOT
                         </span>
                       </span>
                       <span className="block truncate text-[11px] font-medium text-amber-100/85">
-                        Royal Crown Seats · Team Party ID · 3D Level Badges &amp; XP
+                        Public &amp; Private Rooms · Crown Seats · Play 3D Slot Live Inside
                       </span>
                     </span>
                   </span>
@@ -2094,22 +2065,12 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* FULL-SCREEN 3D FREE-TO-PLAY SLOT ARCADE */}
-      <AnimatePresence>
-        {arcadeOpen && (
-          <SlotArcadeView
-            agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
-            refreshSignal={balanceRefreshVersion}
-            onClose={() => setArcadeOpen(false)}
-            onToast={showToast}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* FULL-SCREEN LIVE PARTY ROOM STAGE (GOOGLE LOGIN + ROYAL CROWN SEATS + VOICE) */}
+      {/* FULL-SCREEN LIVE PARTY ROOM STAGE (GOOGLE LOGIN + ROYAL CROWN SEATS + VOICE + 3D SLOT) */}
       <AnimatePresence>
         {partyOpen && (
           <LivePartyRoomView
+            agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+            balanceRefreshVersion={balanceRefreshVersion}
             initialRoomId={initialPartyRoomId}
             initialRefPartyId={initialPartyRefId}
             onClose={() => {
@@ -2131,7 +2092,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 left-1/2 z-[140] -translate-x-1/2 rounded-xl border border-slate-800 bg-slate-950 px-5 py-2.5 text-xs font-bold text-white shadow-2xl dark:border-white/15 dark:bg-slate-50 dark:text-slate-950"
+          className="fixed bottom-6 left-1/2 z-[260] -translate-x-1/2 rounded-xl border border-slate-800 bg-slate-950 px-5 py-2.5 text-xs font-bold text-white shadow-2xl dark:border-white/15 dark:bg-slate-50 dark:text-slate-950"
         >
           {toastMessage}
         </div>

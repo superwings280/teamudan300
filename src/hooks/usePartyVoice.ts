@@ -11,6 +11,13 @@ const RTC_CONFIG: RTCConfiguration = {
 
 export type MicPermissionStatus = "prompt" | "granted" | "denied" | "unsupported";
 
+export interface LocalAudioTrack {
+  id: string;
+  name: string;
+  url: string;
+  size: number;
+}
+
 export const STORAGE_PARTY_MIC_GRANTED_KEY = "UDAN_PARTY_MIC_GRANTED";
 
 function readSavedMicGranted(): boolean {
@@ -45,10 +52,11 @@ interface UsePartyVoiceOptions {
 }
 
 /**
- * Free Peer-to-Peer WebRTC Voice Engine for Live Party Crown Seats:
+ * Free Peer-to-Peer WebRTC Voice + Phone Storage Music Deck Engine for Live Party Rooms:
  * - Supports direct user-gesture `requestMicPermission()` so browsers ALWAYS display the real mic prompt.
  * - Unlocks remote audio playback (`unlockRoomAudio()`) on user taps so speakers never stay muted by autoplay policy.
  * - Broadcasts live voice activity (`seat_speaking`) via Web Audio AnalyserNode without UI lag.
+ * - Plays downloaded audio/songs directly from phone storage & mixes live into WebRTC peer audio when Broadcast is ON.
  */
 export function usePartyVoice({
   myPartyId,
@@ -66,6 +74,17 @@ export function usePartyVoice({
   const activeRoomRef = useRef<PartyRoomSnapshot | null>(activeRoom);
   activeRoomRef.current = activeRoom;
 
+  // Phone storage local audio deck + Web Audio outgoing mixer refs
+  const musicElRef = useRef<HTMLAudioElement | null>(null);
+  const mixCtxRef = useRef<AudioContext | null>(null);
+  const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const musicSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const musicLocalGainRef = useRef<GainNode | null>(null);
+  const musicBroadcastGainRef = useRef<GainNode | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micGainRef = useRef<GainNode | null>(null);
+  const attachedMicStreamRef = useRef<MediaStream | null>(null);
+
   const [micActive, setMicActive] = useState(false);
   const [micError, setMicError] = useState("");
   const [micPermission, setMicPermission] = useState<MicPermissionStatus>(() =>
@@ -74,10 +93,37 @@ export function usePartyVoice({
   const [speakerMutedAll, setSpeakerMutedAll] = useState(false);
   speakerMutedRef.current = speakerMutedAll;
 
+  // Phone storage music state
+  const [musicPlaylist, setMusicPlaylist] = useState<LocalAudioTrack[]>([]);
+  const musicPlaylistRef = useRef<LocalAudioTrack[]>([]);
+  musicPlaylistRef.current = musicPlaylist;
+  const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
+  const currentTrackIdRef = useRef<string | null>(null);
+  currentTrackIdRef.current = currentTrackId;
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicCurrentTime, setMusicCurrentTime] = useState(0);
+  const [musicDuration, setMusicDuration] = useState(0);
+  const [musicVolume, setMusicVolume] = useState(0.75);
+  const musicVolumeRef = useRef(0.75);
+  musicVolumeRef.current = musicVolume;
+  const [musicLoop, setMusicLoop] = useState(false);
+  const musicLoopRef = useRef(false);
+  musicLoopRef.current = musicLoop;
+  const [broadcastMusicToRoom, setBroadcastMusicToRoom] = useState(true);
+  const broadcastMusicRef = useRef(true);
+  broadcastMusicRef.current = broadcastMusicToRoom;
+
+  const currentTrack = useMemo(
+    () => musicPlaylist.find((t) => t.id === currentTrackId) || null,
+    [musicPlaylist, currentTrackId]
+  );
+
   const mySeat = activeRoom?.seats.find((s) => s.occupantPartyId === myPartyId) || null;
   const shouldTransmitMic = Boolean(
     mySeat && !mySeat.isSelfMuted && !mySeat.isMutedByHost
   );
+  const shouldTransmitMicRef = useRef(shouldTransmitMic);
+  shouldTransmitMicRef.current = shouldTransmitMic;
 
   // Stable string key of remote peer IDs so snapshot chat/reaction updates never re-trigger WebRTC negotiation
   const remotePeerIdsKey = useMemo(() => {
@@ -132,6 +178,93 @@ export function usePartyVoice({
     };
   }, []);
 
+  /**
+   * Ensure Web Audio mixer graph exists to blend local phone music + mic into one clean outgoing WebRTC audio track.
+   */
+  const ensureAudioMixer = useCallback((): MediaStream | null => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return localStreamRef.current;
+
+      if (!mixCtxRef.current || mixCtxRef.current.state === "closed") {
+        const ctx = new AudioCtx();
+        const dest = ctx.createMediaStreamDestination();
+        mixCtxRef.current = ctx;
+        mixDestRef.current = dest;
+        musicSourceRef.current = null;
+        musicLocalGainRef.current = null;
+        musicBroadcastGainRef.current = null;
+        micSourceRef.current = null;
+        micGainRef.current = null;
+        attachedMicStreamRef.current = null;
+      }
+
+      const ctx = mixCtxRef.current;
+      const dest = mixDestRef.current!;
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
+
+      // Connect local phone audio element into mixer (once per element)
+      if (musicElRef.current && !musicSourceRef.current) {
+        const src = ctx.createMediaElementSource(musicElRef.current);
+        const localGain = ctx.createGain();
+        const broadcastGain = ctx.createGain();
+        localGain.gain.value = speakerMutedRef.current ? 0 : musicVolumeRef.current;
+        broadcastGain.gain.value = broadcastMusicRef.current ? musicVolumeRef.current : 0;
+
+        src.connect(localGain);
+        localGain.connect(ctx.destination);
+
+        src.connect(broadcastGain);
+        broadcastGain.connect(dest);
+
+        musicSourceRef.current = src;
+        musicLocalGainRef.current = localGain;
+        musicBroadcastGainRef.current = broadcastGain;
+      }
+
+      // Connect live microphone into mixer (ONLY to dest, never to ctx.destination to avoid self-echo!)
+      if (
+        localStreamRef.current &&
+        localStreamRef.current !== attachedMicStreamRef.current &&
+        localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
+      ) {
+        try {
+          micSourceRef.current?.disconnect();
+          micGainRef.current?.disconnect();
+        } catch {
+          // ignore
+        }
+        const micSrc = ctx.createMediaStreamSource(localStreamRef.current);
+        const micGain = ctx.createGain();
+        micGain.gain.value = shouldTransmitMicRef.current ? 1 : 0;
+        micSrc.connect(micGain);
+        micGain.connect(dest);
+
+        micSourceRef.current = micSrc;
+        micGainRef.current = micGain;
+        attachedMicStreamRef.current = localStreamRef.current;
+      }
+
+      return dest.stream;
+    } catch {
+      return localStreamRef.current;
+    }
+  }, []);
+
+  const getOutgoingStream = useCallback((): MediaStream | null => {
+    if (mixDestRef.current && (musicSourceRef.current || attachedMicStreamRef.current)) {
+      return mixDestRef.current.stream;
+    }
+    if (localStreamRef.current) {
+      return localStreamRef.current;
+    }
+    return null;
+  }, []);
+
   const closePeer = useCallback((remotePartyId: string) => {
     const pc = peersRef.current.get(remotePartyId);
     if (pc) {
@@ -161,6 +294,9 @@ export function usePartyVoice({
         track.enabled = false;
       }
     }
+    if (micGainRef.current) {
+      micGainRef.current.gain.value = 0;
+    }
     if (lastSpeakingRef.current) {
       lastSpeakingRef.current = false;
       sendSignal({ type: "seat_speaking", speaking: false });
@@ -178,6 +314,16 @@ export function usePartyVoice({
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    try {
+      micSourceRef.current?.disconnect();
+      micGainRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    micSourceRef.current = null;
+    micGainRef.current = null;
+    attachedMicStreamRef.current = null;
+
     if (localStreamRef.current) {
       for (const track of localStreamRef.current.getTracks()) {
         track.stop();
@@ -190,6 +336,30 @@ export function usePartyVoice({
     }
     setMicActive(false);
   }, [sendSignal]);
+
+  const stopAndClearLocalMusic = useCallback(() => {
+    if (musicElRef.current) {
+      try {
+        musicElRef.current.pause();
+        musicElRef.current.removeAttribute("src");
+        musicElRef.current.load();
+      } catch {
+        // ignore
+      }
+    }
+    for (const track of musicPlaylistRef.current) {
+      try {
+        URL.revokeObjectURL(track.url);
+      } catch {
+        // ignore
+      }
+    }
+    setMusicPlaylist([]);
+    setCurrentTrackId(null);
+    setMusicPlaying(false);
+    setMusicCurrentTime(0);
+    setMusicDuration(0);
+  }, []);
 
   const cleanupAllPeers = useCallback(() => {
     for (const id of Array.from(peersRef.current.keys())) {
@@ -248,9 +418,10 @@ export function usePartyVoice({
       }
       const pc = new RTCPeerConnection(RTC_CONFIG);
 
-      if (localStreamRef.current) {
-        for (const track of localStreamRef.current.getTracks()) {
-          pc.addTrack(track, localStreamRef.current);
+      const outgoing = getOutgoingStream();
+      if (outgoing) {
+        for (const track of outgoing.getTracks()) {
+          pc.addTrack(track, outgoing);
         }
       }
 
@@ -292,13 +463,16 @@ export function usePartyVoice({
       peersRef.current.set(remotePartyId, pc);
       return pc;
     },
-    [closePeer, sendSignal]
+    [closePeer, getOutgoingStream, sendSignal]
   );
 
   const pushOffersToCurrentPeers = useCallback(async () => {
-    const stream = localStreamRef.current;
+    const stream = getOutgoingStream();
     const room = activeRoomRef.current;
     if (!stream || !room || !myPartyId) return;
+
+    const outgoingTrack = stream.getAudioTracks()[0] || null;
+    if (!outgoingTrack) return;
 
     const targets = room.viewers
       .map((v) => v.partyId)
@@ -307,15 +481,23 @@ export function usePartyVoice({
     for (const targetId of targets) {
       try {
         const existing = peersRef.current.get(targetId);
-        if (existing && existing.signalingState === "stable" && existing.getSenders().length > 0) {
-          continue;
+        if (existing && existing.signalingState === "stable") {
+          const audioSender = existing.getSenders().find((s) => s.track?.kind === "audio");
+          if (audioSender) {
+            if (audioSender.track !== outgoingTrack) {
+              await audioSender.replaceTrack(outgoingTrack);
+            }
+            continue;
+          }
         }
         const pc = getOrCreatePeer(targetId);
-        const alreadyHasTrack = pc.getSenders().some((s) => s.track?.kind === "audio");
-        if (!alreadyHasTrack) {
-          for (const track of stream.getTracks()) {
-            pc.addTrack(track, stream);
+        const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
+        if (audioSender) {
+          if (audioSender.track !== outgoingTrack) {
+            await audioSender.replaceTrack(outgoingTrack);
           }
+        } else {
+          pc.addTrack(outgoingTrack, stream);
         }
         const offer = await pc.createOffer({ offerToReceiveAudio: true });
         await pc.setLocalDescription(offer);
@@ -328,7 +510,7 @@ export function usePartyVoice({
         // Ignore single peer failure
       }
     }
-  }, [getOrCreatePeer, myPartyId, sendSignal]);
+  }, [getOrCreatePeer, getOutgoingStream, myPartyId, sendSignal]);
 
   /**
    * Call DIRECTLY inside user click handlers (Unmute / Take Seat / Accept Seat Invite)
@@ -357,10 +539,12 @@ export function usePartyVoice({
           for (const t of localStreamRef.current.getAudioTracks()) {
             t.enabled = true;
           }
+          if (micGainRef.current) micGainRef.current.gain.value = 1;
           writeSavedMicGranted(true);
           setMicPermission("granted");
           setMicError("");
           setMicActive(true);
+          ensureAudioMixer();
           startVadMonitor(localStreamRef.current);
           void pushOffersToCurrentPeers();
           return { ok: true };
@@ -380,6 +564,7 @@ export function usePartyVoice({
         setMicPermission("granted");
         setMicError("");
         setMicActive(true);
+        ensureAudioMixer();
         startVadMonitor(stream);
         void pushOffersToCurrentPeers();
         return { ok: true };
@@ -405,8 +590,194 @@ export function usePartyVoice({
         return { ok: false, denied: isDenied, error: message };
       }
     },
-    [onVoiceError, pushOffersToCurrentPeers, startVadMonitor]
+    [ensureAudioMixer, onVoiceError, pushOffersToCurrentPeers, startVadMonitor]
   );
+
+  /* ==================== PHONE STORAGE AUDIO / SONG PLAYER ==================== */
+
+  const ensureMusicElement = useCallback((): HTMLAudioElement => {
+    if (musicElRef.current) return musicElRef.current;
+    const el = document.createElement("audio");
+    el.preload = "metadata";
+    el.setAttribute("playsinline", "true");
+    el.style.display = "none";
+
+    el.addEventListener("timeupdate", () => {
+      setMusicCurrentTime(el.currentTime || 0);
+    });
+    el.addEventListener("loadedmetadata", () => {
+      setMusicDuration(Number.isFinite(el.duration) ? el.duration : 0);
+    });
+    el.addEventListener("play", () => setMusicPlaying(true));
+    el.addEventListener("pause", () => setMusicPlaying(false));
+    el.addEventListener("ended", () => {
+      if (musicLoopRef.current) {
+        el.currentTime = 0;
+        void el.play().catch(() => {});
+        return;
+      }
+      const list = musicPlaylistRef.current;
+      const curIdx = list.findIndex((t) => t.id === currentTrackIdRef.current);
+      if (list.length > 1 && curIdx >= 0) {
+        const nextItem = list[(curIdx + 1) % list.length];
+        setCurrentTrackId(nextItem.id);
+        el.src = nextItem.url;
+        void el.play().catch(() => {});
+      } else {
+        setMusicPlaying(false);
+      }
+    });
+
+    document.body.appendChild(el);
+    musicElRef.current = el;
+    return el;
+  }, []);
+
+  const playLocalTrack = useCallback(
+    async (trackId?: string) => {
+      const list = musicPlaylistRef.current;
+      if (list.length === 0) return;
+      const target =
+        (trackId ? list.find((t) => t.id === trackId) : null) ||
+        list.find((t) => t.id === currentTrackIdRef.current) ||
+        list[0];
+      if (!target) return;
+
+      const el = ensureMusicElement();
+      ensureAudioMixer();
+      if (mixCtxRef.current && mixCtxRef.current.state === "suspended") {
+        await mixCtxRef.current.resume().catch(() => {});
+      }
+      if (el.src !== target.url) {
+        el.src = target.url;
+        setMusicCurrentTime(0);
+        setMusicDuration(0);
+      }
+      setCurrentTrackId(target.id);
+      try {
+        await el.play();
+        setMusicPlaying(true);
+        if (broadcastMusicRef.current && activeRoomRef.current) {
+          void pushOffersToCurrentPeers();
+        }
+      } catch {
+        onVoiceError?.("Tap Play again to start audio playback.");
+      }
+    },
+    [ensureAudioMixer, ensureMusicElement, onVoiceError, pushOffersToCurrentPeers]
+  );
+
+  const toggleMusicPlay = useCallback(async () => {
+    const el = musicElRef.current;
+    if (el && !el.paused && currentTrackIdRef.current) {
+      el.pause();
+      setMusicPlaying(false);
+      return;
+    }
+    await playLocalTrack(currentTrackIdRef.current || undefined);
+  }, [playLocalTrack]);
+
+  const nextLocalTrack = useCallback(() => {
+    const list = musicPlaylistRef.current;
+    if (list.length === 0) return;
+    const idx = list.findIndex((t) => t.id === currentTrackIdRef.current);
+    const next = list[(idx + 1) % list.length];
+    if (next) void playLocalTrack(next.id);
+  }, [playLocalTrack]);
+
+  const prevLocalTrack = useCallback(() => {
+    const list = musicPlaylistRef.current;
+    if (list.length === 0) return;
+    const idx = list.findIndex((t) => t.id === currentTrackIdRef.current);
+    const prev = list[(idx - 1 + list.length) % list.length];
+    if (prev) void playLocalTrack(prev.id);
+  }, [playLocalTrack]);
+
+  const seekLocalMusic = useCallback((seconds: number) => {
+    const el = musicElRef.current;
+    if (!el || !Number.isFinite(seconds)) return;
+    el.currentTime = Math.max(0, Math.min(seconds, el.duration || seconds));
+    setMusicCurrentTime(el.currentTime);
+  }, []);
+
+  const addLocalAudioFiles = useCallback(
+    (files: FileList | File[]) => {
+      const arr = Array.from(files || []);
+      const valid = arr.filter(
+        (f) =>
+          f.type.startsWith("audio/") ||
+          /\.(mp3|m4a|wav|ogg|aac|flac|opus|webm)$/i.test(f.name)
+      );
+      if (valid.length === 0) {
+        onVoiceError?.("Please pick downloaded audio files (.mp3, .m4a, .wav, .aac, .ogg).");
+        return 0;
+      }
+      const created: LocalAudioTrack[] = valid.map((file, idx) => ({
+        id: `AUD-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name.replace(/\.[^/.]+$/, "").slice(0, 64),
+        url: URL.createObjectURL(file),
+        size: file.size,
+      }));
+      const nextList = [...musicPlaylistRef.current, ...created];
+      musicPlaylistRef.current = nextList;
+      setMusicPlaylist(nextList);
+
+      // Auto-play the first picked song immediately if nothing is playing
+      if (!currentTrackIdRef.current || !musicPlaying) {
+        void playLocalTrack(created[0].id);
+      }
+      return created.length;
+    },
+    [musicPlaying, onVoiceError, playLocalTrack]
+  );
+
+  const removeLocalAudioTrack = useCallback((id: string) => {
+    const list = musicPlaylistRef.current;
+    const target = list.find((t) => t.id === id);
+    if (target) {
+      try {
+        URL.revokeObjectURL(target.url);
+      } catch {
+        // ignore
+      }
+    }
+    const nextList = list.filter((t) => t.id !== id);
+    musicPlaylistRef.current = nextList;
+    setMusicPlaylist(nextList);
+
+    if (currentTrackIdRef.current === id) {
+      if (musicElRef.current) {
+        musicElRef.current.pause();
+        musicElRef.current.removeAttribute("src");
+      }
+      setMusicPlaying(false);
+      setMusicCurrentTime(0);
+      setMusicDuration(0);
+      setCurrentTrackId(nextList[0]?.id || null);
+    }
+  }, []);
+
+  // Sync music volume / speaker mute / broadcast toggle into Web Audio gain nodes
+  useEffect(() => {
+    if (musicLocalGainRef.current) {
+      musicLocalGainRef.current.gain.value = speakerMutedAll ? 0 : musicVolume;
+    }
+    if (musicBroadcastGainRef.current) {
+      musicBroadcastGainRef.current.gain.value = broadcastMusicToRoom ? musicVolume : 0;
+    }
+    if (musicPlaying && broadcastMusicToRoom && activeRoom?.roomId) {
+      ensureAudioMixer();
+      void pushOffersToCurrentPeers();
+    }
+  }, [
+    musicVolume,
+    speakerMutedAll,
+    broadcastMusicToRoom,
+    musicPlaying,
+    activeRoom?.roomId,
+    ensureAudioMixer,
+    pushOffersToCurrentPeers,
+  ]);
 
   /**
    * Call on any user click inside the room to guarantee remote speakers are unlocked
@@ -415,6 +786,9 @@ export function usePartyVoice({
   const unlockRoomAudio = useCallback(() => {
     if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
       void audioCtxRef.current.resume().catch(() => {});
+    }
+    if (mixCtxRef.current && mixCtxRef.current.state === "suspended") {
+      void mixCtxRef.current.resume().catch(() => {});
     }
     for (const audioEl of remoteAudioElsRef.current.values()) {
       audioEl.muted = speakerMutedRef.current;
@@ -438,12 +812,17 @@ export function usePartyVoice({
   useEffect(() => {
     if (!activeRoom?.roomId || !myPartyId) {
       releaseLocalMic();
+      stopAndClearLocalMusic();
       cleanupAllPeers();
       return;
     }
 
     if (!shouldTransmitMic) {
       muteLocalMic();
+      if (musicPlaying && broadcastMusicToRoom) {
+        ensureAudioMixer();
+        void pushOffersToCurrentPeers();
+      }
       return;
     }
 
@@ -454,7 +833,9 @@ export function usePartyVoice({
       for (const t of localStreamRef.current.getAudioTracks()) {
         t.enabled = true;
       }
+      if (micGainRef.current) micGainRef.current.gain.value = 1;
       setMicActive(true);
+      ensureAudioMixer();
       startVadMonitor(localStreamRef.current);
       void pushOffersToCurrentPeers();
     } else {
@@ -466,11 +847,15 @@ export function usePartyVoice({
     remotePeerIdsKey,
     myPartyId,
     shouldTransmitMic,
+    musicPlaying,
+    broadcastMusicToRoom,
+    ensureAudioMixer,
     pushOffersToCurrentPeers,
     requestMicPermission,
     startVadMonitor,
     muteLocalMic,
     releaseLocalMic,
+    stopAndClearLocalMusic,
     cleanupAllPeers,
   ]);
 
@@ -492,11 +877,12 @@ export function usePartyVoice({
           await pc.setRemoteDescription(
             new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit)
           );
-          if (localStreamRef.current) {
+          const outgoing = getOutgoingStream();
+          if (outgoing) {
             const hasAudio = pc.getSenders().some((s) => s.track?.kind === "audio");
             if (!hasAudio) {
-              for (const track of localStreamRef.current.getTracks()) {
-                pc.addTrack(track, localStreamRef.current);
+              for (const track of outgoing.getTracks()) {
+                pc.addTrack(track, outgoing);
               }
             }
           }
@@ -540,13 +926,26 @@ export function usePartyVoice({
         }
       }
     },
-    [myPartyId, closePeer, getOrCreatePeer, sendSignal]
+    [myPartyId, closePeer, getOrCreatePeer, getOutgoingStream, sendSignal]
   );
 
   const stopVoice = useCallback(() => {
     releaseLocalMic();
+    stopAndClearLocalMusic();
     cleanupAllPeers();
-  }, [releaseLocalMic, cleanupAllPeers]);
+    if (mixCtxRef.current && mixCtxRef.current.state !== "closed") {
+      void mixCtxRef.current.close().catch(() => {});
+      mixCtxRef.current = null;
+      mixDestRef.current = null;
+      musicSourceRef.current = null;
+      musicLocalGainRef.current = null;
+      musicBroadcastGainRef.current = null;
+    }
+    if (musicElRef.current) {
+      musicElRef.current.remove();
+      musicElRef.current = null;
+    }
+  }, [releaseLocalMic, stopAndClearLocalMusic, cleanupAllPeers]);
 
   // Full cleanup on unmount
   useEffect(() => {
@@ -565,5 +964,25 @@ export function usePartyVoice({
     unlockRoomAudio,
     handleIncomingSignal,
     stopVoice,
+    // Phone storage music player deck
+    musicPlaylist,
+    currentTrack,
+    currentTrackId,
+    musicPlaying,
+    musicCurrentTime,
+    musicDuration,
+    musicVolume,
+    setMusicVolume,
+    musicLoop,
+    setMusicLoop,
+    broadcastMusicToRoom,
+    setBroadcastMusicToRoom,
+    addLocalAudioFiles,
+    removeLocalAudioTrack,
+    playLocalTrack,
+    toggleMusicPlay,
+    nextLocalTrack,
+    prevLocalTrack,
+    seekLocalMusic,
   };
 }

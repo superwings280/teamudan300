@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { calculatePartyLevel } from "../lib/partyEngine";
+import { calculatePartyLevel, getPartyProfileFrame } from "../lib/partyEngine";
 import { PlayerDpAvatar } from "./SlotArtwork";
 
 interface PartyLevelBadgeProps {
@@ -276,10 +276,19 @@ interface PartyAvatarProps {
   dp: string;
   name: string;
   size?: "xs" | "sm" | "md" | "lg" | "xl";
+  level?: number;
+  showFrame?: boolean;
   className?: string;
 }
 
-export function PartyAvatar({ dp, name, size = "md", className = "" }: PartyAvatarProps) {
+export function PartyAvatar({
+  dp,
+  name,
+  size = "md",
+  level = 1,
+  showFrame = false,
+  className = "",
+}: PartyAvatarProps) {
   const [imgError, setImgError] = useState(false);
 
   const sizeClass =
@@ -298,34 +307,6 @@ export function PartyAvatar({ dp, name, size = "md", className = "" }: PartyAvat
     dp &&
     (dp.startsWith("https://") || dp.startsWith("data:image/"));
 
-  if (isUrlOrData) {
-    return (
-      <div
-        className={`relative shrink-0 overflow-hidden rounded-full border-2 border-[#E2B257]/80 bg-[#23151B] shadow-md ${sizeClass} ${className}`}
-      >
-        <img
-          src={dp}
-          alt={name}
-          referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
-          className="h-full w-full object-cover"
-        />
-      </div>
-    );
-  }
-
-  if (dp && dp.startsWith("avatar:")) {
-    return (
-      <div className={`shrink-0 ${className}`}>
-        <PlayerDpAvatar
-          dp={dp}
-          name={name}
-          size={size === "xs" || size === "sm" ? "sm" : size === "xl" || size === "lg" ? "lg" : "md"}
-        />
-      </div>
-    );
-  }
-
   const initials = (name || "U")
     .trim()
     .split(/\s+/)
@@ -333,11 +314,299 @@ export function PartyAvatar({ dp, name, size = "md", className = "" }: PartyAvat
     .map((w) => w[0]?.toUpperCase() || "")
     .join("");
 
+  const renderCoreAvatar = (extraBorderClass: string) => {
+    if (isUrlOrData) {
+      return (
+        <div
+          className={`relative shrink-0 overflow-hidden rounded-full bg-[#23151B] shadow-md ${extraBorderClass} ${sizeClass}`}
+        >
+          <img
+            src={dp}
+            alt={name}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="h-full w-full object-cover"
+          />
+        </div>
+      );
+    }
+
+    if (dp && dp.startsWith("avatar:")) {
+      return (
+        <div
+          className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full ${extraBorderClass} ${sizeClass}`}
+        >
+          <PlayerDpAvatar
+            dp={dp}
+            name={name}
+            size={size === "xs" || size === "sm" ? "sm" : size === "xl" || size === "lg" ? "lg" : "md"}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#8E1E3B] to-[#3B0A1A] font-display font-extrabold text-[#FEF3C7] shadow-md ${extraBorderClass} ${sizeClass}`}
+      >
+        {initials || "U"}
+      </div>
+    );
+  };
+
+  if (!showFrame) {
+    return (
+      <div className={`inline-flex shrink-0 ${className}`}>
+        {renderCoreAvatar("border-2 border-[#E2B257]/80")}
+      </div>
+    );
+  }
+
+  const frame = getPartyProfileFrame(level);
+  const padClass =
+    size === "xs"
+      ? "p-[3px]"
+      : size === "sm"
+        ? "p-[3.5px]"
+        : size === "md"
+          ? "p-[4px]"
+          : size === "lg"
+            ? "p-[5px]"
+            : "p-[6px]";
+
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-full border-2 border-[#E2B257]/80 bg-gradient-to-br from-[#8E1E3B] to-[#3B0A1A] font-display font-extrabold text-[#FEF3C7] shadow-md ${sizeClass} ${className}`}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full select-none ${padClass} ${className}`}
+      title={`${frame.name} (${frame.rangeLabel})`}
     >
-      {initials || "U"}
+      {/* Ambient pulsing halo glow */}
+      <span
+        aria-hidden="true"
+        className="tp-frame-pulse pointer-events-none absolute -inset-1 rounded-full blur-[5px]"
+        style={{ background: frame.glowRgba }}
+      />
+
+      {/* Primary spinning conic metallic/gem ring */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 rounded-full ${
+          frame.id === "mythic-diamond" || frame.id === "sovereign-gold"
+            ? "tp-frame-spin-fast"
+            : "tp-frame-spin"
+        }`}
+        style={{ background: frame.ringGradient }}
+      />
+
+      {/* Secondary counter-rotating ornate SVG ring per frame tier */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 120 120"
+        fill="none"
+        className={`pointer-events-none absolute -inset-[10%] h-[120%] w-[120%] overflow-visible ${
+          frame.id === "bronze-ember"
+            ? "tp-frame-spin"
+            : frame.id === "silver-wing" || frame.id === "sapphire-crown"
+              ? "tp-frame-spin-rev"
+              : "tp-frame-spin-rev"
+        }`}
+      >
+        {/* Lv.1-4 Bronze Ember: dotted spark orbit + 4 copper embers */}
+        {frame.id === "bronze-ember" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="54"
+              stroke={frame.secondaryHex}
+              strokeOpacity="0.6"
+              strokeWidth="1.4"
+              strokeDasharray="6 8"
+            />
+            <circle cx="60" cy="6" r="3.4" fill="#FDE68A" />
+            <circle cx="114" cy="60" r="2.4" fill="#F59E0B" />
+            <circle cx="60" cy="114" r="3.4" fill="#FDE68A" />
+            <circle cx="6" cy="60" r="2.4" fill="#F59E0B" />
+          </>
+        )}
+
+        {/* Lv.5-9 Silver Wing: dual crescent arcs + chrome wing nodes */}
+        {frame.id === "silver-wing" && (
+          <>
+            <path
+              d="M14 40 A50 50 0 0 1 40 14"
+              stroke="#FFFFFF"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+            />
+            <path
+              d="M106 80 A50 50 0 0 1 80 106"
+              stroke="#FFFFFF"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+            />
+            <polygon points="60,3 64,10 60,15 56,10" fill="#FFFFFF" />
+            <polygon points="60,117 64,110 60,105 56,110" fill="#CBD5E1" />
+          </>
+        )}
+
+        {/* Lv.10-19 Emerald Lotus: 8 scalloped jade jewels */}
+        {frame.id === "emerald-lotus" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="54"
+              stroke="#6EE7B7"
+              strokeOpacity="0.7"
+              strokeWidth="1.8"
+              strokeDasharray="10 6"
+            />
+            {[0, 60, 120, 180, 240, 300].map((deg) => (
+              <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                <polygon points="60,2 64,9 60,14 56,9" fill="#FDE047" stroke="#065F46" strokeWidth="0.9" />
+              </g>
+            ))}
+          </>
+        )}
+
+        {/* Lv.20-29 Sapphire Crown: celestial starlight orbit */}
+        {frame.id === "sapphire-crown" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="55"
+              stroke="#93C5FD"
+              strokeOpacity="0.8"
+              strokeWidth="1.6"
+              strokeDasharray="14 6 3 6"
+            />
+            {[0, 90, 180, 270].map((deg) => (
+              <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                <polygon
+                  points="60,2 62.5,7.5 68,10 62.5,12.5 60,18 57.5,12.5 52,10 57.5,7.5"
+                  fill="#FEF08A"
+                />
+              </g>
+            ))}
+          </>
+        )}
+
+        {/* Lv.30-39 Ruby Phoenix: sweeping flame plumes + golden sparks */}
+        {frame.id === "ruby-phoenix" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="54.5"
+              stroke="#FDA4AF"
+              strokeWidth="2.2"
+              strokeDasharray="20 8"
+              strokeLinecap="round"
+            />
+            {[0, 72, 144, 216, 288].map((deg) => (
+              <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                <path d="M60 1 C64 6, 65 11, 60 15 C55 11, 56 6, 60 1 Z" fill="#FDE047" />
+                <circle cx="60" cy="9" r="2.2" fill="#F43F5E" />
+              </g>
+            ))}
+          </>
+        )}
+
+        {/* Lv.40-49 Amethyst Nebula: prismatic hex facets & twin stars */}
+        {frame.id === "amethyst-nebula" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="55"
+              stroke="#F0ABFC"
+              strokeWidth="2"
+              strokeDasharray="12 5 4 5"
+            />
+            {[30, 90, 150, 210, 270, 330].map((deg) => (
+              <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                <polygon points="60,2 65,8 60,14 55,8" fill="#E879F9" stroke="#FEF08A" strokeWidth="1" />
+              </g>
+            ))}
+          </>
+        )}
+
+        {/* Lv.50-74 Sovereign Gold: imperial sunburst rays */}
+        {frame.id === "sovereign-gold" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="55"
+              stroke="#FEF08A"
+              strokeWidth="2.4"
+              strokeDasharray="16 5"
+            />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+              <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                <polygon points="60,0 63.5,8.5 60,13 56.5,8.5" fill="#FDE047" stroke="#92400E" strokeWidth="0.8" />
+              </g>
+            ))}
+          </>
+        )}
+
+        {/* Lv.75+ Mythic Diamond: cosmic triple prism facets */}
+        {frame.id === "mythic-diamond" && (
+          <>
+            <circle
+              cx="60"
+              cy="60"
+              r="56"
+              stroke="#BAE6FD"
+              strokeWidth="2.2"
+              strokeDasharray="18 5 4 5"
+            />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+              <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                <polygon
+                  points="60,0 64.5,7.5 60,15 55.5,7.5"
+                  fill={deg % 90 === 0 ? "#FEF08A" : "#7DD3FC"}
+                  stroke="#FFFFFF"
+                  strokeWidth="0.9"
+                />
+              </g>
+            ))}
+          </>
+        )}
+      </svg>
+
+      {/* Top Static Floating Crest for Lv.20+ (Sapphire, Ruby, Amethyst, Sovereign Gold, Mythic Diamond) */}
+      {(frame.id === "sapphire-crown" ||
+        frame.id === "ruby-phoenix" ||
+        frame.id === "amethyst-nebula" ||
+        frame.id === "sovereign-gold" ||
+        frame.id === "mythic-diamond") &&
+        size !== "xs" && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 36 22"
+            fill="none"
+            className={`tp-frame-crown pointer-events-none absolute -top-2.5 left-1/2 z-20 -translate-x-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)] ${
+              size === "sm" ? "h-3.5 w-5" : size === "md" ? "h-4 w-6" : "h-5 w-8"
+            }`}
+          >
+            <path
+              d="M3 18L7 6L14 12L18 2L22 12L29 6L33 18H3Z"
+              fill={frame.accentHex}
+              stroke="#FFFFFF"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <circle cx="18" cy="12" r="2.6" fill={frame.primaryHex} stroke="#FFF" strokeWidth="1" />
+          </svg>
+        )}
+
+      {/* Inner Dark Rim Separator + Crisp Unobstructed Circular DP */}
+      <div className="relative z-10 rounded-full bg-[#160B10] p-[2px]">
+        {renderCoreAvatar("border border-white/25")}
+      </div>
     </div>
   );
 }
+

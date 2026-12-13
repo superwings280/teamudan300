@@ -15,6 +15,8 @@ import {
 import type {
   PartyChatMessage,
   PartyDatabaseSlice,
+  PartyDirectMessage,
+  PartyDmThreadSummary,
   PartyGender,
   PartyNotification,
   PartyPublicUserCard,
@@ -203,6 +205,7 @@ export function createDefaultPartyData(): PartyDatabaseSlice {
     nextIdSeq: 501001,
     users: [],
     rooms: [],
+    directMessages: [],
   };
 }
 
@@ -218,6 +221,9 @@ export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
   }
   if (!Array.isArray(db.partyData.rooms)) {
     db.partyData.rooms = [];
+  }
+  if (!Array.isArray(db.partyData.directMessages)) {
+    db.partyData.directMessages = [];
   }
   return db.partyData;
 }
@@ -508,7 +514,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const liveRoom = blocked ? null : findLiveRoomOfUser(target.partyId);
     const followers = Array.isArray(target.followers) ? target.followers : [];
     const following = Array.isArray(target.following) ? target.following : [];
+    const followingLowerSet = new Set(following.map((id) => id.toLowerCase()));
+    const friendsCount = followers.filter((id) => followingLowerSet.has(id.toLowerCase())).length;
     const viewerFollowing = viewer && Array.isArray(viewer.following) ? viewer.following : [];
+    const isFollowingByMe = viewer ? viewerFollowing.includes(target.partyId) : false;
+    const followsMe = viewer ? following.includes(viewer.partyId) : false;
     return {
       partyId: target.partyId,
       name: target.name,
@@ -530,7 +540,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       isBlacklistedByMe: viewer ? (viewer.blacklist || []).includes(target.partyId) : false,
       followersCount: followers.length,
       followingCount: following.length,
-      isFollowingByMe: viewer ? viewerFollowing.includes(target.partyId) : false,
+      friendsCount,
+      isFollowingByMe,
+      followsMe,
+      isFriendWithMe: Boolean(isFollowingByMe && followsMe),
     };
   }
 
@@ -722,6 +735,50 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
   }
 
+  function broadcastRoomsUpdated(dbOverride?: StoredPortalDatabase): void {
+    const db = dbOverride || ensureDatabase();
+    const partyData = getPartySlice(db);
+    for (const client of connectedClients) {
+      if (client.partyId && client.ws.readyState === WebSocket.OPEN) {
+        const viewer = partyData.users.find((u) => u.partyId === client.partyId) || null;
+        sendWs(client.ws, {
+          type: "rooms_updated",
+          rooms: listVisibleRoomsForUser(db, viewer),
+        });
+      }
+    }
+  }
+
+  function notifyFollowersHostWentLive(
+    db: StoredPortalDatabase,
+    hostUser: PartyUserProfile,
+    runtime: LiveRoomRuntime
+  ): void {
+    if (!Array.isArray(hostUser.followers) || hostUser.followers.length === 0) return;
+    const partyData = getPartySlice(db);
+    const hostLevel = calculatePartyLevel(hostUser.xp).level;
+    for (const followerId of hostUser.followers) {
+      const follower = partyData.users.find(
+        (u) => u.partyId.toLowerCase() === followerId.toLowerCase()
+      );
+      if (!follower || follower.partyId === hostUser.partyId) continue;
+      if (isBlacklistedEitherWay(hostUser, follower)) continue;
+      pushNotificationToUser(db, follower, {
+        type: "room_live",
+        fromPartyId: hostUser.partyId,
+        fromName: hostUser.name,
+        fromDp: hostUser.dp,
+        fromLevel: hostLevel,
+        roomId: runtime.roomId,
+        roomTitle: runtime.title,
+        roomLocked: runtime.isLocked,
+        message: runtime.isLocked
+          ? `🔒 ${hostUser.name} opened a Private Party Room: "${runtime.title}"`
+          : `🔥 ${hostUser.name} is LIVE in Party Room: "${runtime.title}"`,
+      });
+    }
+  }
+
   function appendRoomMessage(room: LiveRoomRuntime, msg: PartyChatMessage): void {
     room.messages.push(msg);
     if (room.messages.length > MAX_ROOM_MESSAGES) {
@@ -785,6 +842,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const db = ensureDatabase();
     persistRoomMetadata(room, db);
     liveRooms.delete(roomId);
+    broadcastRoomsUpdated(db);
     return true;
   }
 
@@ -837,6 +895,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           if (client.roomId === roomId) client.roomId = null;
         }
         liveRooms.delete(roomId);
+        broadcastRoomsUpdated(db);
         continue;
       }
       if (stored) {
@@ -1148,7 +1207,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   app.get("/api/party/user/:partyId/connections", (req, res) => {
     const db = ensureDatabase();
     const auth = resolvePartyAuth(req, db);
-    const viewer = auth?.user || null;
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const viewer = auth.user;
     const pid = String(req.params.partyId || "").trim().toLowerCase();
     const partyData = getPartySlice(db);
     const target = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
@@ -1156,6 +1219,15 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Team Party ID not found." });
       return;
     }
+    // STRICT PRIVACY: Only the account owner can view their own Followers, Following & Friends lists!
+    if (viewer.partyId.toLowerCase() !== target.partyId.toLowerCase()) {
+      res.status(403).json({
+        success: false,
+        message: "Followers, Following & Friends lists are private and only visible to your own profile.",
+      });
+      return;
+    }
+
     const userById = new Map<string, PartyUserProfile>();
     for (const u of partyData.users) {
       userById.set(u.partyId.toLowerCase(), u);
@@ -1168,14 +1240,25 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return b.level - a.level;
       });
 
+    const targetFollowers = Array.isArray(target.followers) ? target.followers : [];
+    const targetFollowing = Array.isArray(target.following) ? target.following : [];
+    const followingLowerSet = new Set(targetFollowing.map((id) => id.toLowerCase()));
+
     const followers = sortCards(
-      (Array.isArray(target.followers) ? target.followers : [])
+      targetFollowers
         .map((id) => userById.get(id.toLowerCase()))
         .filter((u): u is PartyUserProfile => Boolean(u))
         .map((u) => buildPublicUserCard(u, viewer))
     );
     const following = sortCards(
-      (Array.isArray(target.following) ? target.following : [])
+      targetFollowing
+        .map((id) => userById.get(id.toLowerCase()))
+        .filter((u): u is PartyUserProfile => Boolean(u))
+        .map((u) => buildPublicUserCard(u, viewer))
+    );
+    const friends = sortCards(
+      targetFollowers
+        .filter((id) => followingLowerSet.has(id.toLowerCase()))
         .map((id) => userById.get(id.toLowerCase()))
         .filter((u): u is PartyUserProfile => Boolean(u))
         .map((u) => buildPublicUserCard(u, viewer))
@@ -1185,6 +1268,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       targetPartyId: target.partyId,
       targetName: target.name,
+      friends,
       followers,
       following,
     });
@@ -1299,6 +1383,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     target.updatedAtIso = nowIso;
     saveDatabase(db);
 
+    const targetFollowsActor =
+      Array.isArray(target.following) && target.following.includes(actor.partyId);
+    const becameFriend = action === "follow" && targetFollowsActor;
+
     if (action === "follow" && !wasFollowing) {
       const actorLevel = calculatePartyLevel(actor.xp).level;
       pushNotificationToUser(db, target, {
@@ -1307,7 +1395,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         fromName: actor.name,
         fromDp: actor.dp,
         fromLevel: actorLevel,
-        message: `${actor.name} (${actor.partyId}) started following you!`,
+        message: becameFriend
+          ? `🤝 You and ${actor.name} (${actor.partyId}) are now Friends! (Mutual Follow)`
+          : `${actor.name} (${actor.partyId}) started following you!`,
       });
     }
 
@@ -1317,7 +1407,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       targetUser: buildPublicUserCard(target, actor),
       message:
         action === "follow"
-          ? `Following ${target.name}! Notification sent.`
+          ? becameFriend
+            ? `🤝 You and ${target.name} are now Friends! (Mutual Follow)`
+            : `Following ${target.name}! Notification sent.`
           : `Unfollowed ${target.name}.`,
     });
   });
@@ -1361,6 +1453,270 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.post("/api/party/notifications/clear", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const body = (req.body || {}) as { notificationId?: string };
+    const singleId = String(body.notificationId || "").trim();
+    const list = Array.isArray(auth.user.notifications) ? auth.user.notifications : [];
+    const nextList = singleId ? list.filter((item) => item.id !== singleId) : [];
+    auth.user.notifications = nextList;
+    saveDatabase(db);
+    res.json({
+      success: true,
+      notifications: nextList.slice(0, 40),
+      unreadCount: nextList.filter((n) => !n.read).length,
+      message: singleId ? "Notification removed." : "All notifications cleared.",
+    });
+  });
+
+  /* ==================== PRIVATE MESSAGING (PM / DIRECT CHAT) ==================== */
+
+  function buildDmConversationId(aPartyId: string, bPartyId: string): string {
+    const pair = [aPartyId.trim().toUpperCase(), bPartyId.trim().toUpperCase()].sort();
+    return `${pair[0]}::${pair[1]}`;
+  }
+
+  function countUnreadDmsForUser(partyData: PartyDatabaseSlice, partyId: string): number {
+    const meLower = partyId.toLowerCase();
+    return (partyData.directMessages || []).filter(
+      (m) => m.toPartyId.toLowerCase() === meLower && !m.read
+    ).length;
+  }
+
+  app.get("/api/party/dm/threads", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const me = auth.user;
+    const meLower = me.partyId.toLowerCase();
+    const partyData = getPartySlice(db);
+    const allMsgs = partyData.directMessages || [];
+
+    const userMap = new Map<string, PartyUserProfile>();
+    for (const u of partyData.users) {
+      userMap.set(u.partyId.toLowerCase(), u);
+    }
+
+    const threadMap = new Map<
+      string,
+      { partnerId: string; lastMessage: PartyDirectMessage; unreadCount: number }
+    >();
+
+    for (const m of allMsgs) {
+      const fromMe = m.fromPartyId.toLowerCase() === meLower;
+      const toMe = m.toPartyId.toLowerCase() === meLower;
+      if (!fromMe && !toMe) continue;
+      const partnerId = fromMe ? m.toPartyId : m.fromPartyId;
+      const key = partnerId.toLowerCase();
+      const existing = threadMap.get(key);
+      const isUnread = toMe && !m.read;
+      if (!existing) {
+        threadMap.set(key, {
+          partnerId,
+          lastMessage: m,
+          unreadCount: isUnread ? 1 : 0,
+        });
+      } else {
+        if (m.createdAtIso >= existing.lastMessage.createdAtIso) {
+          existing.lastMessage = m;
+        }
+        if (isUnread) existing.unreadCount += 1;
+      }
+    }
+
+    const threads: PartyDmThreadSummary[] = [];
+    for (const entry of threadMap.values()) {
+      const partnerUser = userMap.get(entry.partnerId.toLowerCase());
+      if (!partnerUser) continue;
+      if (isBlacklistedEitherWay(me, partnerUser)) continue;
+      threads.push({
+        conversationId: buildDmConversationId(me.partyId, partnerUser.partyId),
+        partner: buildPublicUserCard(partnerUser, me),
+        lastMessage: entry.lastMessage,
+        unreadCount: entry.unreadCount,
+      });
+    }
+
+    threads.sort((a, b) => b.lastMessage.createdAtIso.localeCompare(a.lastMessage.createdAtIso));
+
+    res.json({
+      success: true,
+      threads,
+      totalUnread: threads.reduce((acc, t) => acc + t.unreadCount, 0),
+    });
+  });
+
+  app.get("/api/party/dm/messages/:partnerPartyId", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const me = auth.user;
+    const partnerPid = String(req.params.partnerPartyId || "").trim().toLowerCase();
+    const partyData = getPartySlice(db);
+    const partner = partyData.users.find((u) => u.partyId.toLowerCase() === partnerPid);
+    if (!partner) {
+      res.status(404).json({ success: false, message: "User not found." });
+      return;
+    }
+    if (partner.partyId.toLowerCase() === me.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "Cannot start a private chat with yourself." });
+      return;
+    }
+    if (isBlacklistedEitherWay(me, partner)) {
+      res.status(403).json({ success: false, message: "Messaging blocked due to blacklist settings." });
+      return;
+    }
+
+    const convId = buildDmConversationId(me.partyId, partner.partyId);
+    const meLower = me.partyId.toLowerCase();
+    let changed = false;
+    const messages = (partyData.directMessages || [])
+      .filter((m) => m.conversationId === convId)
+      .map((m) => {
+        if (m.toPartyId.toLowerCase() === meLower && !m.read) {
+          m.read = true;
+          changed = true;
+        }
+        return m;
+      })
+      .slice(-120);
+
+    if (changed) {
+      saveDatabase(db);
+    }
+
+    res.json({
+      success: true,
+      conversationId: convId,
+      partner: buildPublicUserCard(partner, me),
+      messages,
+      totalUnread: countUnreadDmsForUser(partyData, me.partyId),
+    });
+  });
+
+  app.post("/api/party/dm/send", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const actor = auth.user;
+    if (isTimeRestrictionActive(actor.bannedUntilIso)) {
+      res.status(403).json({ success: false, message: "Your account is suspended." });
+      return;
+    }
+    if (isTimeRestrictionActive(actor.globalCommentMutedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        message: `You are muted from messaging (${formatRemainingRestriction(actor.globalCommentMutedUntilIso)}).`,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { toPartyId?: string; text?: string };
+    const toPartyId = String(body.toPartyId || "").trim();
+    const text = String(body.text || "").trim().slice(0, 500);
+    if (!toPartyId || !text) {
+      res.status(400).json({ success: false, message: "Recipient and message text are required." });
+      return;
+    }
+    if (toPartyId.toLowerCase() === actor.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "Cannot send a private message to yourself." });
+      return;
+    }
+
+    const partyData = getPartySlice(db);
+    const target = partyData.users.find((u) => u.partyId.toLowerCase() === toPartyId.toLowerCase());
+    if (!target) {
+      res.status(404).json({ success: false, message: "Recipient not found." });
+      return;
+    }
+    if (isBlacklistedEitherWay(actor, target)) {
+      res.status(403).json({
+        success: false,
+        message: "Cannot send private message due to blacklist settings.",
+      });
+      return;
+    }
+
+    const convId = buildDmConversationId(actor.partyId, target.partyId);
+    const dmRecord: PartyDirectMessage = {
+      id: `DM-${crypto.randomBytes(6).toString("hex")}`,
+      conversationId: convId,
+      fromPartyId: actor.partyId,
+      toPartyId: target.partyId,
+      text,
+      createdAtIso: new Date().toISOString(),
+      read: false,
+    };
+
+    partyData.directMessages = partyData.directMessages || [];
+    partyData.directMessages.push(dmRecord);
+    if (partyData.directMessages.length > 2500) {
+      partyData.directMessages = partyData.directMessages.slice(-2500);
+    }
+    saveDatabase(db);
+
+    const senderCard = buildPublicUserCard(actor, target);
+    const targetCard = buildPublicUserCard(target, actor);
+
+    // Real-time WebSocket delivery to recipient & sender's open tabs
+    sendToPartyUser(target.partyId, {
+      type: "dm_received",
+      message: dmRecord,
+      sender: senderCard,
+      totalUnread: countUnreadDmsForUser(partyData, target.partyId),
+    });
+    sendToPartyUser(actor.partyId, {
+      type: "dm_sent",
+      message: dmRecord,
+      partner: targetCard,
+    });
+
+    res.json({
+      success: true,
+      message: dmRecord,
+      partner: targetCard,
+    });
+  });
+
+  app.post("/api/party/dm/clear/:partnerPartyId", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const partnerPid = String(req.params.partnerPartyId || "").trim();
+    if (!partnerPid) {
+      res.status(400).json({ success: false, message: "Partner ID required." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const convId = buildDmConversationId(auth.user.partyId, partnerPid);
+    partyData.directMessages = (partyData.directMessages || []).filter(
+      (m) => m.conversationId !== convId
+    );
+    saveDatabase(db);
+    res.json({
+      success: true,
+      totalUnread: countUnreadDmsForUser(partyData, auth.user.partyId),
+      message: "Private chat cleared.",
+    });
+  });
+
   app.post("/api/party/rooms/:roomId/close", (req, res) => {
     const db = ensureDatabase();
     const auth = resolvePartyAuth(req, db);
@@ -1379,6 +1735,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         saveDatabase(db);
         schedulePartySheetPush(false);
       }
+      broadcastRoomsUpdated(db);
       res.json({
         success: true,
         rooms: listVisibleRoomsForUser(db, auth.user),
@@ -1476,12 +1833,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       existingRoom.pinHash = rawPin ? hashRoomPin(rawPin) : undefined;
       persistRoomMetadata(existingRoom, db);
       broadcastRoomSnapshot(existingRoom);
+      notifyFollowersHostWentLive(db, user, existingRoom);
+      broadcastRoomsUpdated(db);
 
       res.json({
         success: true,
         room: buildRoomSnapshot(existingRoom, db, user),
         message: rawPin
-          ? `PIN-Locked Party Room "${title}" updated!`
+          ? `Private PIN Party Room "${title}" is live!`
           : `Public Party Room "${title}" is live!`,
       });
       return;
@@ -1523,31 +1882,15 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     liveRooms.set(roomId, runtime);
     persistRoomMetadata(runtime, db);
 
-    // Notify followers in real time when host opens a public Live Party Room
-    if (!runtime.isLocked && Array.isArray(user.followers) && user.followers.length > 0) {
-      const partyData = getPartySlice(db);
-      const hostLevel = calculatePartyLevel(user.xp).level;
-      for (const followerId of user.followers) {
-        const follower = partyData.users.find((u) => u.partyId === followerId);
-        if (!follower || isBlacklistedEitherWay(user, follower)) continue;
-        pushNotificationToUser(db, follower, {
-          type: "room_live",
-          fromPartyId: user.partyId,
-          fromName: user.name,
-          fromDp: user.dp,
-          fromLevel: hostLevel,
-          roomId: runtime.roomId,
-          roomTitle: runtime.title,
-          message: `${user.name} opened a Live Party Room: "${runtime.title}"`,
-        });
-      }
-    }
+    // Notify ALL followers in real time whenever Host opens a Live Party Room
+    notifyFollowersHostWentLive(db, user, runtime);
+    broadcastRoomsUpdated(db);
 
     res.json({
       success: true,
       room: buildRoomSnapshot(runtime, db, user),
       message: rawPin
-        ? `PIN-Protected Party Room "${title}" created!`
+        ? `Private PIN Party Room "${title}" created!`
         : `Public Party Room "${title}" is now live!`,
     });
   });
@@ -2326,6 +2669,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             createdAtIso: new Date().toISOString(),
           });
           broadcastRoomSnapshot(room);
+          broadcastRoomsUpdated(db);
         }
         return;
       }
