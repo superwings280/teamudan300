@@ -192,7 +192,9 @@ export interface SheetSyncTombstones {
   nocRequests: Record<string, number>;
   feedback: Record<string, number>;
   redemptions: Record<string, number>;
+  archive?: Record<string, number>;
   partyUsers?: Record<string, number>;
+  partyRooms?: Record<string, number>;
 }
 
 export interface SheetPartyUserSyncBaseline {
@@ -224,6 +226,7 @@ export interface SheetSyncSnapshot {
   settings: Record<string, string>;
   nocPolicyJson: string;
   profileIds: string[];
+  rankingEntryKeys?: string[];
   nocRequestIds: string[];
   feedbackIds: string[];
   redemptionIds: string[];

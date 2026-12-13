@@ -4,6 +4,7 @@ import type {
   PartyDmThreadSummary,
   PartyGender,
   PartyNotification,
+  PartyProfileFrameId,
   PartyPublicUserCard,
   PartyRoomMap,
   PartyRoomSnapshot,
@@ -45,7 +46,10 @@ async function partyRequest<T>(
   return data;
 }
 
-export async function authPartyWithGoogle(idToken: string): Promise<{
+export async function authPartyWithGoogle(
+  idToken: string,
+  privacyAccepted = true
+): Promise<{
   success: boolean;
   isNew: boolean;
   sessionToken: string;
@@ -55,7 +59,7 @@ export async function authPartyWithGoogle(idToken: string): Promise<{
 }> {
   return partyRequest("/api/party/auth/google", {
     method: "POST",
-    body: JSON.stringify({ idToken }),
+    body: JSON.stringify({ idToken, privacyAccepted }),
   });
 }
 
@@ -93,6 +97,27 @@ export async function updatePartyProfile(
 }> {
   return partyRequest(
     "/api/party/profile",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function equipPartyBaggage(
+  payload: {
+    frameId?: PartyProfileFrameId | "";
+    entryBadgeId?: string;
+  },
+  token?: string
+): Promise<{
+  success: boolean;
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/baggage/equip",
     {
       method: "POST",
       body: JSON.stringify(payload),

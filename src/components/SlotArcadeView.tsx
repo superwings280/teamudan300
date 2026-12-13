@@ -8,9 +8,6 @@ import {
   Crown,
   Gift,
   Grid3X3,
-  Lock,
-  LogIn,
-  LogOut,
   Minus,
   PauseCircle,
   Plus,
@@ -18,8 +15,6 @@ import {
   Send,
   Sparkles,
   Trophy,
-  Upload,
-  UserPlus,
   Volume2,
   VolumeX,
   Wallet,
@@ -31,14 +26,9 @@ import {
   claimSlotDailyReward,
   convertSlotCoinsToCredits,
   fetchSlotOverview,
-  loginSlotProfile,
-  logoutSlotProfile,
   redeemSlotPoppoCoins,
-  registerSlotProfile,
-  saveSlotProfile,
   spinSlotReels,
 } from "../lib/api";
-import { compressDpImageFile } from "../lib/dpImage";
 import {
   playAnticipationSound,
   playCoinRewardSound,
@@ -62,6 +52,7 @@ import {
   getIstDateKey,
   getNextIstMidnightIso,
 } from "../lib/slotEngine";
+import type { PartyUserProfile } from "../types/party";
 import type {
   SlotGameConfig,
   SlotLeaderboardRow,
@@ -77,7 +68,6 @@ import {
   LeaderboardCrownGraphic,
   PlayerDpAvatar,
   SLOT_PRELOAD_IMAGE_URLS,
-  SLOT_PRESET_AVATARS,
   SlotSymbolGraphic,
 } from "./SlotArtwork";
 import { SlotGameLoader } from "./SlotGameLoader";
@@ -87,11 +77,15 @@ import { UnderwaterAtmosphere } from "./UnderwaterAtmosphere";
 interface SlotArcadeViewProps {
   agencyName: string;
   refreshSignal?: number;
+  partySessionToken?: string;
+  partyUser?: PartyUserProfile | null;
+  embeddedMode?: boolean;
+  onMinimize?: () => void;
   onClose: () => void;
   onToast: (message: string) => void;
 }
 
-type ActiveOverlay = "none" | "ranking" | "wallet" | "profile" | "paytable" | "dailyGift";
+type ActiveOverlay = "none" | "ranking" | "wallet" | "paytable" | "dailyGift";
 type Grid5x3 = [
   [SlotSymbolId, SlotSymbolId, SlotSymbolId],
   [SlotSymbolId, SlotSymbolId, SlotSymbolId],
@@ -108,26 +102,15 @@ type ReelPhases5 = [
 ];
 
 const STORAGE_MUTED_KEY = "UDAN_SLOT_AUDIO_MUTED";
-const STORAGE_SESSION_TOKEN_KEY = "UDAN_SLOT_PLAYER_SESSION_TOKEN";
+const STORAGE_PARTY_TOKEN_KEY = "UDAN_PARTY_SESSION_TOKEN";
 
-function readSavedPlayerToken(): string {
+function readPartySessionToken(explicitToken?: string): string {
+  const fromProp = String(explicitToken || "").trim();
+  if (fromProp) return fromProp;
   try {
-    return (localStorage.getItem(STORAGE_SESSION_TOKEN_KEY) || "").trim();
+    return (localStorage.getItem(STORAGE_PARTY_TOKEN_KEY) || "").trim();
   } catch {
     return "";
-  }
-}
-
-function writeSavedPlayerToken(token: string): void {
-  try {
-    const trimmed = token.trim();
-    if (trimmed) {
-      localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, trimmed);
-    } else {
-      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage quota or private-mode restriction
   }
 }
 
@@ -167,17 +150,20 @@ function formatCountdown(ms: number): string {
 
 export function SlotArcadeView({
   refreshSignal = 0,
+  partySessionToken = "",
+  embeddedMode = false,
+  onMinimize,
   onClose,
   onToast,
 }: SlotArcadeViewProps) {
-  // Persist player auth token in browser localStorage so navigating Back or reopening keeps the player signed in until explicit Logout
-  const playerTokenRef = useRef<string>(readSavedPlayerToken());
-
-  const updatePlayerToken = useCallback((nextToken: string) => {
-    const clean = nextToken.trim();
-    playerTokenRef.current = clean;
-    writeSavedPlayerToken(clean);
-  }, []);
+  // Automatically authenticate with the active Live Party Room profile token (no separate game login)
+  const playerTokenRef = useRef<string>(readPartySessionToken(partySessionToken));
+  useEffect(() => {
+    const nextToken = readPartySessionToken(partySessionToken);
+    if (nextToken) {
+      playerTokenRef.current = nextToken;
+    }
+  }, [partySessionToken]);
 
   const [muted, setMuted] = useState<boolean>(() => {
     try {
@@ -241,20 +227,6 @@ export function SlotArcadeView({
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>("none");
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Permanent Profile & Auth modal state (Register / Login / Logout)
-  const [authTab, setAuthTab] = useState<"register" | "login">("register");
-  const [profileName, setProfileName] = useState("");
-  const [profilePoppoId, setProfilePoppoId] = useState("");
-  const [profilePhone, setProfilePhone] = useState("");
-  const [profilePassword, setProfilePassword] = useState("");
-  const [profileDp, setProfileDp] = useState<string>(SLOT_PRESET_AVATARS[0].id);
-  const [loginIdentifier, setLoginIdentifier] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [loginVerifyPhone, setLoginVerifyPhone] = useState("");
-  const [needsPasswordSetup, setNeedsPasswordSetup] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [savingDp, setSavingDp] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
   const [claimingDaily, setClaimingDaily] = useState(false);
   const initialEmptyGiftPromptedRef = useRef(false);
 
@@ -392,10 +364,7 @@ export function SlotArcadeView({
         setConfig(res.config);
         setProfile(res.profile);
         if (res.profile && res.sessionToken) {
-          updatePlayerToken(res.sessionToken);
-        } else if (!res.profile && playerTokenRef.current) {
-          // Clear expired or revoked token only when server confirms session is no longer valid
-          updatePlayerToken("");
+          playerTokenRef.current = res.sessionToken;
         }
         setLeaderboard(res.leaderboard);
         if (Array.isArray(res.recentTop3Winners)) {
@@ -410,10 +379,6 @@ export function SlotArcadeView({
         setIstDayKey(res.istDayKey || getIstDateKey());
         setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
         if (res.profile) {
-          setProfileName(res.profile.name);
-          setProfilePoppoId(res.profile.poppoId);
-          setProfilePhone(res.profile.phone || "");
-          setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
           setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
           if (
             !initialEmptyGiftPromptedRef.current &&
@@ -434,7 +399,7 @@ export function SlotArcadeView({
         }
       }
     },
-    [onToast, updatePlayerToken]
+    [onToast]
   );
 
   useEffect(() => {
@@ -494,18 +459,14 @@ export function SlotArcadeView({
   const handleSessionExpiredError = useCallback(
     (error: unknown, fallbackMessage: string) => {
       if (error instanceof ApiError && (error.status === 401 || error.authRequired)) {
-        updatePlayerToken("");
-        setProfile(null);
-        setRedemptions([]);
         setAutoSpinsLeft(0);
-        setAuthTab("login");
-        setActiveOverlay("profile");
-        onToast(error.message || "Please login to continue playing.");
+        onToast("Party Room session syncing — please try again in a moment.");
+        void loadOverview(false);
         return;
       }
       onToast(error instanceof Error ? error.message : fallbackMessage);
     },
-    [onToast, updatePlayerToken]
+    [onToast, loadOverview]
   );
 
   const toggleMute = () => {
@@ -610,243 +571,10 @@ export function SlotArcadeView({
     }
   };
 
-  const applyAuthenticatedProfileResponse = (res: {
-    sessionToken?: string;
-    profile: SlotPlayerProfile;
-    overview: {
-      config: SlotGameConfig;
-      leaderboard: SlotLeaderboardRow[];
-      redemptions: SlotRedemptionRecord[];
-      progressiveJackpotCredits?: number;
-      istDayKey?: string;
-      nextResetIso?: string;
-    };
-    message: string;
-  }) => {
-    if (res.sessionToken) {
-      updatePlayerToken(res.sessionToken);
-    }
-    setProfile(res.profile);
-    setConfig(res.overview.config);
-    setLeaderboard(res.overview.leaderboard);
-    setRedemptions(res.overview.redemptions);
-    setProgressiveJackpot(
-      res.overview.progressiveJackpotCredits ?? PROGRESSIVE_JACKPOT_SEED
-    );
-    setIstDayKey(res.overview.istDayKey || getIstDateKey());
-    setNextResetIso(res.overview.nextResetIso || getNextIstMidnightIso());
-    setProfileName(res.profile.name);
-    setProfilePoppoId(res.profile.poppoId);
-    setProfilePhone(res.profile.phone || "");
-    setProfileDp(res.profile.dp || SLOT_PRESET_AVATARS[0].id);
-    setRedeemTargetId(res.profile.poppoId);
-    setProfilePassword("");
-    setLoginPassword("");
-    setLoginVerifyPhone("");
-    setNeedsPasswordSetup(false);
-    setActiveOverlay("none");
-    onToast(res.message);
-    playCoinRewardSound(muted);
-  };
-
-  const handleRegisterProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanId = profilePoppoId.trim();
-    const cleanName = profileName.trim();
-    const cleanPhone = profilePhone.trim();
-    const phoneDigits = cleanPhone.replace(/\D/g, "");
-
-    if (!cleanId || !cleanName || !cleanPhone) {
-      onToast("Please enter your Poppo ID, Display Name, and Phone Number");
-      return;
-    }
-    if (phoneDigits.length < 10 || phoneDigits.length > 15) {
-      onToast("Please enter a valid 10–15 digit phone number");
-      return;
-    }
-    if (profilePassword.length < 4) {
-      onToast("Please create a password / PIN (at least 4 characters)");
-      return;
-    }
-
-    setSavingProfile(true);
-    try {
-      const res = await registerSlotProfile({
-        poppoId: cleanId,
-        name: cleanName,
-        phone: cleanPhone,
-        password: profilePassword,
-        dp: profileDp,
-      });
-      applyAuthenticatedProfileResponse(res);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && (error.field === "poppoId" || error.field === "phone")) {
-        setLoginIdentifier(error.field === "phone" ? cleanPhone : cleanId);
-        setAuthTab("login");
-      }
-      onToast(error instanceof Error ? error.message : "Could not create profile");
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleLoginProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanIdentifier = loginIdentifier.trim();
-    if (!cleanIdentifier) {
-      onToast("Enter your registered Poppo ID or Phone Number");
-      return;
-    }
-    if (loginPassword.length < 4) {
-      onToast("Enter your password / PIN (at least 4 characters)");
-      return;
-    }
-    if (needsPasswordSetup && loginVerifyPhone.replace(/\D/g, "").length < 10) {
-      onToast("Enter your registered 10–15 digit phone number to verify ownership");
-      return;
-    }
-
-    setSavingProfile(true);
-    try {
-      const res = await loginSlotProfile({
-        identifier: cleanIdentifier,
-        password: loginPassword,
-        verifyPhone: needsPasswordSetup ? loginVerifyPhone.trim() : undefined,
-      });
-      applyAuthenticatedProfileResponse(res);
-    } catch (error) {
-      if (error instanceof ApiError && error.needsPasswordSetup) {
-        setNeedsPasswordSetup(true);
-      }
-      onToast(error instanceof Error ? error.message : "Could not login");
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile) return;
-    const cleanName = profileName.trim();
-    if (cleanName.length < 2) {
-      onToast("Please enter a display name (at least 2 characters)");
-      return;
-    }
-
-    setSavingProfile(true);
-    try {
-      const res = await saveSlotProfile(
-        {
-          name: cleanName,
-          dp: profileDp,
-        },
-        playerTokenRef.current || undefined
-      );
-      applyAuthenticatedProfileResponse({
-        ...res,
-        sessionToken: playerTokenRef.current || undefined,
-      });
-    } catch (error) {
-      handleSessionExpiredError(error, "Could not update profile");
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleLogoutProfile = async () => {
-    if (loggingOut) return;
-    setLoggingOut(true);
-    try {
-      await logoutSlotProfile(playerTokenRef.current || undefined);
-    } catch {
-      // Clear local session state even if network hiccups during logout
-    } finally {
-      updatePlayerToken("");
-      setAutoSpinsLeft(0);
-      setProfile(null);
-      setRedemptions([]);
-      setProfileName("");
-      setProfilePoppoId("");
-      setProfilePhone("");
-      setProfilePassword("");
-      setLoginIdentifier("");
-      setLoginPassword("");
-      setLoginVerifyPhone("");
-      setNeedsPasswordSetup(false);
-      setAuthTab("login");
-      setActiveOverlay("none");
-      setLoggingOut(false);
-      onToast("Logged out safely. Sign in anytime with your Poppo ID or Phone.");
-    }
-  };
-
-  const autoSaveLoggedInDp = async (nextDp: string) => {
-    if (!profile) return;
-    const safeName = profileName.trim().length >= 2 ? profileName.trim() : profile.name;
-    setSavingDp(true);
-    try {
-      const res = await saveSlotProfile(
-        {
-          name: safeName,
-          dp: nextDp,
-        },
-        playerTokenRef.current || undefined
-      );
-      if (!mountedRef.current) return;
-      setProfile(res.profile);
-      setProfileName(res.profile.name);
-      setProfileDp(res.profile.dp || nextDp);
-      if (res.overview) {
-        setConfig(res.overview.config);
-        setLeaderboard(res.overview.leaderboard);
-        setRedemptions(res.overview.redemptions);
-      }
-      onToast(res.message);
-    } catch (error) {
-      handleSessionExpiredError(error, "Could not save DP to Google Sheet");
-    } finally {
-      if (mountedRef.current) {
-        setSavingDp(false);
-      }
-    }
-  };
-
-  const handleSelectLoggedInPresetDp = (presetId: string) => {
-    setProfileDp(presetId);
-    if (profile && !savingDp) {
-      void autoSaveLoggedInDp(presetId);
-    }
-  };
-
-  const handleDpFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      onToast("Please choose a valid image file (PNG, JPG, WebP)");
-      e.target.value = "";
-      return;
-    }
-    try {
-      const dataUrl = await compressDpImageFile(file);
-      setProfileDp(dataUrl);
-      if (profile) {
-        await autoSaveLoggedInDp(dataUrl);
-      } else {
-        onToast("Photo ready — click Create Permanent Profile to save!");
-      }
-    } catch (error) {
-      onToast(
-        error instanceof Error ? error.message : "Could not process image"
-      );
-    } finally {
-      e.target.value = "";
-    }
-  };
-
   const openDailyGiftOverlay = () => {
     if (!profile) {
-      openOverlayAndPause("profile");
-      onToast("Login or create your free profile to claim 1,00,000 Daily Free Credits!");
+      void loadOverview(false);
+      onToast("Loading your Party Room game wallet...");
       return;
     }
     openOverlayAndPause("dailyGift");
@@ -854,7 +582,7 @@ export function SlotArcadeView({
 
   const handleClaimDaily = async () => {
     if (!profile) {
-      openOverlayAndPause("profile");
+      void loadOverview(false);
       return;
     }
     if (!canClaimDaily) {
@@ -887,10 +615,8 @@ export function SlotArcadeView({
   const triggerSpin = useCallback(async () => {
     if (isSpinning || isGamePaused) return;
     if (!profile) {
-      openOverlayAndPause("profile");
-      onToast(
-        "Login or create your unique profile to claim 1,00,000 free fun credits"
-      );
+      void loadOverview(false);
+      onToast("Syncing your Party Room profile wallet...");
       return;
     }
     if (profile.credits < SLOT_BET_OPTIONS[0]) {
@@ -1103,7 +829,7 @@ export function SlotArcadeView({
   const handleRedeemCoins = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) {
-      openOverlayAndPause("profile");
+      onToast("Syncing your Wallet...");
       return;
     }
     const coins = Math.round(Number(redeemCoinsInput || 0));
@@ -1136,7 +862,7 @@ export function SlotArcadeView({
   const handleConvertCoins = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) {
-      openOverlayAndPause("profile");
+      onToast("Syncing your Wallet...");
       return;
     }
     const coins = Math.round(Number(convertCoinsInput || 0));
@@ -1186,7 +912,11 @@ export function SlotArcadeView({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[195] flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#040B1B] text-white select-none"
+      className={
+        embeddedMode
+          ? "relative z-10 flex h-full w-full flex-col justify-between overflow-hidden bg-[#040B1B] text-white select-none"
+          : "fixed inset-0 z-[195] flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#040B1B] text-white select-none"
+      }
     >
       {/* DEDICATED GAME LOADING SPLASH SCREEN (Asset Preload + Overview Hydration) */}
       <SlotGameLoader
@@ -1209,40 +939,30 @@ export function SlotArcadeView({
       />
 
       {/* ==================================================================== */}
-      {/* TOP ANCHORED HUD BAR: ZERO OVERLAPS, CRISP ALIGNMENT ACROSS DEVICES  */}
+      {/* TOP ANCHORED HUD BAR: WALLET + GAME CONTROLS ONLY (NO PROFILE HERE)  */}
       {/* ==================================================================== */}
-      <header className="relative z-20 shrink-0 px-2.5 pt-2 pb-1 sm:px-5 sm:pt-3">
-        <div className="mx-auto flex w-full max-w-[740px] flex-col gap-1.5">
+      <header
+        className={`relative z-20 shrink-0 ${
+          embeddedMode ? "px-2 pt-1.5 pb-0.5 sm:px-4" : "px-2.5 pt-2 pb-1 sm:px-5 sm:pt-3"
+        }`}
+      >
+        <div className="mx-auto flex w-full max-w-[740px] flex-col gap-1">
           {/* Primary Anchored HUD Row: Left Wallet Anchors | Right Ranking & Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-300/25 bg-[#071530]/85 px-2 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md sm:flex-nowrap sm:px-2.5">
-            {/* Left Group: Profile + Fun Credits + Poppo Coins (Strictly Anchored, h-10) */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-1.5 rounded-2xl border border-cyan-300/25 bg-[#071530]/88 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md sm:flex-nowrap ${
+              embeddedMode ? "px-2 py-1" : "px-2 py-1.5 sm:px-2.5"
+            }`}
+          >
+            {/* Left Group: Credits Wallet + Coins Wallet ONLY */}
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => openOverlayAndPause("profile")}
-                title={
-                  profile
-                    ? `${profile.name} (ID ${profile.poppoId})`
-                    : "Register Free Profile"
-                }
-                className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#F5C451]/45 bg-[#0C2147] px-1.5 pr-2.5 text-left transition-colors hover:border-[#F5C451]/80 hover:bg-[#132E5E]"
-              >
-                {profile ? (
-                  <PlayerDpAvatar dp={profile.dp} name={profile.name} size="sm" />
-                ) : (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#22D3EE] to-[#0284C7] text-[#041126]">
-                    <UserPlus className="h-3.5 w-3.5" />
-                  </span>
-                )}
-                <span className="hidden max-w-[74px] truncate text-xs font-bold text-white md:inline">
-                  {profile ? profile.name : "Join"}
-                </span>
-              </button>
-
               {/* Anchored Fun Credit Wallet Display */}
-              <div className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-cyan-300/35 bg-[#051026]/95 pl-2.5 pr-1 shadow-inner">
+              <div
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-300/35 bg-[#051026]/95 pl-2.5 pr-1 shadow-inner ${
+                  embeddedMode ? "h-9" : "h-10"
+                }`}
+              >
                 <div className="leading-tight">
-                  <p className="text-[9px] font-bold tracking-wider text-cyan-200/75 uppercase">
+                  <p className="text-[8px] font-bold tracking-wider text-cyan-200/75 uppercase sm:text-[9px]">
                     Credits
                   </p>
                   <p className="font-mono-tabular text-xs font-extrabold text-[#FFE57F] sm:text-sm">
@@ -1273,11 +993,13 @@ export function SlotArcadeView({
                 type="button"
                 onClick={() => openOverlayAndPause("wallet")}
                 title="Open Poppo Coin Reward Wallet"
-                className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#F5C451]/45 bg-[#121D3D]/95 px-2.5 shadow-inner transition-colors hover:border-[#FDE047]/80 hover:bg-[#192852]"
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl border border-[#F5C451]/45 bg-[#121D3D]/95 px-2.5 shadow-inner transition-colors hover:border-[#FDE047]/80 hover:bg-[#192852] ${
+                  embeddedMode ? "h-9" : "h-10"
+                }`}
               >
-                <Coins className="h-4 w-4 shrink-0 text-[#FACC15]" />
+                <Coins className="h-3.5 w-3.5 shrink-0 text-[#FACC15] sm:h-4 sm:w-4" />
                 <div className="text-left leading-tight">
-                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase">
+                  <p className="text-[8px] font-bold tracking-wider text-amber-200/80 uppercase sm:text-[9px]">
                     Coins
                   </p>
                   <p className="font-mono-tabular text-xs font-extrabold text-white sm:text-sm">
@@ -1289,21 +1011,23 @@ export function SlotArcadeView({
               </button>
             </div>
 
-            {/* Right Group: Prominently Anchored RANKING Button + Utility Controls (All h-10) */}
-            <div className="flex shrink-0 items-center gap-1.5">
+            {/* Right Group: RANKING + 1L Gift + Paytable + Mute + Minimize + Cut(X) */}
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => openOverlayAndPause("ranking")}
                 aria-label="Daily Wallet Ranking"
                 title="Daily 12:00 AM IST Wallet Leaderboard (Pauses Game)"
-                className={`flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold shadow-sm transition-colors sm:px-3.5 ${
+                className={`flex shrink-0 items-center gap-1 rounded-xl border px-2 text-[11px] font-extrabold shadow-sm transition-colors sm:px-3 sm:text-xs ${
+                  embeddedMode ? "h-9" : "h-10"
+                } ${
                   activeOverlay === "ranking"
                     ? "border-[#FDE047] bg-gradient-to-b from-[#06B6D4] to-[#0E7490] text-white"
                     : "border-[#F5C451]/80 bg-gradient-to-b from-[#D97706] via-[#B45309] to-[#78350F] text-[#FFFBEB] hover:brightness-110"
                 }`}
               >
-                <Trophy className="h-4 w-4 shrink-0 text-[#FDE047]" />
-                <span>Ranking</span>
+                <Trophy className="h-3.5 w-3.5 shrink-0 text-[#FDE047] sm:h-4 sm:w-4" />
+                <span className={embeddedMode ? "hidden sm:inline" : ""}>Ranking</span>
                 {selfRank && (
                   <span className="font-mono-tabular hidden rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-black text-[#FFE57F] sm:inline">
                     #{selfRank}
@@ -1321,7 +1045,9 @@ export function SlotArcadeView({
                     : `Next 1,00,000 Free Gift at 12:00 AM IST (${formatCountdown(dailyCooldownMs)})`
                 }
                 aria-label="Daily 1 Lakh Free Credits (12 AM IST)"
-                className={`relative flex h-10 shrink-0 flex-col items-center justify-center rounded-xl border px-2 transition-all sm:min-w-[42px] ${
+                className={`relative flex shrink-0 flex-col items-center justify-center rounded-xl border px-2 transition-all sm:min-w-[40px] ${
+                  embeddedMode ? "h-9" : "h-10"
+                } ${
                   !profile || canClaimDaily
                     ? "border-[#FEF08A]/90 bg-gradient-to-b from-[#FBBF24] via-[#F59E0B] to-[#B45309] text-white shadow-[0_0_16px_rgba(251,191,36,0.5),inset_0_1.5px_0_rgba(255,255,255,0.55)] hover:brightness-110"
                     : "border-cyan-300/25 bg-[#0A1D3D]/85 text-cyan-100/70 hover:border-amber-300/45 hover:text-amber-200"
@@ -1348,7 +1074,9 @@ export function SlotArcadeView({
                 onClick={() => openOverlayAndPause("paytable")}
                 aria-label="Paytable and 9 classic lines"
                 title="3D Fish Paytable & 9 Classic Lines"
-                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F5C451]/45 bg-[#122040] text-[#FFE57F] transition-colors hover:bg-[#1A2F5E] sm:w-10"
+                className={`flex w-8 shrink-0 items-center justify-center rounded-xl border border-[#F5C451]/45 bg-[#122040] text-[#FFE57F] transition-colors hover:bg-[#1A2F5E] sm:w-9 ${
+                  embeddedMode ? "h-9" : "h-10"
+                }`}
               >
                 <Grid3X3 className="h-4 w-4" />
               </button>
@@ -1358,7 +1086,9 @@ export function SlotArcadeView({
                 onClick={toggleMute}
                 aria-label={muted ? "Unmute sound" : "Mute sound"}
                 title={muted ? "Unmute Audio" : "Mute Audio"}
-                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-[#0D2147] text-cyan-100 transition-colors hover:bg-[#16336B] sm:w-10"
+                className={`flex w-8 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-[#0D2147] text-cyan-100 transition-colors hover:bg-[#16336B] sm:w-9 ${
+                  embeddedMode ? "h-9" : "h-10"
+                }`}
               >
                 {muted ? (
                   <VolumeX className="h-4 w-4 text-rose-300" />
@@ -1367,61 +1097,79 @@ export function SlotArcadeView({
                 )}
               </button>
 
+              {onMinimize && (
+                <button
+                  type="button"
+                  onClick={onMinimize}
+                  aria-label="Minimize game to show full party room"
+                  title="Minimize Game (Full Party View)"
+                  className={`flex w-8 shrink-0 items-center justify-center rounded-xl border border-amber-300/45 bg-[#261B0A] text-[#FDE68A] transition-colors hover:bg-[#3B2A10] sm:w-9 ${
+                    embeddedMode ? "h-9" : "h-10"
+                  }`}
+                >
+                  <Minus className="h-4 w-4 stroke-[2.6]" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Exit game"
-                title="Exit to Portal"
-                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-300/30 bg-[#2C1232]/90 text-white transition-colors hover:bg-rose-700/85 sm:w-10"
+                aria-label="Cut and exit game"
+                title="Cut Game (Back to Full Party Room)"
+                className={`flex w-8 shrink-0 items-center justify-center rounded-xl border border-rose-300/35 bg-[#3A1026]/95 text-white transition-colors hover:bg-rose-700/85 sm:w-9 ${
+                  embeddedMode ? "h-9" : "h-10"
+                }`}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          {/* Slim Sub-Bar: Left Live Wallet Leader Ticker | Right Live Progressive Reef Jackpot */}
-          <div className="flex h-7 items-center justify-between gap-2 rounded-xl border border-cyan-300/20 bg-[#041026]/80 px-2.5 text-[11px] backdrop-blur-sm">
-            <div className="flex min-w-0 items-center gap-1.5 truncate">
-              <span className="shrink-0 font-black tracking-wide text-[#22D3EE]">
-                TOP WALLET
-              </span>
-              <span aria-hidden="true" className="text-white/30">
-                ·
-              </span>
-              {currentTickerLeader ? (
-                <span className="truncate font-medium text-cyan-50/90">
-                  <strong className="text-white">
-                    #{currentTickerLeader.rank} {currentTickerLeader.name}
-                  </strong>{" "}
-                  holds{" "}
-                  <strong className="font-mono-tabular text-[#FFE57F]">
-                    {formatIndianCredits(
-                      currentTickerLeader.currentCredits ||
-                        currentTickerLeader.totalScore
-                    )}
-                  </strong>{" "}
-                  Credits
+          {/* Slim Sub-Bar (Hidden in embedded split-mode to maximize reel space) */}
+          {!embeddedMode && (
+            <div className="flex h-7 items-center justify-between gap-2 rounded-xl border border-cyan-300/20 bg-[#041026]/80 px-2.5 text-[11px] backdrop-blur-sm">
+              <div className="flex min-w-0 items-center gap-1.5 truncate">
+                <span className="shrink-0 font-black tracking-wide text-[#22D3EE]">
+                  TOP WALLET
                 </span>
-              ) : (
-                <span className="truncate font-medium text-cyan-100/80">
-                  Ranked by live Fun Credit balance · Resets 12:00 AM IST
+                <span aria-hidden="true" className="text-white/30">
+                  ·
                 </span>
-              )}
-            </div>
+                {currentTickerLeader ? (
+                  <span className="truncate font-medium text-cyan-50/90">
+                    <strong className="text-white">
+                      #{currentTickerLeader.rank} {currentTickerLeader.name}
+                    </strong>{" "}
+                    holds{" "}
+                    <strong className="font-mono-tabular text-[#FFE57F]">
+                      {formatIndianCredits(
+                        currentTickerLeader.currentCredits ||
+                          currentTickerLeader.totalScore
+                      )}
+                    </strong>{" "}
+                    Credits
+                  </span>
+                ) : (
+                  <span className="truncate font-medium text-cyan-100/80">
+                    Ranked by live Fun Credit balance · Resets 12:00 AM IST
+                  </span>
+                )}
+              </div>
 
-            <div
-              title="Maharaja Progressive Jackpot — Awarded on 5× Royal Golden Koi Wilds"
-              className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#F5C451]/55 bg-gradient-to-r from-[#2D1A06] via-[#4A2B0A] to-[#2D1A06] px-2 py-0.5 shadow-xs"
-            >
-              <Crown className="h-3 w-3 shrink-0 text-[#FDE047]" />
-              <span className="hidden text-[9px] font-extrabold tracking-wider text-amber-200 uppercase sm:inline">
-                Maharaja Jackpot
-              </span>
-              <span className="font-mono-tabular text-[11px] font-black text-[#FFE57F]">
-                {formatIndianCredits(progressiveJackpot)}
-              </span>
+              <div
+                title="Maharaja Progressive Jackpot — Awarded on 5× Royal Golden Koi Wilds"
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#F5C451]/55 bg-gradient-to-r from-[#2D1A06] via-[#4A2B0A] to-[#2D1A06] px-2 py-0.5 shadow-xs"
+              >
+                <Crown className="h-3 w-3 shrink-0 text-[#FDE047]" />
+                <span className="hidden text-[9px] font-extrabold tracking-wider text-amber-200 uppercase sm:inline">
+                  Maharaja Jackpot
+                </span>
+                <span className="font-mono-tabular text-[11px] font-black text-[#FFE57F]">
+                  {formatIndianCredits(progressiveJackpot)}
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </header>
 
@@ -1429,15 +1177,31 @@ export function SlotArcadeView({
       {/* CENTER STAGE: ENLARGED 5×3 LIVE ROYAL CASINO REEL CABINET            */}
       {/* ==================================================================== */}
       <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center px-2 py-0.5 sm:px-5 sm:py-1">
-        <div className="relative flex w-full min-w-[290px] max-w-[min(97vw,calc((100dvh-238px)*1.66),840px)] flex-col items-center sm:max-w-[min(93vw,calc((100dvh-248px)*1.66),900px)]">
+        <div
+          className={`relative flex w-full min-w-[260px] flex-col items-center ${
+            embeddedMode
+              ? "max-w-[min(95vw,calc((54dvh-146px)*1.66),700px)]"
+              : "max-w-[min(97vw,calc((100dvh-238px)*1.66),840px)] sm:max-w-[min(93vw,calc((100dvh-248px)*1.66),900px)]"
+          }`}
+        >
           {/* Sculpted Royal 24K Gold Casino Top Crest Plaque */}
-          <div className="relative z-20 -mb-2.5 flex items-center gap-2 rounded-t-2xl rounded-b-lg border-2 border-[#FEF08A] bg-gradient-to-b from-[#FFF9D8] via-[#F4C251] to-[#9A5B0B] px-5 py-1 shadow-[0_8px_22px_rgba(0,0,0,0.65),0_0_24px_rgba(245,196,81,0.45)] sm:px-7">
+          <div
+            className={`relative z-20 -mb-2 flex items-center gap-2 rounded-t-2xl rounded-b-lg border-2 border-[#FEF08A] bg-gradient-to-b from-[#FFF9D8] via-[#F4C251] to-[#9A5B0B] shadow-[0_8px_22px_rgba(0,0,0,0.65),0_0_24px_rgba(245,196,81,0.45)] ${
+              embeddedMode ? "px-3.5 py-0.5" : "px-5 py-1 sm:px-7"
+            }`}
+          >
             <span
               aria-hidden="true"
               className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]"
             />
-            <span className="font-display text-[11px] font-black tracking-[0.18em] text-[#1A0D02] uppercase sm:text-sm">
-              Maharaja Reef · 9 Lines
+            <span
+              className={`font-display font-black tracking-[0.16em] text-[#1A0D02] uppercase ${
+                embeddedMode ? "text-[10px] sm:text-xs" : "text-[11px] sm:text-sm"
+              }`}
+            >
+              {embeddedMode
+                ? `Jackpot · ${formatIndianCredits(progressiveJackpot)}`
+                : "Maharaja Reef · 9 Lines"}
             </span>
             <span
               aria-hidden="true"
@@ -1550,8 +1314,8 @@ export function SlotArcadeView({
           </div>
 
           {/* Strictly Fixed-Height Sub-Reel Status Line (Below Cabinet — Never Covers Fish) */}
-          <div className="mt-1 flex h-5 items-center justify-center">
-            <p className="truncate text-[11px] font-bold tracking-wide text-amber-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+          <div className={`flex items-center justify-center ${embeddedMode ? "mt-0.5 h-4" : "mt-1 h-5"}`}>
+            <p className="truncate text-[10px] font-bold tracking-wide text-amber-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] sm:text-[11px]">
               {isGamePaused
                 ? "Game Paused"
                 : isAnticipationActive
@@ -1560,7 +1324,7 @@ export function SlotArcadeView({
                     ? "Spinning 9 Classic Royal Reef Lines..."
                     : matchedPaylines.length > 0
                       ? `${getIndianWinTierLabel(lastWinTier)} · +${formatIndianCredits(lastWinCredits)} (${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Line" : "Lines"})`
-                      : "9 Classic Lines (1–3 Clean Wins) · 5× Royal Golden Koi = MAHARAJA JACKPOT"}
+                      : "9 Classic Lines · 5× Golden Koi = JACKPOT"}
             </p>
           </div>
         </div>
@@ -1569,16 +1333,26 @@ export function SlotArcadeView({
       {/* ==================================================================== */}
       {/* LUXURY LIVE CASINO CONSOLE DECK (QUICK BET UP TO 2,40,000 + SPIN)    */}
       {/* ==================================================================== */}
-      <footer className="relative z-20 shrink-0 border-t-2 border-[#F5C451]/55 bg-gradient-to-b from-[#111D38]/96 via-[#091229]/98 to-[#040916] px-2.5 pt-1.5 pb-2.5 shadow-[0_-18px_46px_rgba(0,0,0,0.75)] sm:px-5 sm:pt-2 sm:pb-3">
-        <div className="mx-auto flex w-full max-w-[820px] flex-col items-center gap-1.5 sm:gap-2">
+      <footer
+        className={`relative z-20 shrink-0 border-t-2 border-[#F5C451]/55 bg-gradient-to-b from-[#111D38]/96 via-[#091229]/98 to-[#040916] shadow-[0_-18px_46px_rgba(0,0,0,0.75)] ${
+          embeddedMode
+            ? "px-2 pt-1 pb-2 sm:px-4 sm:py-1.5"
+            : "px-2.5 pt-1.5 pb-2.5 sm:px-5 sm:pt-2 sm:pb-3"
+        }`}
+      >
+        <div className={`mx-auto flex w-full max-w-[820px] flex-col items-center ${embeddedMode ? "gap-1" : "gap-1.5 sm:gap-2"}`}>
           {/* Top Console Strip: Centered/Left WIN Readout + Right Quick-Bet Casino Chips */}
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
             {/* Radiant Sculpted WIN Readout */}
-            <div className="flex items-baseline gap-2 rounded-xl border border-[#F5C451]/35 bg-[#050C1F]/90 px-3 py-1 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)]">
-              <span className="text-[10px] font-extrabold tracking-[0.16em] text-amber-200/85 uppercase">
+            <div className="flex items-baseline gap-1.5 rounded-xl border border-[#F5C451]/35 bg-[#050C1F]/90 px-2.5 py-0.5 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)] sm:px-3 sm:py-1">
+              <span className="text-[9px] font-extrabold tracking-[0.16em] text-amber-200/85 uppercase sm:text-[10px]">
                 WIN
               </span>
-              <p className="font-mono-tabular bg-gradient-to-b from-[#FFF9C4] via-[#FDE047] to-[#D97706] bg-clip-text text-xl leading-none font-black tracking-tight text-transparent drop-shadow-[0_2px_10px_rgba(250,204,21,0.45)] sm:text-2xl">
+              <p
+                className={`font-mono-tabular bg-gradient-to-b from-[#FFF9C4] via-[#FDE047] to-[#D97706] bg-clip-text leading-none font-black tracking-tight text-transparent drop-shadow-[0_2px_10px_rgba(250,204,21,0.45)] ${
+                  embeddedMode ? "text-base sm:text-xl" : "text-xl sm:text-2xl"
+                }`}
+              >
                 {formatIndianCredits(lastWinCredits)}
               </p>
               {lastJackpotBonus > 0 && (
@@ -1691,7 +1465,9 @@ export function SlotArcadeView({
               disabled={isSpinning || isGamePaused}
               onClick={() => void triggerSpin()}
               aria-label="Spin Reels"
-              className="group relative flex h-13 w-13 shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#86EFAC_0%,#10B981_32%,#047857_66%,#022C22_100%)] text-xs font-black tracking-wider whitespace-nowrap text-white uppercase shadow-[0_0_28px_rgba(16,185,129,0.68),0_8px_20px_-4px_rgba(0,0,0,0.78),inset_0_4px_8px_rgba(255,255,255,0.75),inset_0_-6px_12px_rgba(2,32,24,0.82)] ring-2 ring-[#F59E0B]/70 transition-all hover:brightness-110 disabled:opacity-55 sm:h-15 sm:w-15 sm:text-sm"
+              className={`group relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#86EFAC_0%,#10B981_32%,#047857_66%,#022C22_100%)] text-xs font-black tracking-wider whitespace-nowrap text-white uppercase shadow-[0_0_28px_rgba(16,185,129,0.68),0_8px_20px_-4px_rgba(0,0,0,0.78),inset_0_4px_8px_rgba(255,255,255,0.75),inset_0_-6px_12px_rgba(2,32,24,0.82)] ring-2 ring-[#F5C451]/70 transition-all hover:brightness-110 disabled:opacity-55 ${
+                embeddedMode ? "h-12 w-12 sm:h-13 sm:w-13" : "h-13 w-13 sm:h-15 sm:w-15 sm:text-sm"
+              }`}
             >
               {/* Curved Top-Glass Specular Dome Highlight */}
               <span
@@ -1738,7 +1514,7 @@ export function SlotArcadeView({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setActiveOverlay("none")}
-            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[260] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
           >
             <motion.div
               initial={{ scale: 0.95, y: 12 }}
@@ -2088,7 +1864,7 @@ export function SlotArcadeView({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setActiveOverlay("none")}
-            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[260] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
           >
             <motion.div
               initial={{ scale: 0.95, y: 12 }}
@@ -2288,406 +2064,6 @@ export function SlotArcadeView({
         )}
       </AnimatePresence>
 
-      {/* 3. PERMANENT PROFILE, LOGIN & LOGOUT MODAL */}
-      <AnimatePresence>
-        {activeOverlay === "profile" && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setActiveOverlay("none")}
-            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 12 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 border-[#D4A85B]/75 bg-[#FFFDF9] p-6 text-stone-900 shadow-2xl"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-bold tracking-wider text-[#9D2B48] uppercase">
-                    Permanent Creator Profile
-                  </p>
-                  <h3 className="font-display text-lg font-bold text-stone-950">
-                    {profile
-                      ? "Your Profile & Account"
-                      : authTab === "login"
-                        ? "Player Login"
-                        : "Create Free Profile"}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveOverlay("none")}
-                  aria-label="Close profile modal"
-                  className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {!profile ? (
-                <>
-                  {/* Switch between Login (returning player) and Create Profile (one unique account per ID/Name/Phone) */}
-                  <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl border border-[#D4A85B]/45 bg-[#FAF0DC]/60 p-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab("login");
-                        setNeedsPasswordSetup(false);
-                      }}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition-colors ${
-                        authTab === "login"
-                          ? "bg-[#9D2B48] text-white shadow-xs"
-                          : "text-stone-700 hover:bg-white/70"
-                      }`}
-                    >
-                      <LogIn className="h-3.5 w-3.5" />
-                      <span>Login</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab("register");
-                        setNeedsPasswordSetup(false);
-                      }}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition-colors ${
-                        authTab === "register"
-                          ? "bg-[#9D2B48] text-white shadow-xs"
-                          : "text-stone-700 hover:bg-white/70"
-                      }`}
-                    >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      <span>Create Profile</span>
-                    </button>
-                  </div>
-
-                  {authTab === "login" ? (
-                    <form
-                      onSubmit={(e) => void handleLoginProfile(e)}
-                      className="mt-4 space-y-4"
-                    >
-                      <p className="rounded-xl border border-[#D4A85B]/40 bg-[#FDF9F1] px-3 py-2 text-[11px] font-medium text-stone-600">
-                        Returning player? Sign in with your registered Poppo ID or Phone Number to continue with your saved wallet.
-                      </p>
-
-                      <label className="block">
-                        <span className="text-xs font-bold text-stone-700">
-                          Poppo ID or Phone Number
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={loginIdentifier}
-                          onChange={(e) => {
-                            setLoginIdentifier(e.target.value);
-                            if (needsPasswordSetup) setNeedsPasswordSetup(false);
-                          }}
-                          placeholder="e.g. 49201844 or +91 98765 43210"
-                          className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                        />
-                      </label>
-
-                      {needsPasswordSetup && (
-                        <label className="block">
-                          <span className="text-xs font-bold text-[#9D2B48]">
-                            Verify Registered Phone Number (One-Time Security Setup)
-                          </span>
-                          <input
-                            type="tel"
-                            required
-                            value={loginVerifyPhone}
-                            onChange={(e) => setLoginVerifyPhone(e.target.value)}
-                            placeholder="Enter the phone number linked to this ID"
-                            className="font-mono-tabular mt-1 w-full rounded-xl border border-[#9D2B48]/50 bg-[#FFF7F9] px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                          />
-                        </label>
-                      )}
-
-                      <label className="block">
-                        <span className="text-xs font-bold text-stone-700">
-                          {needsPasswordSetup ? "Set New Password / PIN" : "Password / PIN"}
-                        </span>
-                        <input
-                          type="password"
-                          required
-                          minLength={4}
-                          value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
-                          placeholder="Enter your 4+ character password / PIN"
-                          className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                        />
-                      </label>
-
-                      <button
-                        type="submit"
-                        disabled={savingProfile}
-                        className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
-                      >
-                        <LogIn className="h-4 w-4" />
-                        <span>
-                          {savingProfile
-                            ? "Signing in..."
-                            : needsPasswordSetup
-                              ? "Verify & Unlock Profile"
-                              : "Login to Profile"}
-                        </span>
-                      </button>
-                    </form>
-                  ) : (
-                    <form
-                      onSubmit={(e) => void handleRegisterProfile(e)}
-                      className="mt-4 space-y-3.5"
-                    >
-                      <div className="flex items-center gap-4">
-                        <PlayerDpAvatar
-                          dp={profileDp}
-                          name={profileName || "Creator"}
-                          size="lg"
-                        />
-                        <div className="flex-1">
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7]">
-                            <Upload className="h-3.5 w-3.5" />
-                            <span>Upload Custom DP</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => void handleDpFileUpload(e)}
-                              className="hidden"
-                            />
-                          </label>
-                          <p className="mt-1 text-[11px] text-stone-500">
-                            Or pick a reef emblem below
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-6 gap-2">
-                        {SLOT_PRESET_AVATARS.map((preset) => {
-                          const selected = profileDp === preset.id;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={() => setProfileDp(preset.id)}
-                              title={preset.label}
-                              className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all ${
-                                selected
-                                  ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
-                                  : "border-stone-200 bg-white hover:border-[#D4A85B]"
-                              }`}
-                            >
-                              <PlayerDpAvatar
-                                dp={preset.id}
-                                name={profileName || "TU"}
-                                size="sm"
-                              />
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <label className="block">
-                        <span className="text-xs font-bold text-stone-700">
-                          Poppo User ID (Unique)
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={profilePoppoId}
-                          onChange={(e) => setProfilePoppoId(e.target.value)}
-                          placeholder="Enter your Poppo ID (e.g. 49201844)"
-                          className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                        />
-                      </label>
-
-                      <label className="block">
-                        <span className="text-xs font-bold text-stone-700">
-                          Display Name (Unique)
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={profileName}
-                          onChange={(e) => setProfileName(e.target.value)}
-                          placeholder="Your unique display name"
-                          className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                        />
-                      </label>
-
-                      <label className="block">
-                        <span className="text-xs font-bold text-stone-700">
-                          Phone Number (Unique)
-                        </span>
-                        <input
-                          type="tel"
-                          required
-                          value={profilePhone}
-                          onChange={(e) => setProfilePhone(e.target.value)}
-                          placeholder="Enter phone number (e.g. +91 98765 43210)"
-                          className="font-mono-tabular mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                        />
-                      </label>
-
-                      <label className="block">
-                        <span className="text-xs font-bold text-stone-700">
-                          Create Password / PIN
-                        </span>
-                        <input
-                          type="password"
-                          required
-                          minLength={4}
-                          value={profilePassword}
-                          onChange={(e) => setProfilePassword(e.target.value)}
-                          placeholder="Min 4 characters (for future login)"
-                          className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                        />
-                      </label>
-
-                      <button
-                        type="submit"
-                        disabled={savingProfile}
-                        className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
-                      >
-                        <CheckCircle2 className="h-4 w-4" />
-                        <span>
-                          {savingProfile ? "Creating..." : "Create Permanent Profile"}
-                        </span>
-                      </button>
-                    </form>
-                  )}
-                </>
-              ) : (
-                <form
-                  onSubmit={(e) => void handleSaveProfile(e)}
-                  className="mt-4 space-y-4"
-                >
-                  <div className="flex items-center gap-4">
-                    <PlayerDpAvatar
-                      dp={profileDp}
-                      name={profileName || "Creator"}
-                      size="lg"
-                    />
-                    <div className="flex-1">
-                      <label
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D4A85B]/60 bg-[#FAF0DC] px-3 py-2 text-xs font-bold text-[#7D4F14] transition-colors hover:bg-[#F3DFB7] ${
-                          savingDp ? "pointer-events-none opacity-65" : ""
-                        }`}
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>{savingDp ? "Saving DP to Sheet..." : "Upload Custom DP"}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          disabled={savingDp}
-                          onChange={(e) => void handleDpFileUpload(e)}
-                          className="hidden"
-                        />
-                      </label>
-                      <p className="mt-1 text-[11px] text-stone-500">
-                        {savingDp
-                          ? "Syncing photo permanently to Google Sheet..."
-                          : "Auto-saves to Google Sheet on upload or avatar pick"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-6 gap-2">
-                    {SLOT_PRESET_AVATARS.map((preset) => {
-                      const selected = profileDp === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          disabled={savingDp}
-                          onClick={() => handleSelectLoggedInPresetDp(preset.id)}
-                          title={preset.label}
-                          className={`flex flex-col items-center justify-center rounded-xl border p-1.5 transition-all disabled:opacity-60 ${
-                            selected
-                              ? "border-[#9D2B48] bg-[#FCECEF] ring-2 ring-[#9D2B48]/25"
-                              : "border-stone-200 bg-white hover:border-[#D4A85B]"
-                          }`}
-                        >
-                          <PlayerDpAvatar
-                            dp={preset.id}
-                            name={profileName || "TU"}
-                            size="sm"
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-[#D4A85B]/40 bg-[#FDF9F1] p-3">
-                    <div>
-                      <p className="flex items-center gap-1 text-[10px] font-bold text-stone-500 uppercase">
-                        <Lock className="h-3 w-3" />
-                        <span>Poppo ID</span>
-                      </p>
-                      <p className="font-mono-tabular mt-0.5 truncate text-xs font-extrabold text-stone-900">
-                        {profile.poppoId}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="flex items-center gap-1 text-[10px] font-bold text-stone-500 uppercase">
-                        <Lock className="h-3 w-3" />
-                        <span>Registered Phone</span>
-                      </p>
-                      <p className="font-mono-tabular mt-0.5 truncate text-xs font-extrabold text-stone-900">
-                        {profile.phone || "Linked"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <label className="block">
-                    <span className="text-xs font-bold text-stone-700">
-                      Display Name
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={profileName}
-                      onChange={(e) => setProfileName(e.target.value)}
-                      placeholder="Your display name"
-                      className="mt-1 w-full rounded-xl border border-[#D4A85B]/50 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                    />
-                  </label>
-
-                  <div className="space-y-2.5 pt-1">
-                    <button
-                      type="submit"
-                      disabled={savingProfile}
-                      className="btn-luxury-primary inline-flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>
-                        {savingProfile ? "Saving..." : "Update Profile & DP"}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={loggingOut}
-                      onClick={() => void handleLogoutProfile()}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      <span>
-                        {loggingOut
-                          ? "Logging out..."
-                          : "Logout / Switch or Create Another Profile"}
-                      </span>
-                    </button>
-                  </div>
-                </form>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* 3B. DAILY 1 LAKH FREE GIFT POPUP (12:00 AM IST RESET & EMPTY-WALLET PROMPT) */}
       <AnimatePresence>
         {activeOverlay === "dailyGift" && (
@@ -2696,7 +2072,7 @@ export function SlotArcadeView({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setActiveOverlay("none")}
-            className="fixed inset-0 z-[135] flex items-center justify-center bg-[#020A1A]/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[260] flex items-center justify-center bg-[#020A1A]/75 p-4 backdrop-blur-sm"
           >
             <motion.div
               initial={{ scale: 0.94, y: 14 }}
@@ -2834,7 +2210,7 @@ export function SlotArcadeView({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setActiveOverlay("none")}
-            className="fixed inset-0 z-[130] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[260] flex items-center justify-center bg-stone-950/70 p-4 backdrop-blur-sm"
           >
             <motion.div
               initial={{ scale: 0.95, y: 12 }}

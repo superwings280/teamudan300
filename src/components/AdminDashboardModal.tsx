@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Award,
@@ -153,28 +153,81 @@ export function AdminDashboardModal({
   const [showNewPass, setShowNewPass] = useState(false);
   const [credError, setCredError] = useState("");
   const [credSuccess, setCredSuccess] = useState("");
+  const prevServerAdminRef = useRef<AdminDashboardData | null>(null);
 
   useEffect(() => {
     if (!adminData) return;
-    setSettingsDraft({ ...adminData.config });
-    setSheetUrlDraft(adminData.config.GOOGLE_SHEET_WEBHOOK_URL || "");
-    setPolicyDraft(adminData.nocPolicy.map((t) => ({ ...t })));
-    setNewsDraft(adminData.news.map((n) => ({ ...n })));
-    setButtonsDraft(adminData.buttons.map((b) => ({ ...b })));
-    setFaqsDraft(adminData.faqs.map((f) => ({ ...f })));
-    setNewUsername(adminData.security?.username || "admin");
+    const prev = prevServerAdminRef.current;
 
-    const notes: Record<string, string> = {};
-    for (const r of adminData.nocRequests) {
-      notes[r.request_id] = r.admin_note || "";
-    }
-    setNoteDrafts(notes);
+    setSettingsDraft((curr) =>
+      !prev || !curr || JSON.stringify(curr) === JSON.stringify(prev.config)
+        ? { ...adminData.config }
+        : curr
+    );
+    setSheetUrlDraft((curr) =>
+      !prev || curr === (prev.config.GOOGLE_SHEET_WEBHOOK_URL || "")
+        ? adminData.config.GOOGLE_SHEET_WEBHOOK_URL || ""
+        : curr
+    );
+    setPolicyDraft((curr) =>
+      !prev || JSON.stringify(curr) === JSON.stringify(prev.nocPolicy)
+        ? adminData.nocPolicy.map((t) => ({ ...t }))
+        : curr
+    );
+    setNewsDraft((curr) =>
+      !prev || JSON.stringify(curr) === JSON.stringify(prev.news)
+        ? adminData.news.map((n) => ({ ...n }))
+        : curr
+    );
+    setButtonsDraft((curr) =>
+      !prev || JSON.stringify(curr) === JSON.stringify(prev.buttons)
+        ? adminData.buttons.map((b) => ({ ...b }))
+        : curr
+    );
+    setFaqsDraft((curr) =>
+      !prev || JSON.stringify(curr) === JSON.stringify(prev.faqs)
+        ? adminData.faqs.map((f) => ({ ...f }))
+        : curr
+    );
+    setNewUsername((curr) =>
+      !prev || curr === (prev.security?.username || "admin")
+        ? adminData.security?.username || "admin"
+        : curr
+    );
 
-    const fbNotes: Record<string, string> = {};
-    for (const f of adminData.feedback || []) {
-      fbNotes[f.feedback_id] = f.admin_note || "";
-    }
-    setFbNoteDrafts(fbNotes);
+    const prevNocNotes = new Map(
+      (prev?.nocRequests || []).map((r) => [r.request_id, r.admin_note || ""])
+    );
+    setNoteDrafts((curr) => {
+      const notes: Record<string, string> = {};
+      for (const r of adminData.nocRequests) {
+        const curVal = curr[r.request_id];
+        const prevServerVal = prevNocNotes.get(r.request_id);
+        notes[r.request_id] =
+          prev && curVal !== undefined && curVal !== prevServerVal
+            ? curVal
+            : r.admin_note || "";
+      }
+      return notes;
+    });
+
+    const prevFbNotes = new Map(
+      (prev?.feedback || []).map((f) => [f.feedback_id, f.admin_note || ""])
+    );
+    setFbNoteDrafts((curr) => {
+      const fbNotes: Record<string, string> = {};
+      for (const f of adminData.feedback || []) {
+        const curVal = curr[f.feedback_id];
+        const prevServerVal = prevFbNotes.get(f.feedback_id);
+        fbNotes[f.feedback_id] =
+          prev && curVal !== undefined && curVal !== prevServerVal
+            ? curVal
+            : f.admin_note || "";
+      }
+      return fbNotes;
+    });
+
+    prevServerAdminRef.current = adminData;
   }, [adminData]);
 
   const pendingCount = useMemo(
@@ -244,6 +297,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await fetchAdminDashboard(token, true);
+      prevServerAdminRef.current = null;
       onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast("Portal data & user balances synced from Google Sheet");
     } catch (err) {

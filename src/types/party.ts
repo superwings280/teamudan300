@@ -6,7 +6,17 @@ export type PartyRoomTheme =
   | "sapphire-darbar"
   | "emerald-majlis";
 
-export type PartyRoomMap = "royal-grid" | "imperial-circle" | "pk-duel";
+export type PartyRoomMap = "royal-grid" | "imperial-circle" | "pk-duel" | "heart-stage";
+
+export type PartyProfileFrameId =
+  | "bronze-ember"
+  | "silver-wing"
+  | "emerald-lotus"
+  | "sapphire-crown"
+  | "ruby-phoenix"
+  | "amethyst-nebula"
+  | "sovereign-gold"
+  | "mythic-diamond";
 
 export interface PartyNotification {
   id: string;
@@ -70,6 +80,9 @@ export interface PartyUserProfile {
   sharesCount: number;
   lastWatchXpAtIso?: string;
   lastShareXpAtIso?: string;
+  equippedFrameId?: PartyProfileFrameId;
+  equippedEntryBadgeId?: string;
+  privacyAccepted?: boolean;
   profileCompleted: boolean;
   bannedUntilIso: string; // "" | "PERMANENT" | ISO timestamp
   banReason: string;
@@ -95,6 +108,8 @@ export interface PartyPublicUserCard {
   bio: string;
   xp: number;
   level: number;
+  equippedFrameId?: PartyProfileFrameId;
+  equippedEntryBadgeId?: string;
   watchMinutesTotal: number;
   sharesCount: number;
   isBanned: boolean;
@@ -132,6 +147,7 @@ export interface PartyChatMessage {
   senderCountry: string;
   text: string;
   entryBadgeTitle?: string;
+  entryBadgeId?: string;
   createdAtIso: string;
 }
 

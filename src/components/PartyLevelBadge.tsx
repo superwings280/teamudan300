@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { calculatePartyLevel, getPartyProfileFrame } from "../lib/partyEngine";
+import {
+  calculatePartyLevel,
+  getPartyProfileFrame,
+  getXpThresholdForLevel,
+  type PartyProfileFrameId,
+} from "../lib/partyEngine";
 import { PlayerDpAvatar } from "./SlotArtwork";
 
 interface PartyLevelBadgeProps {
@@ -23,9 +28,7 @@ export function PartyLevelBadge({
   const meta =
     typeof xp === "number"
       ? calculatePartyLevel(xp)
-      : calculatePartyLevel(
-          levelProp && levelProp > 1 ? Math.round(95 * (levelProp - 1) + 30 * (levelProp - 1) ** 2) : 0
-        );
+      : calculatePartyLevel(levelProp && levelProp > 1 ? getXpThresholdForLevel(levelProp) : 0);
   const displayLevel = levelProp ?? meta.level;
 
   const palettes: Record<
@@ -278,6 +281,7 @@ interface PartyAvatarProps {
   size?: "xs" | "sm" | "md" | "lg" | "xl";
   level?: number;
   showFrame?: boolean;
+  frameId?: PartyProfileFrameId;
   className?: string;
 }
 
@@ -287,6 +291,7 @@ export function PartyAvatar({
   size = "md",
   level = 1,
   showFrame = false,
+  frameId,
   className = "",
 }: PartyAvatarProps) {
   const [imgError, setImgError] = useState(false);
@@ -362,7 +367,7 @@ export function PartyAvatar({
     );
   }
 
-  const frame = getPartyProfileFrame(level);
+  const frame = getPartyProfileFrame(level, frameId);
   const padClass =
     size === "xs"
       ? "p-[3px]"

@@ -6,6 +6,7 @@ import {
   calculatePartyLevel,
   getPartyLevelRuleRow,
   getPartyProfileFrame,
+  type PartyProfileFrameId,
 } from "../lib/partyEngine";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
 
@@ -15,6 +16,7 @@ interface PartyLevelRulesModalProps {
   currentXp: number;
   userName: string;
   userDp: string;
+  equippedFrameId?: PartyProfileFrameId;
 }
 
 export function PartyLevelRulesModal({
@@ -23,10 +25,14 @@ export function PartyLevelRulesModal({
   currentXp,
   userName,
   userDp,
+  equippedFrameId,
 }: PartyLevelRulesModalProps) {
   const [tab, setTab] = useState<"milestones" | "all">("milestones");
   const myMeta = useMemo(() => calculatePartyLevel(currentXp), [currentXp]);
-  const myFrame = useMemo(() => getPartyProfileFrame(myMeta.level), [myMeta.level]);
+  const myFrame = useMemo(
+    () => getPartyProfileFrame(myMeta.level, equippedFrameId),
+    [myMeta.level, equippedFrameId]
+  );
   const allLevels = useMemo(
     () => Array.from({ length: 100 }, (_, i) => getPartyLevelRuleRow(i + 1)),
     []
@@ -74,6 +80,7 @@ export function PartyLevelRulesModal({
                 name={userName}
                 size="lg"
                 level={myMeta.level}
+                frameId={myFrame.id}
                 showFrame
               />
               <div className="min-w-0 flex-1">

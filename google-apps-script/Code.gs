@@ -296,11 +296,27 @@ function getOrCreateFeedbackSheet_() {
 }
 
 function getOrCreatePartyUsersSheet_() {
-  return getOrCreateSheet_(PARTY_USERS_SHEET_NAME, PARTY_USERS_HEADERS, "#FDF2DC", "#7A183B");
+  var sheet = getOrCreateSheet_(PARTY_USERS_SHEET_NAME, PARTY_USERS_HEADERS, "#FDF2DC", "#7A183B");
+  if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < PARTY_USERS_HEADERS.length) {
+    sheet.getRange(1, 1, 1, PARTY_USERS_HEADERS.length)
+      .setValues([PARTY_USERS_HEADERS])
+      .setFontWeight("bold")
+      .setBackground("#FDF2DC")
+      .setFontColor("#7A183B");
+  }
+  return sheet;
 }
 
 function getOrCreatePartyRoomsSheet_() {
-  return getOrCreateSheet_(PARTY_ROOMS_SHEET_NAME, PARTY_ROOMS_HEADERS, "#F3E8FF", "#581C87");
+  var sheet = getOrCreateSheet_(PARTY_ROOMS_SHEET_NAME, PARTY_ROOMS_HEADERS, "#F3E8FF", "#581C87");
+  if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < PARTY_ROOMS_HEADERS.length) {
+    sheet.getRange(1, 1, 1, PARTY_ROOMS_HEADERS.length)
+      .setValues([PARTY_ROOMS_HEADERS])
+      .setFontWeight("bold")
+      .setBackground("#F3E8FF")
+      .setFontColor("#581C87");
+  }
+  return sheet;
 }
 
 function getTodayIstKey_() {
@@ -848,15 +864,22 @@ function doPost(e) {
         replaceSheetRows_(getOrCreateSlotRankingsSheet_(), SLOT_RANKING_HEADERS, rkRows, [3, 4]);
       }
 
-      // 6. SlotDailyTop3Archive (PERMANENT & merge-safe 12:00 AM IST Top 3 Winners Archive)
+      // 6. SlotDailyTop3Archive (PERMANENT & merge-safe 12:00 AM IST Top 3 Winners Archive unless explicitly deleted)
       if (Array.isArray(payload.dailyTop3Archive)) {
         var archSheetSync = getOrCreateSlotDailyTop3Sheet_();
         var existingArchData = archSheetSync.getDataRange().getValues();
+        var deletedArchMap = {};
+        if (Array.isArray(payload.deletedArchiveIds)) {
+          for (var dai = 0; dai < payload.deletedArchiveIds.length; dai++) {
+            var dak = String(payload.deletedArchiveIds[dai] || "").trim();
+            if (dak) deletedArchMap[dak] = true;
+          }
+        }
         var mergedArchMap = {};
         for (var ea = 1; ea < existingArchData.length; ea++) {
           var er = existingArchData[ea];
           var eaId = String(er[0] || "").trim();
-          if (!eaId) continue;
+          if (!eaId || deletedArchMap[eaId]) continue;
           mergedArchMap[eaId] = [
             safeSheetCell_(eaId),
             safeSheetCell_(normalizeIstDateCell_(er[1], er[10])),
@@ -876,7 +899,7 @@ function doPost(e) {
         for (var ai = 0; ai < payload.dailyTop3Archive.length; ai++) {
           var arch = payload.dailyTop3Archive[ai];
           var aId = String(arch.archiveId || "").trim();
-          if (!aId) continue;
+          if (!aId || deletedArchMap[aId]) continue;
           var existingRow = mergedArchMap[aId];
           var nextStatus = String(arch.payoutStatus || "PENDING").toUpperCase();
           if (existingRow && String(existingRow[9]).toUpperCase() === "PAID" && nextStatus !== "PAID") {
@@ -1035,7 +1058,7 @@ function doPost(e) {
             safeSheetCell_(origU[21] instanceof Date ? origU[21].toISOString() : String(origU[21] || ""))
           ]);
         }
-        replaceSheetRows_(puSheetSync, PARTY_USERS_HEADERS, puWriteRows, [1, 2, 6]);
+        replaceSheetRows_(puSheetSync, PARTY_USERS_HEADERS, puWriteRows, [1, 2, 6, 16, 18, 21, 22]);
       }
 
       // 10. PartyRooms
@@ -1323,6 +1346,7 @@ function doPost(e) {
       else if (targetTable === "nocRequests") delSheet = getOrCreateNocRequestsSheet_();
       else if (targetTable === "feedback") delSheet = getOrCreateFeedbackSheet_();
       else if (targetTable === "redemptions") delSheet = getOrCreateSlotRedemptionsSheet_();
+      else if (targetTable === "archive") delSheet = getOrCreateSlotDailyTop3Sheet_();
       else if (targetTable === "partyUsers") delSheet = getOrCreatePartyUsersSheet_();
       else if (targetTable === "partyRooms") delSheet = getOrCreatePartyRoomsSheet_();
 

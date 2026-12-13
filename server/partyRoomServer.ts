@@ -5,6 +5,9 @@ import path from "path";
 import type { Express, NextFunction, Request, Response } from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  PARTY_ENTRY_BADGES,
+  PARTY_PROFILE_FRAMES,
+  PARTY_SEAT_REACTIONS,
   PARTY_XP_REWARDS,
   calculateAgeFromDob,
   calculatePartyLevel,
@@ -19,6 +22,7 @@ import type {
   PartyDmThreadSummary,
   PartyGender,
   PartyNotification,
+  PartyProfileFrameId,
   PartyPublicUserCard,
   PartyRoomMap,
   PartyRoomMuteRecord,
@@ -353,7 +357,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   }
 
   function sanitizeRoomMap(raw: unknown): PartyRoomMap {
-    if (raw === "imperial-circle" || raw === "pk-duel" || raw === "royal-grid") {
+    if (
+      raw === "imperial-circle" ||
+      raw === "pk-duel" ||
+      raw === "heart-stage" ||
+      raw === "royal-grid"
+    ) {
       return raw;
     }
     return "royal-grid";
@@ -530,6 +539,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       bio: target.bio || "",
       xp: Math.max(0, Math.round(target.xp || 0)),
       level: levelMeta.level,
+      equippedFrameId: target.equippedFrameId,
+      equippedEntryBadgeId: target.equippedEntryBadgeId,
       watchMinutesTotal: Math.max(0, Math.round(target.watchMinutesTotal || 0)),
       sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
       isBanned: isTimeRestrictionActive(target.bannedUntilIso),
@@ -874,6 +885,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   function reconcileLiveStateAfterSheetPull(db: StoredPortalDatabase): void {
     const partyData = getPartySlice(db);
     const storedById = new Map<string, StoredPartyRoomRecord>();
+    const activeUserIds = new Set(partyData.users.map((u) => u.partyId.toLowerCase()));
     for (const sr of partyData.rooms) {
       storedById.set(sr.roomId, sr);
       if (sr.isActive && !liveRooms.has(sr.roomId)) {
@@ -881,15 +893,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
     }
 
-    // 1. Enforce Sheet-side room closures & metadata updates
+    // 1. Enforce Sheet-side room deletions, closures & metadata updates
     for (const [roomId, live] of Array.from(liveRooms.entries())) {
       const stored = storedById.get(roomId);
-      if (stored && !stored.isActive) {
+      if (!stored || !stored.isActive) {
         live.isActive = false;
         broadcastToRoom(roomId, {
           type: "room_closed",
           roomId,
-          reason: "Room closed via Google Sheet Admin.",
+          reason: !stored
+            ? "Room removed via Google Sheet Admin."
+            : "Room closed via Google Sheet Admin.",
         });
         for (const client of connectedClients) {
           if (client.roomId === roomId) client.roomId = null;
@@ -898,17 +912,33 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         broadcastRoomsUpdated(db);
         continue;
       }
-      if (stored) {
-        live.title = stored.title || live.title;
-        live.notice = stored.notice || live.notice;
-        live.theme = stored.theme || live.theme;
-        if (stored.mutedUsers) {
-          live.mutedUsers = { ...stored.mutedUsers };
+      live.title = stored.title || live.title;
+      live.notice = stored.notice || live.notice;
+      live.theme = stored.theme || live.theme;
+      if (stored.mutedUsers) {
+        live.mutedUsers = { ...stored.mutedUsers };
+      }
+    }
+
+    // 2. Enforce Sheet-side user deletions & bans immediately on connected sockets and hosted rooms
+    for (const client of Array.from(connectedClients)) {
+      if (!activeUserIds.has(client.partyId.toLowerCase())) {
+        sendWs(client.ws, {
+          type: "banned",
+          reason: "Your Party account was removed by Agency Admin.",
+          untilIso: "PERMANENT",
+        });
+        if (client.roomId) {
+          removeUserFromRoom(client, "Account removed by Admin.");
+        }
+        try {
+          client.ws.close(4003, "Account deleted");
+        } catch {
+          // Ignore close error
         }
       }
     }
 
-    // 2. Enforce Sheet-side bans immediately on connected sockets and hosted rooms
     for (const u of partyData.users) {
       if (isTimeRestrictionActive(u.bannedUntilIso)) {
         for (const client of connectedClients) {
@@ -986,6 +1016,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         const partyId = `TP-${nextSeq}`;
         partyData.nextIdSeq = nextSeq + 1;
 
+        const bodyPrivacyAccepted = Boolean((req.body as { privacyAccepted?: boolean } | undefined)?.privacyAccepted);
         user = {
           partyId,
           googleUid: verified.uid,
@@ -1000,6 +1031,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           level: 1,
           watchMinutesTotal: 0,
           sharesCount: 0,
+          privacyAccepted: bodyPrivacyAccepted,
           profileCompleted: false,
           bannedUntilIso: "",
           banReason: "",
@@ -1019,6 +1051,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       } else {
         if (!user.googleUid) user.googleUid = verified.uid;
         if (!user.email && verified.email) user.email = verified.email;
+        if (Boolean((req.body as { privacyAccepted?: boolean } | undefined)?.privacyAccepted)) {
+          user.privacyAccepted = true;
+        }
         user.level = calculatePartyLevel(user.xp).level;
         user.updatedAtIso = nowIso;
         user.sheetSynced = false;
@@ -1156,6 +1191,90 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       profile: user,
       message: "Profile saved! (Country can only be updated by Admin.)",
+    });
+  });
+
+  app.post("/api/party/baggage/equip", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const user = auth.user;
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        message: `Your account is suspended (${formatRemainingRestriction(user.bannedUntilIso)}).`,
+      });
+      return;
+    }
+    const body = (req.body || {}) as {
+      frameId?: string;
+      entryBadgeId?: string;
+    };
+    const myLevel = calculatePartyLevel(user.xp).level;
+    let label = "Baggage updated!";
+
+    if (typeof body.frameId === "string") {
+      const requestedFrame = body.frameId.trim();
+      if (!requestedFrame) {
+        delete user.equippedFrameId;
+        label = "Profile frame set to auto tier.";
+      } else {
+        const frameSpec = PARTY_PROFILE_FRAMES.find((f) => f.id === requestedFrame);
+        if (!frameSpec) {
+          res.status(400).json({ success: false, message: "Invalid profile frame selected." });
+          return;
+        }
+        if (myLevel < frameSpec.minLevel) {
+          res.status(403).json({
+            success: false,
+            message: `Reach Lv.${frameSpec.minLevel} to unlock ${frameSpec.name}.`,
+          });
+          return;
+        }
+        user.equippedFrameId = frameSpec.id as PartyProfileFrameId;
+        label = `Equipped frame: ${frameSpec.name}`;
+      }
+    }
+
+    if (typeof body.entryBadgeId === "string") {
+      const requestedBadge = body.entryBadgeId.trim();
+      if (!requestedBadge) {
+        delete user.equippedEntryBadgeId;
+        label = "Entry badge set to auto tier.";
+      } else {
+        const badgeSpec = PARTY_ENTRY_BADGES.find((b) => b.id === requestedBadge);
+        if (!badgeSpec) {
+          res.status(400).json({ success: false, message: "Invalid entry badge selected." });
+          return;
+        }
+        if (myLevel < badgeSpec.minLevel) {
+          res.status(403).json({
+            success: false,
+            message: `Reach Lv.${badgeSpec.minLevel} to unlock ${badgeSpec.title}.`,
+          });
+          return;
+        }
+        user.equippedEntryBadgeId = badgeSpec.id;
+        label = `Equipped entry badge: ${badgeSpec.title}`;
+      }
+    }
+
+    user.level = myLevel;
+    user.updatedAtIso = new Date().toISOString();
+    saveDatabase(db);
+
+    const currentRoom = findLiveRoomOfUser(user.partyId);
+    if (currentRoom) {
+      broadcastRoomSnapshot(currentRoom);
+    }
+
+    res.json({
+      success: true,
+      profile: user,
+      message: label,
     });
   });
 
@@ -1814,17 +1933,25 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const theme: PartyRoomTheme = sanitizeRoomTheme(body.theme);
     const roomMap: PartyRoomMap = sanitizeRoomMap(body.roomMap);
 
-    // Reuse or replace any previous active room owned by the same host
-    let existingRoom: LiveRoomRuntime | null = null;
-    for (const r of liveRooms.values()) {
-      if (r.hostPartyId === user.partyId && r.isActive) {
-        existingRoom = r;
-        break;
+    const permanentRoomId = user.partyId;
+    const partyData = getPartySlice(db);
+
+    // Close & clean up any legacy RM-* rooms previously owned by the same host so strictly 1 Room ID (TP ID) exists
+    for (const [rid, r] of Array.from(liveRooms.entries())) {
+      if (r.hostPartyId === user.partyId && rid !== permanentRoomId) {
+        r.isActive = false;
+        liveRooms.delete(rid);
+      }
+    }
+    for (const stored of partyData.rooms) {
+      if (stored.hostPartyId === user.partyId && stored.roomId !== permanentRoomId && stored.isActive) {
+        stored.isActive = false;
       }
     }
 
+    const existingRoom = liveRooms.get(permanentRoomId) || null;
     const nowIso = new Date().toISOString();
-    if (existingRoom) {
+    if (existingRoom && existingRoom.isActive) {
       existingRoom.title = title;
       existingRoom.notice = notice;
       existingRoom.theme = theme;
@@ -1840,15 +1967,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         success: true,
         room: buildRoomSnapshot(existingRoom, db, user),
         message: rawPin
-          ? `Private PIN Party Room "${title}" is live!`
-          : `Public Party Room "${title}" is live!`,
+          ? `Private PIN Party Room (${permanentRoomId}) is live!`
+          : `Public Party Room (${permanentRoomId}) is live!`,
       });
       return;
     }
 
-    const roomId = `RM-${crypto.randomInt(100000, 999999)}`;
     const runtime: LiveRoomRuntime = {
-      roomId,
+      roomId: permanentRoomId,
       title,
       notice,
       hostPartyId: user.partyId,
@@ -1863,10 +1989,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       messages: [
         {
           id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
-          roomId,
+          roomId: permanentRoomId,
           type: "system",
           senderPartyId: "SYSTEM",
-          senderName: "TEAM UDAN Party",
+          senderName: "TEAM PARTY",
           senderDp: "avatar:champagne-crown",
           senderLevel: 99,
           senderCountry: "India",
@@ -1879,7 +2005,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       referralAwardedPairs: new Set<string>(),
     };
 
-    liveRooms.set(roomId, runtime);
+    liveRooms.set(permanentRoomId, runtime);
     persistRoomMetadata(runtime, db);
 
     // Notify ALL followers in real time whenever Host opens a Live Party Room
@@ -1890,8 +2016,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       room: buildRoomSnapshot(runtime, db, user),
       message: rawPin
-        ? `Private PIN Party Room "${title}" created!`
-        : `Public Party Room "${title}" is now live!`,
+        ? `Private PIN Party Room (${permanentRoomId}) is live!`
+        : `Public Party Room (${permanentRoomId}) is live!`,
     });
   });
 
@@ -2078,7 +2204,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
   /* ==================== ADMIN PARTY CONTROL API ==================== */
 
-  app.post("/api/admin/party/user/ban", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/party/user/ban", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const partyData = getPartySlice(db);
     const body = (req.body || {}) as {
@@ -2098,13 +2224,21 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const reason = String(body.reason || "").trim().slice(0, 160);
     let label = "";
 
+    if (duration !== "unban" && duration !== "0" && reason.length < 3) {
+      res.status(400).json({
+        success: false,
+        message: "Ban reason is required (at least 3 characters).",
+      });
+      return;
+    }
+
     if (duration === "unban" || duration === "0") {
       user.bannedUntilIso = "";
       user.banReason = "";
       label = `Suspension lifted for ${user.name} (${user.partyId}).`;
     } else if (duration === "permanent") {
       user.bannedUntilIso = "PERMANENT";
-      user.banReason = reason || "Account permanently suspended by Agency Admin.";
+      user.banReason = reason;
       label = `${user.name} (${user.partyId}) suspended PERMANENTLY.`;
     } else {
       let hours = Number(body.customHours || 0);
@@ -2117,23 +2251,25 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return;
       }
       user.bannedUntilIso = new Date(Date.now() + hours * 3600 * 1000).toISOString();
-      user.banReason = reason || `Account suspended for ${hours} hours by Agency Admin.`;
+      user.banReason = reason;
       label = `${user.name} (${user.partyId}) suspended for ${hours}h.`;
     }
 
     user.updatedAtIso = new Date().toISOString();
     user.sheetSynced = false;
     saveDatabase(db);
-    schedulePartySheetPush(true);
 
     if (isTimeRestrictionActive(user.bannedUntilIso)) {
       kickUserFromAllRooms(user.partyId, user.banReason || "Your account has been suspended.");
-      // Also close any live room hosted by the suspended user
       for (const room of liveRooms.values()) {
         if (room.hostPartyId === user.partyId && room.isActive) {
           forceCloseRoom(room.roomId, "Room closed because host account was suspended.");
         }
       }
+    }
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
     }
 
     res.json({
@@ -2143,7 +2279,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
-  app.post("/api/admin/party/user/mute", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/party/user/mute", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const partyData = getPartySlice(db);
     const body = (req.body || {}) as {
@@ -2181,7 +2317,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     user.updatedAtIso = new Date().toISOString();
     user.sheetSynced = false;
     saveDatabase(db);
-    schedulePartySheetPush(true);
+
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) broadcastRoomSnapshot(activeRoom);
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
 
     res.json({
       success: true,
@@ -2190,7 +2332,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
-  app.post("/api/admin/party/user/country", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/party/user/country", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const partyData = getPartySlice(db);
     const body = (req.body || {}) as { partyId?: string; country?: string };
@@ -2209,10 +2351,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     user.updatedAtIso = new Date().toISOString();
     user.sheetSynced = false;
     saveDatabase(db);
-    schedulePartySheetPush(true);
 
     const activeRoom = findLiveRoomOfUser(user.partyId);
     if (activeRoom) broadcastRoomSnapshot(activeRoom);
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
 
     res.json({
       success: true,
@@ -2386,7 +2531,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
         if (!alreadyIn) {
           const levelMeta = calculatePartyLevel(actor.xp);
-          const entryBadge = getPartyEntryBadge(levelMeta.level);
+          const entryBadge = getPartyEntryBadge(levelMeta.level, actor.equippedEntryBadgeId);
           appendRoomMessage(room, {
             id: `ENT-${crypto.randomBytes(4).toString("hex")}`,
             roomId: room.roomId,
@@ -2397,6 +2542,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             senderLevel: levelMeta.level,
             senderCountry: actor.country,
             entryBadgeTitle: entryBadge.title,
+            entryBadgeId: entryBadge.id,
             text: `${entryBadge.icon} [${entryBadge.title}] entered the Party Room!`,
             createdAtIso: new Date().toISOString(),
           });
@@ -3025,15 +3171,23 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
 
       if (type === "reaction_send") {
-        const emoji = String(msg.emoji || "").trim().slice(0, 8);
-        const allowed = ["👑", "🔥", "❤️", "👏", "🎉", "💎"];
-        if (!allowed.includes(emoji)) return;
+        const requestedId = String(msg.reactionId || "").trim().toLowerCase();
+        const requestedEmoji = String(msg.emoji || "").trim().slice(0, 8);
+        const spec =
+          PARTY_SEAT_REACTIONS.find((r) => r.id === requestedId) ||
+          PARTY_SEAT_REACTIONS.find((r) => r.emoji === requestedEmoji);
+        if (!spec) return;
+        const senderSeat = room.seats.find((s) => s.occupantPartyId === actor.partyId);
         broadcastToRoom(room.roomId, {
           type: "reaction_burst",
           id: `RX-${crypto.randomBytes(3).toString("hex")}`,
-          emoji,
+          reactionId: spec.id,
+          emoji: spec.emoji,
+          label: spec.label,
+          accentHex: spec.accentHex,
           senderPartyId: actor.partyId,
           senderName: actor.name,
+          senderSeatIndex: senderSeat ? senderSeat.seatIndex : null,
         });
         return;
       }

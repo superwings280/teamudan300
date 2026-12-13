@@ -201,9 +201,14 @@ export async function updateAdminCredentials(
 
 export async function fetchAdminDashboard(
   token: string,
-  forceSheetRefresh = false
+  forceSheetRefresh = false,
+  skipSync = false
 ): Promise<{ success: boolean; adminData: AdminDashboardData }> {
-  const url = forceSheetRefresh ? "/api/admin/dashboard?refresh=1" : "/api/admin/dashboard";
+  const url = forceSheetRefresh
+    ? "/api/admin/dashboard?refresh=1"
+    : skipSync
+      ? "/api/admin/dashboard?skipSync=1"
+      : "/api/admin/dashboard";
   return apiRequest(url, { method: "GET" }, token);
 }
 

@@ -1,3 +1,7 @@
+import type { PartyProfileFrameId } from "../types/party";
+
+export type { PartyProfileFrameId };
+
 export interface PartyLevelMeta {
   level: number;
   xp: number;
@@ -47,15 +51,14 @@ export function getCountryMeta(countryNameOrCode: string): CountryOption {
 }
 
 /**
- * XP required to reach `level` (1-indexed).
- * Smooth progression:
- * Lv 1: 0, Lv 2: 120, Lv 3: 290, Lv 5: 800, Lv 10: 3,200, Lv 20: 12,800, Lv 50: 82,000+
+ * Challenging Prestige XP Curve to reach `level` (1-indexed):
+ * Lv 1: 0, Lv 2: 449, Lv 5: 4,016, Lv 10: 22,401, Lv 20: 1,43,481, Lv 50: 19,38,881, Lv 75: 63,26,556
  */
 export function getXpThresholdForLevel(level: number): number {
   const lv = Math.max(1, Math.floor(level));
   if (lv <= 1) return 0;
   const n = lv - 1;
-  return Math.round(95 * n + 30 * n * n);
+  return Math.round(320 * n + 115 * n * n + 14 * n * n * n);
 }
 
 export function calculatePartyLevel(rawXp: number): PartyLevelMeta {
@@ -192,7 +195,7 @@ export function calculateAgeFromDob(dob: string, now = new Date()): number | nul
 export function isTimeRestrictionActive(untilIso: string | undefined, nowMs = Date.now()): boolean {
   const raw = String(untilIso || "").trim();
   if (!raw) return false;
-  if (raw === "PERMANENT") return true;
+  if (raw.toUpperCase() === "PERMANENT") return true;
   const ts = Date.parse(raw);
   return !Number.isNaN(ts) && ts > nowMs;
 }
@@ -200,7 +203,7 @@ export function isTimeRestrictionActive(untilIso: string | undefined, nowMs = Da
 export function formatRemainingRestriction(untilIso: string | undefined, nowMs = Date.now()): string {
   const raw = String(untilIso || "").trim();
   if (!raw) return "";
-  if (raw === "PERMANENT") return "Permanent";
+  if (raw.toUpperCase() === "PERMANENT") return "Permanent";
   const ts = Date.parse(raw);
   if (Number.isNaN(ts) || ts <= nowMs) return "";
   const diffMs = ts - nowMs;
@@ -234,139 +237,8 @@ export interface PartyEntryBadgeSpec {
   grandEntrance: boolean;
 }
 
-/**
- * Distinct Room Entry Badges unlocked every 5-10 levels:
- * Lv 1-4, Lv 5-9, Lv 10-14, Lv 15-19, Lv 20-29, Lv 30-39, Lv 40-49, Lv 50-59, Lv 60-74, Lv 75+
- */
-export function getPartyEntryBadge(rawLevel: number): PartyEntryBadgeSpec {
-  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
-  if (lv >= 75) {
-    return {
-      id: "mythic-diamond",
-      minLevel: 75,
-      rangeLabel: "Lv.75+",
-      title: "Mythic Diamond Legend",
-      icon: "💠",
-      bannerGradient: "from-[#0C4A6E] via-[#0284C7] to-[#EAB308]",
-      borderClass: "border-[#7DD3FC]",
-      textClass: "text-[#E0F2FE]",
-      glowClass: "shadow-[0_0_32px_rgba(56,189,248,0.6)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 60) {
-    return {
-      id: "celestial-maharaja",
-      minLevel: 60,
-      rangeLabel: "Lv.60–74",
-      title: "Celestial Maharaja",
-      icon: "🌟",
-      bannerGradient: "from-[#1E1B4B] via-[#4338CA] to-[#D97706]",
-      borderClass: "border-[#FDE047]",
-      textClass: "text-[#FEF9C3]",
-      glowClass: "shadow-[0_0_28px_rgba(250,204,21,0.5)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 50) {
-    return {
-      id: "obsidian-emperor",
-      minLevel: 50,
-      rangeLabel: "Lv.50–59",
-      title: "Obsidian Emperor",
-      icon: "👑",
-      bannerGradient: "from-[#1C1917] via-[#854D0E] to-[#EAB308]",
-      borderClass: "border-[#FACC15]",
-      textClass: "text-[#FEF08A]",
-      glowClass: "shadow-[0_0_26px_rgba(234,179,8,0.5)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 40) {
-    return {
-      id: "amethyst-warlord",
-      minLevel: 40,
-      rangeLabel: "Lv.40–49",
-      title: "Amethyst Warlord",
-      icon: "⚡",
-      bannerGradient: "from-[#3B0764] via-[#7E22CE] to-[#C026D3]",
-      borderClass: "border-[#E879F9]",
-      textClass: "text-[#FAE8FF]",
-      glowClass: "shadow-[0_0_24px_rgba(192,38,211,0.48)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 30) {
-    return {
-      id: "ruby-phoenix",
-      minLevel: 30,
-      rangeLabel: "Lv.30–39",
-      title: "Ruby Phoenix",
-      icon: "🔥",
-      bannerGradient: "from-[#4C0519] via-[#BE123C] to-[#EA580C]",
-      borderClass: "border-[#FDA4AF]",
-      textClass: "text-[#FFE4E6]",
-      glowClass: "shadow-[0_0_22px_rgba(244,63,94,0.48)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 20) {
-    return {
-      id: "sapphire-sovereign",
-      minLevel: 20,
-      rangeLabel: "Lv.20–29",
-      title: "Sapphire Sovereign",
-      icon: "💎",
-      bannerGradient: "from-[#0F172A] via-[#1D4ED8] to-[#0891B2]",
-      borderClass: "border-[#60A5FA]",
-      textClass: "text-[#DBEAFE]",
-      glowClass: "shadow-[0_0_20px_rgba(59,130,246,0.45)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 15) {
-    return {
-      id: "jade-knight",
-      minLevel: 15,
-      rangeLabel: "Lv.15–19",
-      title: "Jade Star Knight",
-      icon: "⭐",
-      bannerGradient: "from-[#064E3B] via-[#0F766E] to-[#CA8A04]",
-      borderClass: "border-[#5EEAD4]",
-      textClass: "text-[#CCFBF1]",
-      glowClass: "shadow-[0_0_18px_rgba(20,184,166,0.4)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 10) {
-    return {
-      id: "emerald-guard",
-      minLevel: 10,
-      rangeLabel: "Lv.10–14",
-      title: "Emerald Vanguard",
-      icon: "🛡️",
-      bannerGradient: "from-[#064E3B] via-[#059669] to-[#10B981]",
-      borderClass: "border-[#6EE7B7]",
-      textClass: "text-[#D1FAE5]",
-      glowClass: "shadow-[0_0_16px_rgba(16,185,129,0.38)]",
-      grandEntrance: true,
-    };
-  }
-  if (lv >= 5) {
-    return {
-      id: "silver-wing",
-      minLevel: 5,
-      rangeLabel: "Lv.5–9",
-      title: "Silver Wing Rider",
-      icon: "🪽",
-      bannerGradient: "from-[#1E293B] via-[#475569] to-[#64748B]",
-      borderClass: "border-[#CBD5E1]",
-      textClass: "text-[#F1F5F9]",
-      glowClass: "shadow-[0_0_14px_rgba(203,213,225,0.32)]",
-      grandEntrance: false,
-    };
-  }
-  return {
+export const PARTY_ENTRY_BADGES: PartyEntryBadgeSpec[] = [
+  {
     id: "bronze-spark",
     minLevel: 1,
     rangeLabel: "Lv.1–4",
@@ -377,7 +249,134 @@ export function getPartyEntryBadge(rawLevel: number): PartyEntryBadgeSpec {
     textClass: "text-[#FEF3C7]",
     glowClass: "shadow-[0_0_12px_rgba(217,119,6,0.28)]",
     grandEntrance: false,
-  };
+  },
+  {
+    id: "silver-wing",
+    minLevel: 5,
+    rangeLabel: "Lv.5–9",
+    title: "Silver Wing Rider",
+    icon: "🪽",
+    bannerGradient: "from-[#1E293B] via-[#475569] to-[#64748B]",
+    borderClass: "border-[#CBD5E1]",
+    textClass: "text-[#F1F5F9]",
+    glowClass: "shadow-[0_0_14px_rgba(203,213,225,0.32)]",
+    grandEntrance: false,
+  },
+  {
+    id: "emerald-guard",
+    minLevel: 10,
+    rangeLabel: "Lv.10–14",
+    title: "Emerald Vanguard",
+    icon: "🛡️",
+    bannerGradient: "from-[#064E3B] via-[#059669] to-[#10B981]",
+    borderClass: "border-[#6EE7B7]",
+    textClass: "text-[#D1FAE5]",
+    glowClass: "shadow-[0_0_16px_rgba(16,185,129,0.38)]",
+    grandEntrance: true,
+  },
+  {
+    id: "jade-knight",
+    minLevel: 15,
+    rangeLabel: "Lv.15–19",
+    title: "Jade Star Knight",
+    icon: "⭐",
+    bannerGradient: "from-[#064E3B] via-[#0F766E] to-[#CA8A04]",
+    borderClass: "border-[#5EEAD4]",
+    textClass: "text-[#CCFBF1]",
+    glowClass: "shadow-[0_0_18px_rgba(20,184,166,0.4)]",
+    grandEntrance: true,
+  },
+  {
+    id: "sapphire-sovereign",
+    minLevel: 20,
+    rangeLabel: "Lv.20–29",
+    title: "Sapphire Sovereign",
+    icon: "💎",
+    bannerGradient: "from-[#0F172A] via-[#1D4ED8] to-[#0891B2]",
+    borderClass: "border-[#60A5FA]",
+    textClass: "text-[#DBEAFE]",
+    glowClass: "shadow-[0_0_20px_rgba(59,130,246,0.45)]",
+    grandEntrance: true,
+  },
+  {
+    id: "ruby-phoenix",
+    minLevel: 30,
+    rangeLabel: "Lv.30–39",
+    title: "Ruby Phoenix",
+    icon: "🔥",
+    bannerGradient: "from-[#4C0519] via-[#BE123C] to-[#EA580C]",
+    borderClass: "border-[#FDA4AF]",
+    textClass: "text-[#FFE4E6]",
+    glowClass: "shadow-[0_0_22px_rgba(244,63,94,0.48)]",
+    grandEntrance: true,
+  },
+  {
+    id: "amethyst-warlord",
+    minLevel: 40,
+    rangeLabel: "Lv.40–49",
+    title: "Amethyst Warlord",
+    icon: "⚡",
+    bannerGradient: "from-[#3B0764] via-[#7E22CE] to-[#C026D3]",
+    borderClass: "border-[#E879F9]",
+    textClass: "text-[#FAE8FF]",
+    glowClass: "shadow-[0_0_24px_rgba(192,38,211,0.48)]",
+    grandEntrance: true,
+  },
+  {
+    id: "obsidian-emperor",
+    minLevel: 50,
+    rangeLabel: "Lv.50–59",
+    title: "Obsidian Emperor",
+    icon: "👑",
+    bannerGradient: "from-[#1C1917] via-[#854D0E] to-[#EAB308]",
+    borderClass: "border-[#FACC15]",
+    textClass: "text-[#FEF08A]",
+    glowClass: "shadow-[0_0_26px_rgba(234,179,8,0.5)]",
+    grandEntrance: true,
+  },
+  {
+    id: "celestial-maharaja",
+    minLevel: 60,
+    rangeLabel: "Lv.60–74",
+    title: "Celestial Maharaja",
+    icon: "🌟",
+    bannerGradient: "from-[#1E1B4B] via-[#4338CA] to-[#D97706]",
+    borderClass: "border-[#FDE047]",
+    textClass: "text-[#FEF9C3]",
+    glowClass: "shadow-[0_0_28px_rgba(250,204,21,0.5)]",
+    grandEntrance: true,
+  },
+  {
+    id: "mythic-diamond",
+    minLevel: 75,
+    rangeLabel: "Lv.75+",
+    title: "Mythic Diamond Legend",
+    icon: "💠",
+    bannerGradient: "from-[#0C4A6E] via-[#0284C7] to-[#EAB308]",
+    borderClass: "border-[#7DD3FC]",
+    textClass: "text-[#E0F2FE]",
+    glowClass: "shadow-[0_0_32px_rgba(56,189,248,0.6)]",
+    grandEntrance: true,
+  },
+];
+
+/**
+ * Returns user's chosen unlocked Entry Badge (from Baggage) or highest unlocked for their level.
+ */
+export function getPartyEntryBadge(rawLevel: number, preferredBadgeId?: string): PartyEntryBadgeSpec {
+  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  if (preferredBadgeId) {
+    const preferred = PARTY_ENTRY_BADGES.find((b) => b.id === preferredBadgeId);
+    if (preferred && lv >= preferred.minLevel) {
+      return preferred;
+    }
+  }
+  for (let i = PARTY_ENTRY_BADGES.length - 1; i >= 0; i--) {
+    if (lv >= PARTY_ENTRY_BADGES[i].minLevel) {
+      return PARTY_ENTRY_BADGES[i];
+    }
+  }
+  return PARTY_ENTRY_BADGES[0];
 }
 
 export const PARTY_ROOM_THEMES = [
@@ -423,17 +422,30 @@ export const PARTY_ROOM_MAPS = [
     name: "VS Palace Stage",
     subtitle: "Host top + Ruby Wing vs Sapphire Wing",
   },
+  {
+    id: "heart-stage" as const,
+    name: "Heart Romance Stage",
+    subtitle: "Host top cleft + 8 Seats in glowing ❤️ Heart",
+  },
 ] as const;
 
-export type PartyProfileFrameId =
-  | "bronze-ember"
-  | "silver-wing"
-  | "emerald-lotus"
-  | "sapphire-crown"
-  | "ruby-phoenix"
-  | "amethyst-nebula"
-  | "sovereign-gold"
-  | "mythic-diamond";
+export interface PartySeatReactionSpec {
+  id: "kiss" | "romantic" | "agree" | "angry" | "heart" | "fire" | "crown" | "diamond";
+  emoji: string;
+  label: string;
+  accentHex: string;
+}
+
+export const PARTY_SEAT_REACTIONS: PartySeatReactionSpec[] = [
+  { id: "kiss", emoji: "💋", label: "Kiss", accentHex: "#FB7185" },
+  { id: "romantic", emoji: "😍", label: "Romantic", accentHex: "#F472B6" },
+  { id: "agree", emoji: "👍", label: "Agree", accentHex: "#34D399" },
+  { id: "angry", emoji: "💢", label: "Angry", accentHex: "#EF4444" },
+  { id: "heart", emoji: "❤️", label: "Love", accentHex: "#E11D48" },
+  { id: "fire", emoji: "🔥", label: "Fire", accentHex: "#F59E0B" },
+  { id: "crown", emoji: "👑", label: "Royal", accentHex: "#FACC15" },
+  { id: "diamond", emoji: "💎", label: "VIP", accentHex: "#38BDF8" },
+];
 
 export interface PartyProfileFrameSpec {
   id: PartyProfileFrameId;
@@ -548,8 +560,17 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
   },
 ];
 
-export function getPartyProfileFrame(rawLevel: number): PartyProfileFrameSpec {
+export function getPartyProfileFrame(
+  rawLevel: number,
+  preferredFrameId?: PartyProfileFrameId
+): PartyProfileFrameSpec {
   const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  if (preferredFrameId) {
+    const preferred = PARTY_PROFILE_FRAMES.find((f) => f.id === preferredFrameId);
+    if (preferred && lv >= preferred.minLevel) {
+      return preferred;
+    }
+  }
   for (let i = PARTY_PROFILE_FRAMES.length - 1; i >= 0; i--) {
     if (lv >= PARTY_PROFILE_FRAMES[i].minLevel) {
       return PARTY_PROFILE_FRAMES[i];

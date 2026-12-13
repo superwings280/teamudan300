@@ -104,6 +104,17 @@ export function AdminSlotManagerTab({
   const slotData = adminData.slotData;
 
   const [cfg, setCfg] = useState<SlotGameConfig>(() => ({ ...slotData.config }));
+  const [cfgInputs, setCfgInputs] = useState(() => ({
+    top1Coins: String(slotData.config.top1Coins),
+    top2Coins: String(slotData.config.top2Coins),
+    top3Coins: String(slotData.config.top3Coins),
+    top4To10Coins: String(slotData.config.top4To10Coins),
+    dailyRewardCredits: String(slotData.config.dailyRewardCredits),
+    minRedeemCoins: String(slotData.config.minRedeemCoins),
+    coinsPerConversionUnit: String(slotData.config.coinsPerConversionUnit),
+    creditsPerConversionUnit: String(slotData.config.creditsPerConversionUnit),
+  }));
+  const [isCfgDirty, setIsCfgDirty] = useState(false);
   const [savingCfg, setSavingCfg] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState<"ALL" | SlotRedemptionStatus>("ALL");
@@ -147,8 +158,19 @@ export function AdminSlotManagerTab({
   const [serverCountdownSec, setServerCountdownSec] = useState<number>(20);
 
   useEffect(() => {
+    if (isCfgDirty) return;
     setCfg({ ...slotData.config });
-  }, [slotData.config]);
+    setCfgInputs({
+      top1Coins: String(slotData.config.top1Coins),
+      top2Coins: String(slotData.config.top2Coins),
+      top3Coins: String(slotData.config.top3Coins),
+      top4To10Coins: String(slotData.config.top4To10Coins),
+      dailyRewardCredits: String(slotData.config.dailyRewardCredits),
+      minRedeemCoins: String(slotData.config.minRedeemCoins),
+      coinsPerConversionUnit: String(slotData.config.coinsPerConversionUnit),
+      creditsPerConversionUnit: String(slotData.config.creditsPerConversionUnit),
+    });
+  }, [slotData.config, isCfgDirty]);
 
   useEffect(() => {
     if (adminData.config.GOOGLE_SHEET_WEBHOOK_URL !== undefined) {
@@ -242,11 +264,72 @@ export function AdminSlotManagerTab({
     );
   }, [slotData.profiles, playerSearch]);
 
+  type EditableCfgKey =
+    | "top1Coins"
+    | "top2Coins"
+    | "top3Coins"
+    | "top4To10Coins"
+    | "dailyRewardCredits"
+    | "minRedeemCoins"
+    | "coinsPerConversionUnit"
+    | "creditsPerConversionUnit";
+
+  const handleCfgInputChange = (key: EditableCfgKey, raw: string) => {
+    const digitsOnly = raw.replace(/[^\d]/g, "");
+    setIsCfgDirty(true);
+    setCfgInputs((prev) => ({ ...prev, [key]: digitsOnly }));
+    if (digitsOnly !== "") {
+      const parsed = Math.round(Number(digitsOnly));
+      if (Number.isFinite(parsed)) {
+        setCfg((prev) => ({ ...prev, [key]: parsed }));
+      }
+    }
+  };
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    const specs: Array<{ key: EditableCfgKey; label: string; min: number; max: number }> = [
+      { key: "top1Coins", label: "1st Place Crown Reward", min: 0, max: 1000000 },
+      { key: "top2Coins", label: "2nd Place Crown Reward", min: 0, max: 1000000 },
+      { key: "top3Coins", label: "3rd Place Crown Reward", min: 0, max: 1000000 },
+      { key: "top4To10Coins", label: "Rank #4–10 Bonus", min: 0, max: 1000000 },
+      { key: "dailyRewardCredits", label: "24h Daily Free Credits", min: 1000, max: 10000000 },
+      { key: "minRedeemCoins", label: "Min Coin Redemption", min: 10, max: 1000000 },
+      { key: "coinsPerConversionUnit", label: "Exchange Unit Coins", min: 1, max: 100000 },
+      { key: "creditsPerConversionUnit", label: "Credits Per Unit", min: 10, max: 10000000 },
+    ];
+
+    const nextCfg: SlotGameConfig = { ...cfg };
+    for (const spec of specs) {
+      const raw = cfgInputs[spec.key].trim();
+      if (!raw) {
+        onToast(`Please enter a number for ${spec.label}.`);
+        return;
+      }
+      const parsed = Math.round(Number(raw));
+      if (!Number.isFinite(parsed) || parsed < spec.min || parsed > spec.max) {
+        onToast(`${spec.label} must be between ${spec.min.toLocaleString("en-IN")} and ${spec.max.toLocaleString("en-IN")}.`);
+        return;
+      }
+      nextCfg[spec.key] = parsed;
+    }
+
     setSavingCfg(true);
     try {
-      const res = await saveAdminSlotConfig(token, cfg);
+      const res = await saveAdminSlotConfig(token, nextCfg);
+      const savedCfg = res.adminData.slotData.config;
+      setCfg({ ...savedCfg });
+      setCfgInputs({
+        top1Coins: String(savedCfg.top1Coins),
+        top2Coins: String(savedCfg.top2Coins),
+        top3Coins: String(savedCfg.top3Coins),
+        top4To10Coins: String(savedCfg.top4To10Coins),
+        dailyRewardCredits: String(savedCfg.dailyRewardCredits),
+        minRedeemCoins: String(savedCfg.minRedeemCoins),
+        coinsPerConversionUnit: String(savedCfg.coinsPerConversionUnit),
+        creditsPerConversionUnit: String(savedCfg.creditsPerConversionUnit),
+      });
+      setIsCfgDirty(false);
       onSyncAdminData(res.adminData);
       onToast(res.message);
     } catch (error) {
@@ -600,30 +683,30 @@ export function AdminSlotManagerTab({
           <label className="block">
             <span className="text-xs font-bold text-stone-700">1st Place Crown Reward (Poppo Coins)</span>
             <input
-              type="number"
-              min={0}
-              value={cfg.top1Coins}
-              onChange={(e) => setCfg({ ...cfg, top1Coins: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.top1Coins}
+              onChange={(e) => handleCfgInputChange("top1Coins", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
           <label className="block">
             <span className="text-xs font-bold text-stone-700">2nd Place Crown Reward (Poppo Coins)</span>
             <input
-              type="number"
-              min={0}
-              value={cfg.top2Coins}
-              onChange={(e) => setCfg({ ...cfg, top2Coins: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.top2Coins}
+              onChange={(e) => handleCfgInputChange("top2Coins", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
           <label className="block">
             <span className="text-xs font-bold text-stone-700">3rd Place Crown Reward (Poppo Coins)</span>
             <input
-              type="number"
-              min={0}
-              value={cfg.top3Coins}
-              onChange={(e) => setCfg({ ...cfg, top3Coins: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.top3Coins}
+              onChange={(e) => handleCfgInputChange("top3Coins", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
@@ -631,32 +714,30 @@ export function AdminSlotManagerTab({
           <label className="block">
             <span className="text-xs font-bold text-stone-700">Rank #4–10 Bonus (Poppo Coins)</span>
             <input
-              type="number"
-              min={0}
-              value={cfg.top4To10Coins}
-              onChange={(e) => setCfg({ ...cfg, top4To10Coins: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.top4To10Coins}
+              onChange={(e) => handleCfgInputChange("top4To10Coins", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
           <label className="block">
             <span className="text-xs font-bold text-stone-700">24h Daily Free Credits (1 Lakh = 100000)</span>
             <input
-              type="number"
-              min={1000}
-              step={1000}
-              value={cfg.dailyRewardCredits}
-              onChange={(e) => setCfg({ ...cfg, dailyRewardCredits: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.dailyRewardCredits}
+              onChange={(e) => handleCfgInputChange("dailyRewardCredits", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
           <label className="block">
             <span className="text-xs font-bold text-stone-700">Min Coin Redemption</span>
             <input
-              type="number"
-              min={10}
-              step={50}
-              value={cfg.minRedeemCoins}
-              onChange={(e) => setCfg({ ...cfg, minRedeemCoins: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.minRedeemCoins}
+              onChange={(e) => handleCfgInputChange("minRedeemCoins", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
@@ -664,21 +745,20 @@ export function AdminSlotManagerTab({
           <label className="block">
             <span className="text-xs font-bold text-stone-700">Exchange Unit (Default: 5,000 Coins)</span>
             <input
-              type="number"
-              min={1}
-              value={cfg.coinsPerConversionUnit}
-              onChange={(e) => setCfg({ ...cfg, coinsPerConversionUnit: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.coinsPerConversionUnit}
+              onChange={(e) => handleCfgInputChange("coinsPerConversionUnit", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>
           <label className="block">
             <span className="text-xs font-bold text-stone-700">Credits Per Unit (Default: 1,00,000)</span>
             <input
-              type="number"
-              min={100}
-              step={1000}
-              value={cfg.creditsPerConversionUnit}
-              onChange={(e) => setCfg({ ...cfg, creditsPerConversionUnit: Number(e.target.value) })}
+              type="text"
+              inputMode="numeric"
+              value={cfgInputs.creditsPerConversionUnit}
+              onChange={(e) => handleCfgInputChange("creditsPerConversionUnit", e.target.value)}
               className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-sm font-bold text-stone-900"
             />
           </label>

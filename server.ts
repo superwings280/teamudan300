@@ -15,6 +15,7 @@ import {
   calculateAgeFromDob,
   calculatePartyLevel,
   getXpThresholdForLevel,
+  isTimeRestrictionActive,
 } from "./src/lib/partyEngine.ts";
 import type {
   PartyGender,
@@ -245,6 +246,17 @@ function parseSheetRestrictionCell(rawVal: unknown, previousVal: string): string
   return previousVal;
 }
 
+function canonicalizeRestrictionValue(rawVal: unknown): string {
+  const s = String(rawVal ?? "").trim();
+  if (!s) return "";
+  if (/^PERMANENT$/i.test(s)) return "PERMANENT";
+  const ts = Date.parse(s);
+  if (!Number.isNaN(ts)) {
+    return String(Math.floor(ts / 1000));
+  }
+  return s.toUpperCase();
+}
+
 function serializePartyUserForSheet(user: PartyUserProfile): Record<string, unknown> {
   const age = calculateAgeFromDob(user.dob);
   const lvl = calculatePartyLevel(user.xp).level;
@@ -409,21 +421,177 @@ function isTrustedSameOriginMutation(req: Request): boolean {
   }
 }
 
+const PARTY_SESSION_COOKIE_NAME = "udan_party_session";
+
+function verifyPartyTokenForSlot(token: string): { sid: string; partyId: string } | null {
+  const trimmed = String(token || "").trim();
+  const dotIdx = trimmed.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const encoded = trimmed.slice(0, dotIdx);
+  const sig = trimmed.slice(dotIdx + 1);
+  if (!encoded || !sig || sig.length !== 64) return null;
+  const expectedSig = crypto
+    .createHmac("sha256", PLAYER_SESSION_SECRET)
+    .update(encoded)
+    .digest("hex");
+  if (!timingSafeStringEqual(sig, expectedSig)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+      sid?: string;
+      partyId?: string;
+      exp?: number;
+    };
+    if (
+      !parsed.sid ||
+      !parsed.partyId ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return { sid: parsed.sid, partyId: parsed.partyId };
+  } catch {
+    return null;
+  }
+}
+
+function ensureSlotProfileForPartyUser(
+  db: StoredPortalDatabase,
+  partyUser: PartyUserProfile
+): SlotPlayerProfile {
+  const slotData = getSlotSlice(db);
+  const key = normalizePoppoIdKey(partyUser.partyId);
+  const existing = slotData.profiles.find((p) => normalizePoppoIdKey(p.poppoId) === key);
+  const partyName = String(partyUser.name || `Party ${partyUser.partyId}`).trim().slice(0, 48);
+  const partyDp = sanitizeSlotDp(partyUser.dp);
+
+  if (existing) {
+    // Keep linked Slot profile identity in sync whenever Party Room profile was edited more recently
+    const partyTs = Date.parse(partyUser.updatedAtIso || "");
+    const slotTs = Date.parse(existing.updatedAtIso || "");
+    const partyIsNewer = !Number.isNaN(partyTs) && (Number.isNaN(slotTs) || partyTs > slotTs + 1000);
+    let identityUpdated = false;
+    if (partyIsNewer) {
+      if (partyName && existing.name !== partyName) {
+        existing.name = partyName;
+        identityUpdated = true;
+      }
+      if (partyDp && existing.dp !== partyDp) {
+        existing.dp = partyDp;
+        identityUpdated = true;
+      }
+    }
+    if (identityUpdated) {
+      existing.updatedAtIso = partyUser.updatedAtIso || new Date().toISOString();
+      existing.sheetSynced = false;
+      syncPlayerIdentityAcrossRecords(slotData, existing);
+      saveDatabase(db);
+    }
+    return existing;
+  }
+
+  const nowIso = new Date().toISOString();
+  const created: SlotPlayerProfile = {
+    poppoId: partyUser.partyId,
+    name: partyName || `Party ${partyUser.partyId}`,
+    phone: "",
+    dp: partyDp || "avatar:champagne-crown",
+    credits: Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000)),
+    poppoCoins: 0,
+    totalSpins: 0,
+    totalWonCredits: 0,
+    biggestWin: 0,
+    lastDailyClaimIso: nowIso,
+    createdAtIso: nowIso,
+    updatedAtIso: nowIso,
+    sheetSynced: false,
+  };
+
+  clearAdminDeletionTombstone(db, "profiles", created.poppoId);
+  slotData.profiles.unshift(created);
+  saveDatabase(db);
+
+  const webhookUrl = getEffectiveSheetWebhookUrl(db);
+  if (webhookUrl) {
+    const serialized = serializeSlotProfileForSheet(created);
+    const createdId = created.poppoId;
+    void enqueueSheetSync(async () => {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "upsertSlotProfile",
+        profile: serialized,
+      });
+      if (sheetRes.ok) {
+        const latestDb = ensureDatabase();
+        const latestSlot = getSlotSlice(latestDb);
+        const latestProf = latestSlot.profiles.find(
+          (p) => normalizePoppoIdKey(p.poppoId) === normalizePoppoIdKey(createdId)
+        );
+        if (latestProf) {
+          latestProf.sheetSynced = true;
+          if (!latestSlot.sheetProfileBaselines) latestSlot.sheetProfileBaselines = {};
+          latestSlot.sheetProfileBaselines[latestProf.poppoId] = {
+            name: latestProf.name,
+            phone: latestProf.phone || "",
+            credits: latestProf.credits,
+            poppoCoins: latestProf.poppoCoins,
+            dpLabel: getProfileDpSheetLabel(latestProf.dp),
+            syncedAtIso: latestProf.updatedAtIso,
+          };
+          const snap = ensureSheetSyncSnapshot(latestDb);
+          if (!snap.profileIds.some((id) => normalizePoppoIdKey(id) === normalizePoppoIdKey(latestProf.poppoId))) {
+            snap.profileIds.push(latestProf.poppoId);
+          }
+          saveDatabase(latestDb);
+        }
+      }
+    });
+  }
+
+  return created;
+}
+
 function resolveAuthenticatedPlayer(
   req: Request,
   db: StoredPortalDatabase,
   requireCsrfForCookie = false
 ): { profile: SlotPlayerProfile; sid: string; token: string } | null {
   const bearerToken = extractBearerToken(req);
+  const cookies = parseCookieHeader(req.headers.cookie);
+
+  // 1. Primary path: Unified Party Room session (Bearer token or udan_party_session cookie)
+  let partyToken = "";
+  let partyUsedCookie = false;
+  if (bearerToken && verifyPartyTokenForSlot(bearerToken)) {
+    partyToken = bearerToken;
+  } else if (cookies[PARTY_SESSION_COOKIE_NAME]) {
+    partyToken = cookies[PARTY_SESSION_COOKIE_NAME];
+    partyUsedCookie = true;
+  }
+
+  if (partyToken) {
+    if (!partyUsedCookie || !requireCsrfForCookie || isTrustedSameOriginMutation(req)) {
+      const verifiedParty = verifyPartyTokenForSlot(partyToken);
+      if (verifiedParty) {
+        const partyData = getPartySlice(db);
+        const partyUser = partyData.users.find(
+          (u) => normalizePoppoIdKey(u.partyId) === normalizePoppoIdKey(verifiedParty.partyId)
+        );
+        if (partyUser) {
+          const linkedProfile = ensureSlotProfileForPartyUser(db, partyUser);
+          return { profile: linkedProfile, sid: verifiedParty.sid, token: partyToken };
+        }
+      }
+    }
+  }
+
+  // 2. Fallback: Legacy standalone Slot session cookie/token
   let tokenToVerify = bearerToken;
   let usedCookie = false;
 
-  if (!tokenToVerify) {
-    const cookies = parseCookieHeader(req.headers.cookie);
-    if (cookies[PLAYER_COOKIE_NAME]) {
-      tokenToVerify = cookies[PLAYER_COOKIE_NAME];
-      usedCookie = true;
-    }
+  if (!tokenToVerify && cookies[PLAYER_COOKIE_NAME]) {
+    tokenToVerify = cookies[PLAYER_COOKIE_NAME];
+    usedCookie = true;
   }
 
   if (!tokenToVerify) return null;
@@ -590,6 +758,10 @@ const sheetSyncState = {
   lastPulledChanges: 0,
 };
 
+// Protects locally saved Admin settings/rewards & NOC policy from being overwritten by a concurrent Sheet pre-pull before push completes
+const pendingLocalSettingsKeys = new Set<string>();
+let pendingLocalNocPolicyDirty = false;
+
 function getEffectiveSheetWebhookUrl(db: StoredPortalDatabase): string {
   const configured = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
   if (configured && isValidAppsScriptWebhookUrl(configured)) return configured;
@@ -662,6 +834,7 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
     settings: {},
     nocPolicyJson: "",
     profileIds: [],
+    rankingEntryKeys: [],
     nocRequestIds: [],
     feedbackIds: [],
     redemptionIds: [],
@@ -678,7 +851,9 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
       nocRequests: {},
       feedback: {},
       redemptions: {},
+      archive: {},
       partyUsers: {},
+      partyRooms: {},
     },
   };
 }
@@ -690,6 +865,7 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   const snap = db.sheetSyncSnapshot;
   if (!snap.settings || typeof snap.settings !== "object") snap.settings = {};
   if (!Array.isArray(snap.profileIds)) snap.profileIds = [];
+  if (!Array.isArray(snap.rankingEntryKeys)) snap.rankingEntryKeys = [];
   if (!Array.isArray(snap.nocRequestIds)) snap.nocRequestIds = [];
   if (!Array.isArray(snap.feedbackIds)) snap.feedbackIds = [];
   if (!Array.isArray(snap.redemptionIds)) snap.redemptionIds = [];
@@ -717,11 +893,13 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
       nocRequests: {},
       feedback: {},
       redemptions: {},
+      archive: {},
       partyUsers: {},
+      partyRooms: {},
     };
   }
   const tsNow = Date.now();
-  for (const key of ["profiles", "nocRequests", "feedback", "redemptions", "partyUsers"] as const) {
+  for (const key of ["profiles", "nocRequests", "feedback", "redemptions", "archive", "partyUsers", "partyRooms"] as const) {
     if (!snap.deletedTombstones[key] || typeof snap.deletedTombstones[key] !== "object") {
       snap.deletedTombstones[key] = {};
     }
@@ -792,6 +970,13 @@ function markAdminDeletionTombstone(
   } else if (table === "redemptions") {
     snap.redemptionIds = snap.redemptionIds.filter((x) => x !== cleanId);
     delete snap.redemptionBaselines[cleanId];
+  } else if (table === "archive") {
+    snap.archiveIds = snap.archiveIds.filter((x) => x !== cleanId);
+  } else if (table === "partyRooms") {
+    snap.partyRoomIds = (snap.partyRoomIds || []).filter((x) => x !== cleanId);
+    if (snap.partyRoomBaselines) {
+      delete snap.partyRoomBaselines[cleanId];
+    }
   }
 }
 
@@ -825,6 +1010,12 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
   snap.settings = settingsStrings;
   snap.nocPolicyJson = JSON.stringify(db.nocPolicy);
   snap.profileIds = slotData.profiles.map((p) => p.poppoId);
+  snap.rankingEntryKeys = slotData.rankingHistory.map((e) => {
+    const dayKey =
+      e.istDayKey ||
+      (!Number.isNaN(Date.parse(e.createdAtIso)) ? getIstDateKey(Date.parse(e.createdAtIso)) : getIstDateKey());
+    return `${dayKey}::${normalizePoppoIdKey(e.poppoId)}`;
+  });
   snap.nocRequestIds = db.nocRequests.map((r) => r.request_id);
   snap.feedbackIds = db.feedback.map((f) => f.feedback_id);
   snap.redemptionIds = slotData.redemptions.map((r) => r.redemptionId);
@@ -888,7 +1079,9 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       nocRequests: {},
       feedback: {},
       redemptions: {},
+      archive: {},
       partyUsers: {},
+      partyRooms: {},
     };
   }
 
@@ -918,6 +1111,7 @@ function applyPulledSheetState(
     ] as const;
 
     for (const key of allowedTextKeys) {
+      if (pendingLocalSettingsKeys.has(key)) continue;
       if (typeof settings[key] === "string" && settings[key].trim()) {
         const nextVal = URL_CONFIG_KEYS.has(key)
           ? normalizePortalUrl(settings[key].trim(), "#")
@@ -942,6 +1136,7 @@ function applyPulledSheetState(
       ["SLOT_MIN_REDEEM_COINS", "minRedeemCoins", 10, 1000000],
     ];
     for (const [sheetKey, cfgKey, min, max] of numMap) {
+      if (pendingLocalSettingsKeys.has(sheetKey)) continue;
       if (settings[sheetKey] !== undefined && String(settings[sheetKey]).trim() !== "") {
         const n = Math.round(Number(settings[sheetKey]));
         if (Number.isFinite(n)) {
@@ -958,8 +1153,8 @@ function applyPulledSheetState(
     }
   }
 
-  // 2. NocPolicy tiers edited in Sheet (only apply if changed vs last-synced snapshot)
-  if (Array.isArray(pulled.nocPolicy) && pulled.nocPolicy.length > 0) {
+  // 2. NocPolicy tiers edited in Sheet (only apply if changed vs last-synced snapshot and not dirty locally)
+  if (!pendingLocalNocPolicyDirty && Array.isArray(pulled.nocPolicy) && pulled.nocPolicy.length > 0) {
     const incomingPolicy = (pulled.nocPolicy as Array<Record<string, unknown>>)
       .filter((t) => String(t.tier_id || "").trim() && String(t.level_range || "").trim())
       .map((t) => ({
@@ -1509,18 +1704,37 @@ function applyPulledSheetState(
       }
     }
 
-    // Permanent Player Profile Protection:
-    // NEVER auto-delete player profiles simply because a transient or multi-instance Sheet read omitted them.
-    // Profiles are ONLY deleted when explicitly removed by Admin (Admin Panel Delete -> tombstone, or DELETE_PROFILE command).
+    // True 2-Way Sheet Deletion Reconciliation for SlotProfiles:
+    // If a previously synced profile (that has no pending local unsynced changes) was deleted directly in Google Sheet,
+    // delete it locally + remove its leaderboard rows + mark tombstone so it never comes back.
+    const previouslySyncedProfileKeys = new Set(
+      (snap.profileIds || []).map((id) => normalizePoppoIdKey(id))
+    );
+    const deletedProfileKeys = new Set<string>();
     for (const p of slotData.profiles) {
       const key = normalizePoppoIdKey(p.poppoId);
       if (!pulledProfileIdKeys.has(key) && !isTombstoned(snap, "profiles", key)) {
-        p.sheetSynced = false; // Re-push missing permanent profile safely on the next Sheet sync
+        if (snap.initialized && previouslySyncedProfileKeys.has(key) && p.sheetSynced !== false) {
+          markAdminDeletionTombstone(db, "profiles", p.poppoId);
+          deletedProfileKeys.add(key);
+        } else {
+          // Brand new local profile not yet synced to Sheet — push it on next sync
+          p.sheetSynced = false;
+        }
       }
+    }
+    if (deletedProfileKeys.size > 0) {
+      slotData.profiles = slotData.profiles.filter(
+        (p) => !deletedProfileKeys.has(normalizePoppoIdKey(p.poppoId))
+      );
+      slotData.rankingHistory = slotData.rankingHistory.filter(
+        (entry) => !deletedProfileKeys.has(normalizePoppoIdKey(entry.poppoId))
+      );
+      changes += deletedProfileKeys.size;
     }
   }
 
-  // 6B. SlotRankingHistory — restore & union-merge active players from Google Sheet so earlier players NEVER vanish
+  // 6B. SlotRankingHistory — restore & union-merge active players from Google Sheet AND reconcile Sheet-side deletions
   if (Array.isArray(pulled.rankingHistory)) {
     const profileByKey = new Map<string, SlotPlayerProfile>();
     for (const p of slotData.profiles) {
@@ -1537,6 +1751,9 @@ function applyPulledSheetState(
       existingByDayPlayer.set(`${eDay}::${normalizePoppoIdKey(entry.poppoId)}`, entry);
     }
 
+    const todayKeyNow = getIstDateKey();
+    const pulledTodayRankKeys = new Set<string>();
+
     for (const rawRow of pulled.rankingHistory as Array<Record<string, unknown>>) {
       const rawPoppoId = String(rawRow.poppoId || "").trim();
       const poppoKey = normalizePoppoIdKey(rawPoppoId);
@@ -1549,9 +1766,10 @@ function applyPulledSheetState(
         (!Number.isNaN(Date.parse(createdAtIso))
           ? getIstDateKey(Date.parse(createdAtIso))
           : "");
-      if (!istDayKey || istDayKey !== getIstDateKey()) continue;
+      if (!istDayKey || istDayKey !== todayKeyNow) continue;
       const prof = profileByKey.get(poppoKey);
       const mapKey = `${istDayKey}::${poppoKey}`;
+      pulledTodayRankKeys.add(mapKey);
       const existing = existingByDayPlayer.get(mapKey);
 
       const sheetCredits = Math.max(0, Math.round(Number(rawRow.scoreDelta || 0)));
@@ -1596,20 +1814,46 @@ function applyPulledSheetState(
         }
       }
     }
+
+    if (snap.initialized) {
+      const previouslySyncedRankKeys = new Set(snap.rankingEntryKeys || []);
+      const beforeRankLen = slotData.rankingHistory.length;
+      slotData.rankingHistory = slotData.rankingHistory.filter((entry) => {
+        const eDay =
+          entry.istDayKey ||
+          (!Number.isNaN(Date.parse(entry.createdAtIso))
+            ? getIstDateKey(Date.parse(entry.createdAtIso))
+            : todayKeyNow);
+        const key = `${eDay}::${normalizePoppoIdKey(entry.poppoId)}`;
+        if (pulledTodayRankKeys.has(key)) return true;
+        const prof = profileByKey.get(normalizePoppoIdKey(entry.poppoId));
+        if (prof && prof.sheetSynced === false) return true;
+        if (previouslySyncedRankKeys.has(key)) return false;
+        return true;
+      });
+      if (slotData.rankingHistory.length !== beforeRankLen) {
+        changes += beforeRankLen - slotData.rankingHistory.length;
+      }
+    }
+
     compactRankingHistoryInPlace(slotData);
   }
 
-  // 7. SlotDailyTop3Archive — restore missing permanent archives from Sheet AND honor Sheet PAID updates
+  // 7. SlotDailyTop3Archive — restore missing permanent archives, honor Sheet PAID updates, AND reconcile Sheet deletions
   if (Array.isArray(pulled.dailyTop3Archive)) {
     if (!Array.isArray(slotData.dailyTop3Archive)) {
       slotData.dailyTop3Archive = [];
     }
     const archiveList = slotData.dailyTop3Archive;
     const nowIso = new Date().toISOString();
+    const pulledArchiveIds = new Set<string>();
+    const previouslySyncedArchiveIds = new Set(snap.archiveIds || []);
 
     for (const rawArch of pulled.dailyTop3Archive as Array<Record<string, unknown>>) {
       const archiveId = String(rawArch.archiveId || "").trim();
       if (!archiveId) continue;
+      if (isTombstoned(snap, "archive", archiveId)) continue;
+      pulledArchiveIds.add(archiveId);
       const existing = archiveList.find((a) => a.archiveId === archiveId);
       const sheetStatus = String(rawArch.payoutStatus || "PENDING").toUpperCase() === "PAID"
         ? "PAID"
@@ -1657,7 +1901,22 @@ function applyPulledSheetState(
       }
     }
 
-    archiveList.sort((a, b) => {
+    if (snap.initialized) {
+      const beforeArchLen = archiveList.length;
+      slotData.dailyTop3Archive = archiveList.filter((arch) => {
+        if (pulledArchiveIds.has(arch.archiveId)) return true;
+        if (previouslySyncedArchiveIds.has(arch.archiveId)) {
+          markAdminDeletionTombstone(db, "archive", arch.archiveId);
+          return false;
+        }
+        return true;
+      });
+      if (slotData.dailyTop3Archive.length !== beforeArchLen) {
+        changes += beforeArchLen - slotData.dailyTop3Archive.length;
+      }
+    }
+
+    (slotData.dailyTop3Archive || []).sort((a, b) => {
       if (a.istDayKey !== b.istDayKey) return b.istDayKey.localeCompare(a.istDayKey);
       return a.rank - b.rank;
     });
@@ -1903,56 +2162,74 @@ function applyPulledSheetState(
       }
 
       // Ban status & reason (supports Sheet shortcuts like 6h / 12h / 24h / 7d / PERMANENT / UNBAN)
-      if (
-        (isInitialSheetHydration && !base) ||
-        (sheetIsNewer && !hasPendingLocalSync) ||
-        (base && sheetBanRaw !== base.bannedUntilIso && (!hasPendingLocalSync || (existing.bannedUntilIso || "") === base.bannedUntilIso))
-      ) {
-        const parsedBan = parseSheetRestrictionCell(sheetBanRaw, existing.bannedUntilIso);
-        if (parsedBan !== existing.bannedUntilIso) {
+      // CRITICAL: Never let pre-pull, timestamp rounding, or missing baseline auto-unban a locally banned user!
+      const parsedBan = parseSheetRestrictionCell(sheetBanRaw, existing.bannedUntilIso);
+      const canonSheetBan = canonicalizeRestrictionValue(parsedBan);
+      const canonLocalBan = canonicalizeRestrictionValue(existing.bannedUntilIso);
+      const canonBaseBan = base ? canonicalizeRestrictionValue(base.bannedUntilIso) : "";
+      const localHasActiveBan = isTimeRestrictionActive(existing.bannedUntilIso);
+
+      if (!hasPendingLocalSync) {
+        const sheetExplicitlyUnbanned =
+          Boolean(base && canonBaseBan) && canonSheetBan === "" && canonLocalBan === canonBaseBan;
+        const sheetAppliedNewBan = canonSheetBan !== "" && canonSheetBan !== canonLocalBan && (
+          !localHasActiveBan || (base && canonSheetBan !== canonBaseBan) || (sheetIsNewer && !base)
+        );
+        if (sheetExplicitlyUnbanned) {
+          existing.bannedUntilIso = "";
+          existing.banReason = "";
+          userChanged = true;
+        } else if (sheetAppliedNewBan) {
           existing.bannedUntilIso = parsedBan;
-          if (!parsedBan) {
-            existing.banReason = "";
-          } else if (!existing.banReason) {
-            existing.banReason = sheetBanReasonRaw || "Account suspended via Google Sheet Admin.";
-          }
+          existing.banReason = sheetBanReasonRaw || existing.banReason || "Account suspended via Google Sheet Admin.";
           userChanged = true;
         }
-      }
-      if (
-        (isInitialSheetHydration && !base) ||
-        (sheetIsNewer && !hasPendingLocalSync) ||
-        (base && sheetBanReasonRaw !== base.banReason && (!hasPendingLocalSync || (existing.banReason || "") === base.banReason))
-      ) {
-        if (sheetBanReasonRaw !== existing.banReason) {
+
+        if (
+          existing.bannedUntilIso &&
+          sheetBanReasonRaw &&
+          base &&
+          sheetBanReasonRaw !== base.banReason &&
+          (existing.banReason || "") === base.banReason &&
+          sheetBanReasonRaw !== existing.banReason
+        ) {
           existing.banReason = sheetBanReasonRaw;
           userChanged = true;
         }
       }
 
       // Global Comment Mute & reason (supports Sheet shortcuts like 1h / 6h / 12h / 24h / PERMANENT / UNMUTE)
-      if (
-        (isInitialSheetHydration && !base) ||
-        (sheetIsNewer && !hasPendingLocalSync) ||
-        (base && sheetMuteRaw !== base.globalCommentMutedUntilIso && (!hasPendingLocalSync || (existing.globalCommentMutedUntilIso || "") === base.globalCommentMutedUntilIso))
-      ) {
-        const parsedMute = parseSheetRestrictionCell(sheetMuteRaw, existing.globalCommentMutedUntilIso);
-        if (parsedMute !== existing.globalCommentMutedUntilIso) {
+      const parsedMute = parseSheetRestrictionCell(sheetMuteRaw, existing.globalCommentMutedUntilIso);
+      const canonSheetMute = canonicalizeRestrictionValue(parsedMute);
+      const canonLocalMute = canonicalizeRestrictionValue(existing.globalCommentMutedUntilIso);
+      const canonBaseMute = base ? canonicalizeRestrictionValue(base.globalCommentMutedUntilIso) : "";
+      const localHasActiveMute = isTimeRestrictionActive(existing.globalCommentMutedUntilIso);
+
+      if (!hasPendingLocalSync) {
+        const sheetExplicitlyUnmuted =
+          Boolean(base && canonBaseMute) && canonSheetMute === "" && canonLocalMute === canonBaseMute;
+        const sheetAppliedNewMute = canonSheetMute !== "" && canonSheetMute !== canonLocalMute && (
+          !localHasActiveMute || (base && canonSheetMute !== canonBaseMute) || (sheetIsNewer && !base)
+        );
+        if (sheetExplicitlyUnmuted) {
+          existing.globalCommentMutedUntilIso = "";
+          existing.globalMuteReason = "";
+          userChanged = true;
+        } else if (sheetAppliedNewMute) {
           existing.globalCommentMutedUntilIso = parsedMute;
-          if (!parsedMute) {
-            existing.globalMuteReason = "";
-          } else if (!existing.globalMuteReason) {
-            existing.globalMuteReason = sheetMuteReasonRaw || "Muted from commenting via Google Sheet Admin.";
-          }
+          existing.globalMuteReason =
+            sheetMuteReasonRaw || existing.globalMuteReason || "Muted from commenting via Google Sheet Admin.";
           userChanged = true;
         }
-      }
-      if (
-        (isInitialSheetHydration && !base) ||
-        (sheetIsNewer && !hasPendingLocalSync) ||
-        (base && sheetMuteReasonRaw !== base.globalMuteReason && (!hasPendingLocalSync || (existing.globalMuteReason || "") === base.globalMuteReason))
-      ) {
-        if (sheetMuteReasonRaw !== existing.globalMuteReason) {
+
+        if (
+          existing.globalCommentMutedUntilIso &&
+          sheetMuteReasonRaw &&
+          base &&
+          sheetMuteReasonRaw !== base.globalMuteReason &&
+          (existing.globalMuteReason || "") === base.globalMuteReason &&
+          sheetMuteReasonRaw !== existing.globalMuteReason
+        ) {
           existing.globalMuteReason = sheetMuteReasonRaw;
           userChanged = true;
         }
@@ -1978,24 +2255,47 @@ function applyPulledSheetState(
       }
     }
 
-    // Re-push any local PartyUser missing from Sheet unless deleted
+    // True 2-Way Sheet Deletion Reconciliation for PartyUsers
+    const previouslySyncedPartyKeys = new Set(
+      (snap.partyUserIds || []).map((id) => normalizePoppoIdKey(id))
+    );
+    const deletedPartyKeys = new Set<string>();
     for (const u of partyData.users) {
       const k = normalizePoppoIdKey(u.partyId);
       if (!pulledPartyKeys.has(k) && !isTombstoned(snap, "partyUsers", k)) {
-        u.sheetSynced = false;
+        if (snap.initialized && previouslySyncedPartyKeys.has(k) && u.sheetSynced !== false) {
+          markAdminDeletionTombstone(db, "partyUsers", u.partyId);
+          deletedPartyKeys.add(k);
+        } else {
+          u.sheetSynced = false;
+        }
       }
+    }
+    if (deletedPartyKeys.size > 0) {
+      partyData.users = partyData.users.filter(
+        (u) => !deletedPartyKeys.has(normalizePoppoIdKey(u.partyId))
+      );
+      partyData.rooms = partyData.rooms.filter(
+        (rm) => !deletedPartyKeys.has(normalizePoppoIdKey(rm.hostPartyId))
+      );
+      changes += deletedPartyKeys.size;
+      partyChangedFromSheet = true;
     }
   }
 
-  // 9. PartyRooms — Two-way Room Title, Notice, Theme & Remote ACTIVE -> CLOSED toggle
+  // 9. PartyRooms — Two-way Room Title, Notice, Theme, Room Mutes, Remote CLOSED toggle & Sheet deletions
   if (Array.isArray(pulled.partyRooms)) {
     const partyData = getPartySlice(db);
     const roomBaselines = snap.partyRoomBaselines || {};
     const nowIso = new Date().toISOString();
+    const pulledRoomIds = new Set<string>();
+    const previouslySyncedRoomIds = new Set(snap.partyRoomIds || []);
 
     for (const rawRoom of pulled.partyRooms as Array<Record<string, unknown>>) {
       const roomId = String(rawRoom.roomId || "").trim().slice(0, 24);
       if (!roomId) continue;
+      if (isTombstoned(snap, "partyRooms", roomId)) continue;
+      pulledRoomIds.add(roomId);
 
       const sheetTitle = String(rawRoom.title || "").trim().slice(0, 48);
       const sheetNotice = String(rawRoom.notice || "").trim().slice(0, 140);
@@ -2051,8 +2351,32 @@ function applyPulledSheetState(
         existing.isActive = sheetActive;
         rmChanged = true;
       }
+      // Preserve local active/PERMANENT room mutes and merge any Sheet-added active mutes
+      for (const [mKey, mRec] of Object.entries(sheetMutes)) {
+        if (mRec && isTimeRestrictionActive(mRec.untilIso) && !existing.mutedUsers?.[mKey]) {
+          if (!existing.mutedUsers) existing.mutedUsers = {};
+          existing.mutedUsers[mKey] = mRec;
+          rmChanged = true;
+        }
+      }
       if (rmChanged) {
         changes++;
+        partyChangedFromSheet = true;
+      }
+    }
+
+    if (snap.initialized) {
+      const beforeRoomsLen = partyData.rooms.length;
+      partyData.rooms = partyData.rooms.filter((rm) => {
+        if (pulledRoomIds.has(rm.roomId)) return true;
+        if (previouslySyncedRoomIds.has(rm.roomId)) {
+          markAdminDeletionTombstone(db, "partyRooms", rm.roomId);
+          return false;
+        }
+        return true;
+      });
+      if (partyData.rooms.length !== beforeRoomsLen) {
+        changes += beforeRoomsLen - partyData.rooms.length;
         partyChangedFromSheet = true;
       }
     }
@@ -2128,6 +2452,7 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
         deletedProfileIds: Object.keys(snapForPush.deletedTombstones.profiles || {}),
         rankingHistory: slotData.rankingHistory,
         dailyTop3Archive: slotData.dailyTop3Archive || [],
+        deletedArchiveIds: Object.keys(snapForPush.deletedTombstones.archive || {}),
         redemptions: slotData.redemptions,
         feedback: db.feedback,
         partyUsers: partyDataForPush.users.map(serializePartyUserForSheet),
@@ -2142,6 +2467,8 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
         return { ok: false, error: sheetSyncState.lastError };
       }
 
+      pendingLocalSettingsKeys.clear();
+      pendingLocalNocPolicyDirty = false;
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
       for (const u of partyDataForPush.users) u.sheetSynced = true;
@@ -2217,6 +2544,7 @@ async function runBidirectionalSheetSync(): Promise<{
         deletedProfileIds: Object.keys(snapForSyncPush.deletedTombstones.profiles || {}),
         rankingHistory: slotData.rankingHistory,
         dailyTop3Archive: slotData.dailyTop3Archive || [],
+        deletedArchiveIds: Object.keys(snapForSyncPush.deletedTombstones.archive || {}),
         redemptions: slotData.redemptions,
         feedback: db.feedback,
         partyUsers: partyDataForSync.users.map(serializePartyUserForSheet),
@@ -2231,6 +2559,8 @@ async function runBidirectionalSheetSync(): Promise<{
         return { ok: false, pulledChanges, error: sheetSyncState.lastError };
       }
 
+      pendingLocalSettingsKeys.clear();
+      pendingLocalNocPolicyDirty = false;
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
       for (const u of partyDataForSync.users) u.sheetSynced = true;
@@ -2961,6 +3291,7 @@ function broadcastPortalUpdate(db: StoredPortalDatabase): void {
     try {
       client.write(`event: portal-update\ndata: ${payload}\n\n`);
       client.write(`event: balance-refresh\ndata: ${balancePayload}\n\n`);
+      client.write(`event: admin-refresh\ndata: ${balancePayload}\n\n`);
     } catch {
       liveClients.delete(client);
     }
@@ -3691,6 +4022,7 @@ async function startServer(): Promise<void> {
       } else {
         db.config[key] = val.trim();
       }
+      pendingLocalSettingsKeys.add(key);
     }
 
     saveDatabase(db);
@@ -3717,6 +4049,7 @@ async function startServer(): Promise<void> {
         guarantee_hinglish: String(t.guarantee_hinglish || t.guarantee_en || "").trim(),
         active: String(t.active || "YES").toUpperCase() === "NO" ? "NO" : "YES",
       }));
+    pendingLocalNocPolicyDirty = true;
     saveDatabase(db);
     broadcastPortalUpdate(db);
     await pushFullStateToSheetNow(db);
@@ -4755,6 +5088,19 @@ async function startServer(): Promise<void> {
       minRedeemCoins: clampNum(body.minRedeemCoins, slotData.config.minRedeemCoins, 10, 1000000),
       rankingRetentionDays: clampNum(body.rankingRetentionDays, slotData.config.rankingRetentionDays, 1, 30),
     };
+
+    for (const k of [
+      "SLOT_DAILY_REWARD_CREDITS",
+      "SLOT_TOP1_COINS",
+      "SLOT_TOP2_COINS",
+      "SLOT_TOP3_COINS",
+      "SLOT_TOP4_TO_10_COINS",
+      "SLOT_COINS_PER_UNIT",
+      "SLOT_CREDITS_PER_UNIT",
+      "SLOT_MIN_REDEEM_COINS",
+    ]) {
+      pendingLocalSettingsKeys.add(k);
+    }
 
     pruneSlotRankingHistoryInPlace(slotData);
     saveDatabase(db);

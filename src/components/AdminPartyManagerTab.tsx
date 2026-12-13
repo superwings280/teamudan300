@@ -58,6 +58,8 @@ export function AdminPartyManagerTab({
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [countryDrafts, setCountryDrafts] = useState<Record<string, string>>({});
   const [banReasonDrafts, setBanReasonDrafts] = useState<Record<string, string>>({});
+  const [banReasonErrors, setBanReasonErrors] = useState<Record<string, string>>({});
+  const [muteReasonDrafts, setMuteReasonDrafts] = useState<Record<string, string>>({});
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,13 +78,32 @@ export function AdminPartyManagerTab({
     partyId: string,
     duration: "unban" | "6h" | "12h" | "24h" | "7d" | "permanent"
   ) => {
+    const cleanReason = (banReasonDrafts[partyId] || "").trim();
+    if (duration !== "unban" && cleanReason.length < 3) {
+      setBanReasonErrors((prev) => ({
+        ...prev,
+        [partyId]: "Ban reason is mandatory (at least 3 characters).",
+      }));
+      onToast("Please enter a valid ban reason (minimum 3 characters) before banning.");
+      return;
+    }
+    setBanReasonErrors((prev) => {
+      if (!prev[partyId]) return prev;
+      const next = { ...prev };
+      delete next[partyId];
+      return next;
+    });
+
     setBusyId(`ban:${partyId}`);
     try {
       const res = await adminBanPartyUser(token, {
         partyId,
         duration,
-        reason: banReasonDrafts[partyId] || undefined,
+        reason: duration === "unban" ? undefined : cleanReason,
       });
+      if (duration !== "unban") {
+        setBanReasonDrafts((prev) => ({ ...prev, [partyId]: "" }));
+      }
       onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
@@ -96,9 +117,17 @@ export function AdminPartyManagerTab({
     partyId: string,
     duration: "unmute" | "1h" | "6h" | "12h" | "24h" | "permanent"
   ) => {
+    const cleanReason = (muteReasonDrafts[partyId] || "").trim();
     setBusyId(`mute:${partyId}`);
     try {
-      const res = await adminMutePartyUser(token, { partyId, duration });
+      const res = await adminMutePartyUser(token, {
+        partyId,
+        duration,
+        reason: duration === "unmute" ? undefined : cleanReason || undefined,
+      });
+      if (duration !== "unmute" && cleanReason) {
+        setMuteReasonDrafts((prev) => ({ ...prev, [partyId]: "" }));
+      }
       onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
@@ -377,6 +406,7 @@ export function AdminPartyManagerTab({
                             {isMuted && (
                               <span className="text-amber-700 dark:text-amber-300">
                                 Comment Muted ({formatRemainingRestriction(user.globalCommentMutedUntilIso)})
+                                {user.globalMuteReason ? ` — ${user.globalMuteReason}` : ""}
                               </span>
                             )}
                           </div>
@@ -417,22 +447,44 @@ export function AdminPartyManagerTab({
                   {/* Account Suspension & Global Comment Mute Controls */}
                   <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-[#EAE0D2] pt-3 dark:border-white/8 lg:grid-cols-2">
                     <div className="space-y-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-stone-700 dark:text-stone-300">
-                        <Ban className="h-3.5 w-3.5 text-rose-600" />
-                        <span>Account Suspension</span>
+                      <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                        <span className="flex items-center gap-1.5">
+                          <Ban className="h-3.5 w-3.5 text-rose-600" />
+                          <span>Account Suspension</span>
+                        </span>
+                        <span className="text-[10px] font-extrabold text-rose-600 dark:text-rose-400">
+                          Reason Required *
+                        </span>
                       </div>
                       <input
                         type="text"
                         value={banReasonDrafts[user.partyId] || ""}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const val = e.target.value;
                           setBanReasonDrafts((prev) => ({
                             ...prev,
-                            [user.partyId]: e.target.value,
-                          }))
-                        }
-                        placeholder="Optional suspension reason..."
-                        className="w-full rounded-lg border border-[#E2D4C2] bg-white px-2.5 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 dark:border-white/12 dark:bg-[#1D1A22] dark:text-white"
+                            [user.partyId]: val,
+                          }));
+                          if (val.trim().length >= 3 && banReasonErrors[user.partyId]) {
+                            setBanReasonErrors((prev) => {
+                              const next = { ...prev };
+                              delete next[user.partyId];
+                              return next;
+                            });
+                          }
+                        }}
+                        placeholder="Required: Enter ban reason (min 3 chars)..."
+                        className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 dark:bg-[#1D1A22] dark:text-white ${
+                          banReasonErrors[user.partyId]
+                            ? "border-rose-500 ring-1 ring-rose-500/40"
+                            : "border-[#E2D4C2] dark:border-white/12"
+                        }`}
                       />
+                      {banReasonErrors[user.partyId] && (
+                        <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                          {banReasonErrors[user.partyId]}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-1.5">
                         {(["6h", "12h", "24h", "7d", "permanent"] as const).map((dur) => (
                           <button
@@ -468,6 +520,18 @@ export function AdminPartyManagerTab({
                         <MessageSquareOff className="h-3.5 w-3.5 text-amber-600" />
                         <span>Room Comment Mute (Global)</span>
                       </div>
+                      <input
+                        type="text"
+                        value={muteReasonDrafts[user.partyId] || ""}
+                        onChange={(e) =>
+                          setMuteReasonDrafts((prev) => ({
+                            ...prev,
+                            [user.partyId]: e.target.value,
+                          }))
+                        }
+                        placeholder="Optional comment mute reason..."
+                        className="w-full rounded-lg border border-[#E2D4C2] bg-white px-2.5 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 dark:border-white/12 dark:bg-[#1D1A22] dark:text-white"
+                      />
                       <div className="flex flex-wrap gap-1.5">
                         {(["1h", "6h", "12h", "24h", "permanent"] as const).map((dur) => (
                           <button

@@ -297,10 +297,15 @@ export default function App() {
   const [balanceRefreshVersion, setBalanceRefreshVersion] = useState(0);
   const initialHydratedRef = useRef(false);
   const adminTokenRef = useRef("");
+  const adminPanelOpenRef = useRef(false);
 
   useEffect(() => {
     adminTokenRef.current = adminToken;
   }, [adminToken]);
+
+  useEffect(() => {
+    adminPanelOpenRef.current = adminPanelOpen;
+  }, [adminPanelOpen]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -411,9 +416,9 @@ export default function App() {
     if (isAdminTriggeredRefresh) {
       const activeToken = adminTokenRef.current;
       Promise.allSettled([
-        fetchPublicPortalData(true),
-        fetchSlotOverview(undefined, true),
-        activeToken ? fetchAdminDashboard(activeToken, true) : Promise.resolve(null),
+        fetchPublicPortalData(false),
+        fetchSlotOverview(undefined, false),
+        activeToken ? fetchAdminDashboard(activeToken, false, true) : Promise.resolve(null),
       ]).then(([portalResult, _slotResult, adminResult]) => {
         if (!active) return;
         if (portalResult.status === "fulfilled" && portalResult.value) {
@@ -490,11 +495,41 @@ export default function App() {
     const onBalanceRefresh = () => {
       setBalanceRefreshVersion((prev) => prev + 1);
     };
+    let adminRefreshTimer: number | null = null;
+    const onAdminRefresh = () => {
+      const activeToken = adminTokenRef.current;
+      if (!activeToken || !adminPanelOpenRef.current) return;
+      if (adminRefreshTimer !== null) {
+        window.clearTimeout(adminRefreshTimer);
+      }
+      adminRefreshTimer = window.setTimeout(() => {
+        adminRefreshTimer = null;
+        const latestToken = adminTokenRef.current;
+        if (!latestToken || !adminPanelOpenRef.current) return;
+        fetchAdminDashboard(latestToken, false, true)
+          .then((res) => {
+            if (res?.adminData) {
+              setAdminData(res.adminData);
+              if (res.adminData.publicData) {
+                setPortalData(res.adminData.publicData);
+              }
+            }
+          })
+          .catch(() => {
+            // Ignore transient poll errors
+          });
+      }, 280);
+    };
     source.addEventListener("portal-update", onPortalUpdate as EventListener);
     source.addEventListener("balance-refresh", onBalanceRefresh as EventListener);
+    source.addEventListener("admin-refresh", onAdminRefresh as EventListener);
     return () => {
+      if (adminRefreshTimer !== null) {
+        window.clearTimeout(adminRefreshTimer);
+      }
       source.removeEventListener("portal-update", onPortalUpdate as EventListener);
       source.removeEventListener("balance-refresh", onBalanceRefresh as EventListener);
+      source.removeEventListener("admin-refresh", onAdminRefresh as EventListener);
       source.close();
     };
   }, []);

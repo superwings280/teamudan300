@@ -91,6 +91,10 @@ export function usePartyVoice({
   const speakerMutedRef = useRef<boolean>(false);
   const activeRoomRef = useRef<PartyRoomSnapshot | null>(activeRoom);
   activeRoomRef.current = activeRoom;
+  const sendSignalRef = useRef(sendSignal);
+  sendSignalRef.current = sendSignal;
+  const onVoiceErrorRef = useRef(onVoiceError);
+  onVoiceErrorRef.current = onVoiceError;
 
   // Phone storage local audio deck + Web Audio outgoing mixer refs
   const musicElRef = useRef<HTMLAudioElement | null>(null);
@@ -104,6 +108,7 @@ export function usePartyVoice({
   const attachedMicStreamRef = useRef<MediaStream | null>(null);
 
   const [micActive, setMicActive] = useState(false);
+  const [isMicSpeakingLocal, setIsMicSpeakingLocal] = useState(false);
   const [micError, setMicError] = useState("");
   const [micPermission, setMicPermission] = useState<MicPermissionStatus>(() =>
     readSavedMicGranted() ? "granted" : "prompt"
@@ -338,10 +343,11 @@ export function usePartyVoice({
     }
     if (lastSpeakingRef.current) {
       lastSpeakingRef.current = false;
-      sendSignal({ type: "seat_speaking", speaking: false });
+      sendSignalRef.current({ type: "seat_speaking", speaking: false });
     }
+    setIsMicSpeakingLocal(false);
     setMicActive(false);
-  }, [sendSignal]);
+  }, []);
 
   // Full hardware mic release (only on room exit, logout, or unmount)
   const releaseLocalMic = useCallback(() => {
@@ -371,10 +377,11 @@ export function usePartyVoice({
     }
     if (lastSpeakingRef.current) {
       lastSpeakingRef.current = false;
-      sendSignal({ type: "seat_speaking", speaking: false });
+      sendSignalRef.current({ type: "seat_speaking", speaking: false });
     }
+    setIsMicSpeakingLocal(false);
     setMicActive(false);
-  }, [sendSignal]);
+  }, []);
 
   const stopAndClearLocalMusic = useCallback(() => {
     if (musicElRef.current) {
@@ -386,18 +393,21 @@ export function usePartyVoice({
         // ignore
       }
     }
-    for (const track of musicPlaylistRef.current) {
-      try {
-        URL.revokeObjectURL(track.url);
-      } catch {
-        // ignore
+    if (musicPlaylistRef.current.length > 0) {
+      for (const track of musicPlaylistRef.current) {
+        try {
+          URL.revokeObjectURL(track.url);
+        } catch {
+          // ignore
+        }
       }
+      musicPlaylistRef.current = [];
     }
-    setMusicPlaylist([]);
-    setCurrentTrackId(null);
-    setMusicPlaying(false);
-    setMusicCurrentTime(0);
-    setMusicDuration(0);
+    setMusicPlaylist((prev) => (prev.length === 0 ? prev : []));
+    setCurrentTrackId((prev) => (prev === null ? prev : null));
+    setMusicPlaying((prev) => (prev ? false : prev));
+    setMusicCurrentTime((prev) => (prev === 0 ? prev : 0));
+    setMusicDuration((prev) => (prev === 0 ? prev : 0));
   }, []);
 
   const cleanupAllPeers = useCallback(() => {
@@ -429,24 +439,61 @@ export function usePartyVoice({
         const src = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.5;
         src.connect(analyser);
         const dataArr = new Uint8Array(analyser.frequencyBinCount);
+        let noiseFloor = 10;
+        let hangoverUntilMs = 0;
+
         vadTimerRef.current = window.setInterval(() => {
+          const hasEnabledTrack = stream
+            .getAudioTracks()
+            .some((t) => t.enabled && t.readyState === "live");
+          if (!hasEnabledTrack) {
+            if (lastSpeakingRef.current) {
+              lastSpeakingRef.current = false;
+              setIsMicSpeakingLocal(false);
+              sendSignalRef.current({ type: "seat_speaking", speaking: false });
+            }
+            return;
+          }
+
           analyser.getByteFrequencyData(dataArr);
-          let sum = 0;
-          for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
-          const avg = sum / dataArr.length;
-          const speakingNow = avg > 16;
+          // Focus on human speech frequencies (~180Hz-3600Hz -> bins 2..28) to reject low hum
+          let voiceSum = 0;
+          let peakBin = 0;
+          const startBin = 2;
+          const endBin = Math.min(dataArr.length - 1, 28);
+          for (let i = startBin; i <= endBin; i++) {
+            const v = dataArr[i];
+            voiceSum += v;
+            if (v > peakBin) peakBin = v;
+          }
+          const voiceAvg = voiceSum / Math.max(1, endBin - startBin + 1);
+
+          // Adapt noise floor slowly when energy is low
+          if (voiceAvg < noiseFloor + 6) {
+            noiseFloor = noiseFloor * 0.9 + voiceAvg * 0.1;
+          }
+
+          const now = Date.now();
+          const speechDetected = voiceAvg > Math.max(18, noiseFloor + 11) || peakBin > 52;
+          if (speechDetected) {
+            hangoverUntilMs = now + 420;
+          }
+          const speakingNow = speechDetected || now < hangoverUntilMs;
+
           if (speakingNow !== lastSpeakingRef.current) {
             lastSpeakingRef.current = speakingNow;
-            sendSignal({ type: "seat_speaking", speaking: speakingNow });
+            setIsMicSpeakingLocal(speakingNow);
+            sendSignalRef.current({ type: "seat_speaking", speaking: speakingNow });
           }
-        }, 250);
+        }, 160);
       } catch {
         // Ignore VAD failure on restricted audio contexts
       }
     },
-    [sendSignal]
+    []
   );
 
   const getOrCreatePeer = useCallback(
@@ -466,7 +513,7 @@ export function usePartyVoice({
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
-          sendSignal({
+          sendSignalRef.current({
             type: "webrtc_ice",
             toPartyId: remotePartyId,
             candidate: ev.candidate.toJSON(),
@@ -502,7 +549,7 @@ export function usePartyVoice({
       peersRef.current.set(remotePartyId, pc);
       return pc;
     },
-    [closePeer, getOutgoingStream, sendSignal]
+    [closePeer, getOutgoingStream]
   );
 
   const pushOffersToCurrentPeers = useCallback(async () => {
@@ -540,7 +587,7 @@ export function usePartyVoice({
         }
         const offer = await pc.createOffer({ offerToReceiveAudio: true });
         await pc.setLocalDescription(offer);
-        sendSignal({
+        sendSignalRef.current({
           type: "webrtc_offer",
           toPartyId: targetId,
           sdp: offer,
@@ -549,7 +596,7 @@ export function usePartyVoice({
         // Ignore single peer failure
       }
     }
-  }, [getOrCreatePeer, getOutgoingStream, myPartyId, sendSignal]);
+  }, [getOrCreatePeer, getOutgoingStream, myPartyId]);
 
   /**
    * Call DIRECTLY inside user click handlers (Unmute / Take Seat / Accept Seat Invite)
@@ -562,7 +609,7 @@ export function usePartyVoice({
         const msg = "Microphone requires a secure HTTPS connection.";
         setMicPermission("unsupported");
         setMicError(msg);
-        if (!options?.silentToast) onVoiceError?.(msg);
+        if (!options?.silentToast) onVoiceErrorRef.current?.(msg);
         return { ok: false, denied: false, reason: "insecure", error: msg };
       }
 
@@ -570,7 +617,7 @@ export function usePartyVoice({
         const msg = "Microphone is not supported in this browser.";
         setMicPermission("unsupported");
         setMicError(msg);
-        if (!options?.silentToast) onVoiceError?.(msg);
+        if (!options?.silentToast) onVoiceErrorRef.current?.(msg);
         return { ok: false, denied: false, reason: "unsupported", error: msg };
       }
 
@@ -717,7 +764,7 @@ export function usePartyVoice({
 
           setMicError(reason === "dismissed" ? "" : message);
           setMicActive(false);
-          if (!options?.silentToast) onVoiceError?.(message);
+          if (!options?.silentToast) onVoiceErrorRef.current?.(message);
           return {
             ok: false,
             denied: reason === "denied" || reason === "system_denied",
@@ -732,7 +779,7 @@ export function usePartyVoice({
       micRequestInFlightRef.current = run;
       return run;
     },
-    [ensureAudioMixer, onVoiceError, pushOffersToCurrentPeers, startVadMonitor]
+    [ensureAudioMixer, pushOffersToCurrentPeers, startVadMonitor]
   );
 
   /* ==================== PHONE STORAGE AUDIO / SONG PLAYER ==================== */
@@ -803,10 +850,10 @@ export function usePartyVoice({
           void pushOffersToCurrentPeers();
         }
       } catch {
-        onVoiceError?.("Tap Play again to start audio playback.");
+        onVoiceErrorRef.current?.("Tap Play again to start audio playback.");
       }
     },
-    [ensureAudioMixer, ensureMusicElement, onVoiceError, pushOffersToCurrentPeers]
+    [ensureAudioMixer, ensureMusicElement, pushOffersToCurrentPeers]
   );
 
   const toggleMusicPlay = useCallback(async () => {
@@ -851,7 +898,7 @@ export function usePartyVoice({
           /\.(mp3|m4a|wav|ogg|aac|flac|opus|webm)$/i.test(f.name)
       );
       if (valid.length === 0) {
-        onVoiceError?.("Please pick downloaded audio files (.mp3, .m4a, .wav, .aac, .ogg).");
+        onVoiceErrorRef.current?.("Please pick downloaded audio files (.mp3, .m4a, .wav, .aac, .ogg).");
         return 0;
       }
       const created: LocalAudioTrack[] = valid.map((file, idx) => ({
@@ -870,7 +917,7 @@ export function usePartyVoice({
       }
       return created.length;
     },
-    [musicPlaying, onVoiceError, playLocalTrack]
+    [musicPlaying, playLocalTrack]
   );
 
   const removeLocalAudioTrack = useCallback((id: string) => {
@@ -1030,7 +1077,7 @@ export function usePartyVoice({
           }
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          sendSignal({
+          sendSignalRef.current({
             type: "webrtc_answer",
             toPartyId: fromPartyId,
             sdp: answer,
@@ -1068,7 +1115,7 @@ export function usePartyVoice({
         }
       }
     },
-    [myPartyId, closePeer, getOrCreatePeer, getOutgoingStream, sendSignal]
+    [myPartyId, closePeer, getOrCreatePeer, getOutgoingStream]
   );
 
   const stopVoice = useCallback(() => {
@@ -1089,15 +1136,19 @@ export function usePartyVoice({
     }
   }, [releaseLocalMic, stopAndClearLocalMusic, cleanupAllPeers]);
 
-  // Full cleanup on unmount
+  const stopVoiceRef = useRef(stopVoice);
+  stopVoiceRef.current = stopVoice;
+
+  // Full cleanup only on true unmount
   useEffect(() => {
     return () => {
-      stopVoice();
+      stopVoiceRef.current();
     };
-  }, [stopVoice]);
+  }, []);
 
   return {
     micActive,
+    isMicSpeakingLocal,
     micError,
     micPermission,
     speakerMutedAll,
