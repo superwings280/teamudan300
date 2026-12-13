@@ -14,6 +14,7 @@ import {
   Minus,
   PauseCircle,
   Plus,
+  Search,
   Send,
   Sparkles,
   Trophy,
@@ -42,9 +43,12 @@ import {
   playAnticipationSound,
   playCoinRewardSound,
   playReelLockSound,
+  playSlotButtonClick,
   playSlotWinSound,
   playSpinLaunchSound,
   setSlotAudioMuted,
+  startReelSpinLoop,
+  stopReelSpinLoop,
   stopSlotCelebrationSound,
   unlockSlotAudio,
 } from "../lib/slotAudio";
@@ -206,6 +210,7 @@ export function SlotArcadeView({
   const [leaderboard, setLeaderboard] = useState<SlotLeaderboardRow[]>([]);
   const [recentTop3Winners, setRecentTop3Winners] = useState<SlotPublicTop3WinnerRecord[]>([]);
   const [rankingTab, setRankingTab] = useState<"today" | "top3">("today");
+  const [rankingSearchQuery, setRankingSearchQuery] = useState("");
   const [redemptions, setRedemptions] = useState<SlotRedemptionRecord[]>([]);
   const [progressiveJackpot, setProgressiveJackpot] = useState<number>(
     PROGRESSIVE_JACKPOT_SEED
@@ -282,6 +287,7 @@ export function SlotArcadeView({
     return () => {
       mountedRef.current = false;
       clearSpinTimers();
+      stopReelSpinLoop();
       stopSlotCelebrationSound();
     };
   }, [clearSpinTimers]);
@@ -454,12 +460,13 @@ export function SlotArcadeView({
 
   const openOverlayAndPause = useCallback(
     (overlay: ActiveOverlay) => {
+      playSlotButtonClick(muted, "tap");
       setActiveOverlay(overlay);
       if (overlay === "ranking") {
         void loadOverview(true);
       }
     },
-    [loadOverview]
+    [loadOverview, muted]
   );
 
   const groupedRecentTop3 = useMemo(() => {
@@ -497,6 +504,9 @@ export function SlotArcadeView({
   const toggleMute = () => {
     setMuted((prev) => {
       const next = !prev;
+      if (!next) {
+        playSlotButtonClick(false, "toggle");
+      }
       try {
         localStorage.setItem(STORAGE_MUTED_KEY, next ? "1" : "0");
       } catch {
@@ -550,11 +560,13 @@ export function SlotArcadeView({
 
   const handleBetDown = () => {
     if (isSpinning || isGamePaused) return;
+    playSlotButtonClick(muted, "betDown");
     setBetIndex((prev) => Math.max(0, prev - 1));
   };
 
   const handleBetUp = () => {
     if (isSpinning || isGamePaused) return;
+    playSlotButtonClick(muted, "betUp");
     setBetIndex((prev) => Math.min(SLOT_BET_OPTIONS.length - 1, prev + 1));
   };
 
@@ -562,6 +574,7 @@ export function SlotArcadeView({
     if (isSpinning || isGamePaused) return;
     const idx = SLOT_BET_OPTIONS.findIndex((opt) => opt === amount);
     if (idx !== -1) {
+      playSlotButtonClick(muted, idx >= betIndex ? "betUp" : "betDown");
       setBetIndex(idx);
     }
   };
@@ -576,6 +589,7 @@ export function SlotArcadeView({
 
   const handleLightningToggle = () => {
     if (isGamePaused) return;
+    playSlotButtonClick(muted, "toggle");
     if (autoSpinsLeft > 0) {
       setAutoSpinsLeft(0);
       setTurboMode(false);
@@ -900,7 +914,9 @@ export function SlotArcadeView({
     setLastWinTier("NONE");
     setShowBigWin(false);
     setReelPhases(SPINNING_PHASES);
+    playSlotButtonClick(muted, "spin");
     playSpinLaunchSound(muted);
+    startReelSpinLoop(muted, turboMode);
 
     try {
       const response = await spinSlotReels(
@@ -973,6 +989,7 @@ export function SlotArcadeView({
 
             if (colIdx === 4) {
               clearSpinTimers();
+              stopReelSpinLoop();
               setIsSpinning(false);
               setIsAnticipationActive(false);
               setProfile(response.profile);
@@ -1017,6 +1034,7 @@ export function SlotArcadeView({
       }
     } catch (error) {
       clearSpinTimers();
+      stopReelSpinLoop();
       setReelPhases(IDLE_PHASES);
       setIsSpinning(false);
       setIsAnticipationActive(false);
@@ -1777,7 +1795,10 @@ export function SlotArcadeView({
               <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-stone-200/90 bg-stone-100/80 p-1">
                 <button
                   type="button"
-                  onClick={() => setRankingTab("today")}
+                  onClick={() => {
+                    playSlotButtonClick(muted, "tap");
+                    setRankingTab("today");
+                  }}
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-all ${
                     rankingTab === "today"
                       ? "bg-white text-stone-950 shadow-xs"
@@ -1789,7 +1810,10 @@ export function SlotArcadeView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRankingTab("top3")}
+                  onClick={() => {
+                    playSlotButtonClick(muted, "tap");
+                    setRankingTab("top3");
+                  }}
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-all ${
                     rankingTab === "top3"
                       ? "bg-white text-stone-950 shadow-xs"
@@ -1801,93 +1825,154 @@ export function SlotArcadeView({
                 </button>
               </div>
 
+              {/* Search Filter for Today's Live Ranking & Past Top 3 */}
+              <div className="relative mt-2.5">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+                <input
+                  type="text"
+                  value={rankingSearchQuery}
+                  onChange={(e) => setRankingSearchQuery(e.target.value)}
+                  placeholder="Search player name or Poppo ID..."
+                  className="h-10 w-full rounded-xl border border-stone-200 bg-stone-50 pr-8 pl-8 text-xs font-semibold text-stone-900 placeholder:text-stone-400 focus:border-[#C58A28] focus:bg-white focus:outline-none"
+                />
+                {rankingSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setRankingSearchQuery("")}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-stone-400 hover:text-stone-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
               <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-                {rankingTab === "today" ? (
-                  leaderboard.length === 0 ? (
-                    <div className="rounded-2xl border border-stone-200 bg-[#FDFBF7] px-4 py-8 text-center">
-                      <p className="text-xs font-bold text-stone-700">
-                        New 24-hour IST race started at 12:00 AM!
-                      </p>
-                      <p className="mt-1 text-[11px] text-stone-500">
-                        Spin once to join Today&apos;s live board. Every active player stays listed all day until 12:00 AM IST.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      {leaderboard.map((row) => {
-                        const isSelf = profile && row.poppoId === profile.poppoId;
-                        const walletBalance = row.currentCredits ?? row.totalScore;
-                        return (
-                          <div
-                            key={row.poppoId}
-                            className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
-                              isSelf
-                                ? "border-[#9D2B48] bg-[#FCF2F5]"
-                                : row.rank === 1
-                                  ? "border-[#D4A85B] bg-gradient-to-r from-[#FFFDF7] to-[#FAF0DC]"
-                                  : "border-stone-200/80 bg-white"
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <div className="flex w-8 shrink-0 items-center justify-center">
-                                {row.rank <= 3 ? (
-                                  <LeaderboardCrownGraphic
-                                    rank={row.rank as 1 | 2 | 3}
-                                  />
-                                ) : (
-                                  <span className="font-mono-tabular text-xs font-extrabold text-stone-500">
-                                    #{row.rank}
-                                  </span>
-                                )}
-                              </div>
-                              <PlayerDpAvatar dp={row.dp} name={row.name} size="sm" />
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-bold text-stone-950">
-                                  {row.name}{" "}
-                                  {isSelf && (
-                                    <span className="text-[10px] font-extrabold text-[#9D2B48]">
-                                      (You)
+                {(() => {
+                  const q = rankingSearchQuery.trim().toLowerCase();
+                  const filteredLeaderboard = q
+                    ? leaderboard.filter(
+                        (r) =>
+                          r.name.toLowerCase().includes(q) ||
+                          r.poppoId.toLowerCase().includes(q)
+                      )
+                    : leaderboard;
+                  const filteredTop3Groups = q
+                    ? groupedRecentTop3
+                        .map((g) => ({
+                          ...g,
+                          rows: g.rows.filter(
+                            (r) =>
+                              r.name.toLowerCase().includes(q) ||
+                              r.poppoId.toLowerCase().includes(q) ||
+                              g.istDayKey.toLowerCase().includes(q)
+                          ),
+                        }))
+                        .filter((g) => g.rows.length > 0)
+                    : groupedRecentTop3;
+
+                  if (rankingTab === "today") {
+                    if (filteredLeaderboard.length === 0) {
+                      return (
+                        <div className="rounded-2xl border border-stone-200 bg-[#FDFBF7] px-4 py-8 text-center">
+                          <p className="text-xs font-bold text-stone-700">
+                            {q
+                              ? `No ranked player matches "${rankingSearchQuery.trim()}".`
+                              : "New 24-hour IST race started at 12:00 AM!"}
+                          </p>
+                          <p className="mt-1 text-[11px] text-stone-500">
+                            {q
+                              ? "Try another Name or Poppo ID."
+                              : "Spin once to join Today's live board. Every active player stays listed all day until 12:00 AM IST."}
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <>
+                        {filteredLeaderboard.map((row) => {
+                          const isSelf = profile && row.poppoId === profile.poppoId;
+                          const walletBalance = row.currentCredits ?? row.totalScore;
+                          return (
+                            <div
+                              key={row.poppoId}
+                              className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
+                                isSelf
+                                  ? "border-[#9D2B48] bg-[#FCF2F5]"
+                                  : row.rank === 1
+                                    ? "border-[#D4A85B] bg-gradient-to-r from-[#FFFDF7] to-[#FAF0DC]"
+                                    : "border-stone-200/80 bg-white"
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <div className="flex w-8 shrink-0 items-center justify-center">
+                                  {row.rank <= 3 ? (
+                                    <LeaderboardCrownGraphic
+                                      rank={row.rank as 1 | 2 | 3}
+                                    />
+                                  ) : (
+                                    <span className="font-mono-tabular text-xs font-extrabold text-stone-500">
+                                      #{row.rank}
                                     </span>
                                   )}
+                                </div>
+                                <PlayerDpAvatar dp={row.dp} name={row.name} size="sm" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-bold text-stone-950">
+                                    {row.name}{" "}
+                                    {isSelf && (
+                                      <span className="text-[10px] font-extrabold text-[#9D2B48]">
+                                        (You)
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="font-mono-tabular text-[11px] font-semibold text-[#0F766E]">
+                                    Wallet: {formatIndianCredits(walletBalance)} Credits
+                                  </p>
+                                  <p className="font-mono-tabular text-[10px] text-stone-500">
+                                    ID {row.poppoId}
+                                    {row.bestWinToday > 0
+                                      ? ` · Best Win ${formatIndianCredits(row.bestWinToday)}`
+                                      : ""}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="shrink-0 text-right">
+                                <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
+                                  +{formatIndianCredits(row.rewardCoins)}
                                 </p>
-                                <p className="font-mono-tabular text-[11px] font-semibold text-[#0F766E]">
-                                  Wallet: {formatIndianCredits(walletBalance)} Credits
-                                </p>
-                                <p className="font-mono-tabular text-[10px] text-stone-500">
-                                  ID {row.poppoId}
-                                  {row.bestWinToday > 0
-                                    ? ` · Best Win ${formatIndianCredits(row.bestWinToday)}`
-                                    : ""}
+                                <p className="text-[10px] font-semibold text-stone-500">
+                                  Coins
                                 </p>
                               </div>
                             </div>
-                            <div className="shrink-0 text-right">
-                              <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
-                                +{formatIndianCredits(row.rewardCoins)}
-                              </p>
-                              <p className="text-[10px] font-semibold text-stone-500">
-                                Coins
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <p className="pt-1 text-center text-[10px] font-medium text-stone-500">
-                        Only players who play today appear in ranking. Top 3 lock at 12:00 AM IST for Admin verification &amp; payout.
-                      </p>
-                    </>
-                  )
-                ) : groupedRecentTop3.length === 0 ? (
-                  <div className="rounded-2xl border border-stone-200 bg-[#FDFBF7] px-4 py-8 text-center">
-                    <p className="text-xs font-bold text-stone-700">
-                      No completed daily Top 3 archive yet
-                    </p>
-                    <p className="mt-1 text-[11px] text-stone-500">
-                      Tonight&apos;s Top 3 active players will lock here at 12:00 AM IST for Admin verification &amp; Poppo Coin payout.
-                    </p>
-                  </div>
-                ) : (
-                  groupedRecentTop3.map((group) => (
+                          );
+                        })}
+                        <p className="pt-1 text-center text-[10px] font-medium text-stone-500">
+                          Only players who play today appear in ranking. Top 3 lock at 12:00 AM IST for Admin verification &amp; payout.
+                        </p>
+                      </>
+                    );
+                  }
+
+                  if (filteredTop3Groups.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-stone-200 bg-[#FDFBF7] px-4 py-8 text-center">
+                        <p className="text-xs font-bold text-stone-700">
+                          {q
+                            ? `No past Top 3 winner matches "${rankingSearchQuery.trim()}".`
+                            : "No completed daily Top 3 archive yet"}
+                        </p>
+                        <p className="mt-1 text-[11px] text-stone-500">
+                          {q
+                            ? "Try another Name, Poppo ID, or Date."
+                            : "Tonight's Top 3 active players will lock here at 12:00 AM IST for Admin verification & Poppo Coin payout."}
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return filteredTop3Groups.map((group) => (
                     <div
                       key={group.istDayKey}
                       className="rounded-2xl border border-[#D4A85B]/45 bg-[#FFFDF8] p-3"
@@ -1953,8 +2038,8 @@ export function SlotArcadeView({
                         })}
                       </div>
                     </div>
-                  ))
-                )}
+                  ));
+                })()}
               </div>
 
               <button

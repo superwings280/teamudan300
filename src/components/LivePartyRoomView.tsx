@@ -157,11 +157,84 @@ const THEME_OVERLAY_CLASSES: Record<PartyRoomTheme, string> = {
 
 const QUICK_REACTIONS = ["👑", "🔥", "❤️", "👏", "🎉", "💎"] as const;
 
+interface ProfileCardPalette {
+  tierName: string;
+  bannerGradient: string;
+  cardBorder: string;
+  avatarRing: string;
+  accentText: string;
+  xpBarGradient: string;
+  glowShadow: string;
+}
+
+function getProfileCardPalette(level: number): ProfileCardPalette {
+  if (level >= 50) {
+    return {
+      tierName: "Sovereign Crown",
+      bannerGradient: "from-[#2B1705] via-[#7C4A0A] to-[#D4A024]",
+      cardBorder: "border-[#FDE047]/65",
+      avatarRing: "border-[#FEF08A] ring-4 ring-[#F59E0B]/35",
+      accentText: "text-[#FEF08A]",
+      xpBarGradient: "from-[#D97706] via-[#FACC15] to-[#FEF08A]",
+      glowShadow: "shadow-[0_18px_50px_rgba(245,158,11,0.28)]",
+    };
+  }
+  if (level >= 25) {
+    return {
+      tierName: "Imperial Ruby",
+      bannerGradient: "from-[#4C0519] via-[#9F1239] to-[#BE123C]",
+      cardBorder: "border-[#FB7185]/55",
+      avatarRing: "border-[#FDE047] ring-4 ring-[#F43F5E]/35",
+      accentText: "text-[#FDA4AF]",
+      xpBarGradient: "from-[#E11D48] via-[#F43F5E] to-[#FDE047]",
+      glowShadow: "shadow-[0_18px_50px_rgba(225,29,72,0.26)]",
+    };
+  }
+  if (level >= 10) {
+    return {
+      tierName: "Royal Sapphire",
+      bannerGradient: "from-[#0C1D4A] via-[#1E3A8A] to-[#0E7490]",
+      cardBorder: "border-[#38BDF8]/55",
+      avatarRing: "border-[#7DD3FC] ring-4 ring-[#0284C7]/35",
+      accentText: "text-[#BAE6FD]",
+      xpBarGradient: "from-[#0284C7] via-[#38BDF8] to-[#FDE047]",
+      glowShadow: "shadow-[0_18px_50px_rgba(14,165,233,0.24)]",
+    };
+  }
+  return {
+    tierName: "Velvet Gold",
+    bannerGradient: "from-[#3D0B1D] via-[#7A1838] to-[#92400E]",
+    cardBorder: "border-[#E2B257]/55",
+    avatarRing: "border-[#FDE047] ring-4 ring-[#C8923E]/30",
+    accentText: "text-[#FDE68A]",
+    xpBarGradient: "from-[#B45309] via-[#D97706] to-[#FDE047]",
+    glowShadow: "shadow-[0_18px_50px_rgba(200,146,62,0.22)]",
+  };
+}
+
+function formatWatchDuration(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes || 0));
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+  }
+  return `${mins}m`;
+}
+
 interface FloatingReaction {
   id: string;
   emoji: string;
   senderName: string;
   leftPct: number;
+}
+
+interface PermissionPromptState {
+  kind: "mic" | "notifications";
+  blocked: boolean;
+  reason?: string;
+  pendingAction?: "unmute" | "take_seat" | "accept_invite" | "create_room";
+  seatIndex?: number;
 }
 
 export function LivePartyRoomView({
@@ -212,10 +285,23 @@ export function LivePartyRoomView({
   const [inviteCountdownSec, setInviteCountdownSec] = useState(45);
   const [followBusyId, setFollowBusyId] = useState<string | null>(null);
 
-  // Search
+  // Search & Lobby Filters
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<PartyPublicUserCard[]>([]);
+  const [userFilterType, setUserFilterType] = useState<"all" | "live" | "male" | "female">("all");
+  const [userCountryFilter, setUserCountryFilter] = useState<string>("ALL");
+
+  const [roomSearchQuery, setRoomSearchQuery] = useState("");
+  const [roomFilterType, setRoomFilterType] = useState<
+    "all" | "public" | "locked" | "open_seats"
+  >("all");
+  const [roomCountryFilter, setRoomCountryFilter] = useState<string>("ALL");
+
+  // Instant On-the-Spot Permission Access Prompt Modal
+  const [permissionPromptModal, setPermissionPromptModal] =
+    useState<PermissionPromptState | null>(null);
+  const [retryingPermission, setRetryingPermission] = useState(false);
 
   // Active Live Room state
   const [activeRoom, setActiveRoom] = useState<PartyRoomSnapshot | null>(null);
@@ -330,38 +416,99 @@ export function LivePartyRoomView({
     }
   }, []);
 
-  const handleRequestBrowserNotifications = useCallback(async () => {
-    if (typeof window === "undefined" || typeof Notification === "undefined") {
-      setBrowserNotifPerm("unsupported");
-      onToastRef.current("Browser notifications are not supported on this device.");
-      return;
-    }
-    if (Notification.permission === "granted") {
-      writeSavedNotifGranted(true);
-      setBrowserNotifPerm("granted");
-      onToastRef.current("Notifications are already enabled & saved on this browser.");
-      return;
-    }
-    try {
-      const result = await Notification.requestPermission();
-      setBrowserNotifPerm(result as "default" | "granted" | "denied");
-      if (result === "granted") {
-        writeSavedNotifGranted(true);
-        onToastRef.current("Notifications enabled & saved! Follow & Invite alerts will pop up live.");
-        fireBrowserNotification(
-          "TEAM UDAN Party Room",
-          "Live Follow, Room & Crown Seat Invite notifications are now active."
-        );
-      } else if (result === "denied") {
-        writeSavedNotifGranted(false);
-        onToastRef.current(
-          "Notifications blocked in browser settings. Allow notifications from your address bar."
-        );
+  const handleRequestBrowserNotifications = useCallback(
+    async (options?: { silentIfAlreadyGranted?: boolean; openModalIfBlocked?: boolean }) => {
+      if (typeof window === "undefined" || typeof Notification === "undefined") {
+        setBrowserNotifPerm("unsupported");
+        if (!options?.silentIfAlreadyGranted) {
+          onToastRef.current("Browser notifications are not supported on this device.");
+        }
+        return false;
       }
-    } catch {
-      onToastRef.current("Could not request browser notification permission.");
-    }
-  }, [fireBrowserNotification]);
+      if (Notification.permission === "granted") {
+        writeSavedNotifGranted(true);
+        setBrowserNotifPerm("granted");
+        if (!options?.silentIfAlreadyGranted) {
+          onToastRef.current("Notifications are enabled & saved on this browser.");
+        }
+        return true;
+      }
+      if (Notification.permission === "denied") {
+        writeSavedNotifGranted(false);
+        setBrowserNotifPerm("denied");
+        if (options?.openModalIfBlocked) {
+          setPermissionPromptModal({
+            kind: "notifications",
+            blocked: true,
+            reason:
+              "Notifications are blocked by this browser. Tap Allow below or enable Notifications from the address bar lock icon.",
+          });
+        }
+        return false;
+      }
+      try {
+        const result = await Notification.requestPermission();
+        setBrowserNotifPerm(result as "default" | "granted" | "denied");
+        if (result === "granted") {
+          writeSavedNotifGranted(true);
+          setPermissionPromptModal((prev) =>
+            prev?.kind === "notifications" ? null : prev
+          );
+          if (!options?.silentIfAlreadyGranted) {
+            onToastRef.current(
+              "Notifications enabled & saved! Follow & Invite alerts will pop up live."
+            );
+          }
+          fireBrowserNotification(
+            "TEAM UDAN Party Room",
+            "Live Follow, Room & Crown Seat Invite notifications are now active."
+          );
+          return true;
+        }
+        if (result === "denied") {
+          writeSavedNotifGranted(false);
+          if (options?.openModalIfBlocked) {
+            setPermissionPromptModal({
+              kind: "notifications",
+              blocked: true,
+              reason:
+                "Notification permission was denied. Enable Notifications to receive instant Follow & Crown Seat Invite alerts.",
+            });
+          }
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    [fireBrowserNotification]
+  );
+
+  // Instant On-the-Spot Microphone Access: ALWAYS fires native browser prompt directly;
+  // only opens the interactive Grant Access modal if browser itself blocks or denies.
+  const ensureMicAccessNow = useCallback(
+    async (
+      pendingAction?: PermissionPromptState["pendingAction"],
+      seatIndex?: number
+    ): Promise<boolean> => {
+      const micRes = await requestMicPermission({ silentToast: true });
+      if (micRes.ok) {
+        setPermissionPromptModal((prev) => (prev?.kind === "mic" ? null : prev));
+        return true;
+      }
+      setPermissionPromptModal({
+        kind: "mic",
+        blocked: Boolean(micRes.denied),
+        reason:
+          micRes.error ||
+          "Microphone access is needed so everyone in the Party Room can hear you live.",
+        pendingAction,
+        seatIndex,
+      });
+      return false;
+    },
+    [requestMicPermission]
+  );
 
   // Countdown timer for active Crown Seat Invite popup
   useEffect(() => {
@@ -856,6 +1003,14 @@ export function LivePartyRoomView({
       onToast("PIN must be 4–8 digits (or leave empty for Public Room).");
       return;
     }
+    // Directly prompt native Mic & Notification access right inside the user gesture if not yet granted
+    unlockRoomAudio();
+    if (micPermission !== "granted") {
+      void requestMicPermission({ silentToast: true });
+    }
+    if (browserNotifPerm === "default") {
+      void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
+    }
     setCreatingRoom(true);
     try {
       const res = await createPartyRoom(
@@ -887,6 +1042,10 @@ export function LivePartyRoomView({
       onToast("Complete your Party Profile first to enter live rooms.");
       return;
     }
+    unlockRoomAudio();
+    if (browserNotifPerm === "default") {
+      void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
+    }
     if (isLocked && rooms.find((r) => r.roomId === roomId)?.hostPartyId !== profile.partyId) {
       setPinPromptRoom({ roomId, title });
       setPinInput("");
@@ -898,6 +1057,10 @@ export function LivePartyRoomView({
   const handleSubmitPinJoin = (e: FormEvent) => {
     e.preventDefault();
     if (!pinPromptRoom || !pinInput.trim()) return;
+    unlockRoomAudio();
+    if (browserNotifPerm === "default") {
+      void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
+    }
     sendWsMessage({
       type: "join_room",
       roomId: pinPromptRoom.roomId,
@@ -945,6 +1108,10 @@ export function LivePartyRoomView({
   const handleOpenNotifications = async () => {
     setShowNotifModal(true);
     setShowRoomMenu(false);
+    // Request browser notification access directly on tap if not yet granted
+    if (browserNotifPerm === "default") {
+      void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
+    }
     if (unreadNotifCount > 0 && tokenRef.current) {
       try {
         const res = await markPartyNotificationsRead(undefined, tokenRef.current);
@@ -958,6 +1125,10 @@ export function LivePartyRoomView({
 
   const handleToggleFollow = async (targetPartyId: string, currentlyFollowing: boolean) => {
     if (followBusyId === targetPartyId) return;
+    // Prompt browser notification permission directly on Follow tap so user gets live alerts
+    if (!currentlyFollowing && browserNotifPerm === "default") {
+      void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
+    }
     setFollowBusyId(targetPartyId);
     try {
       const res = await togglePartyFollow(
@@ -993,7 +1164,7 @@ export function LivePartyRoomView({
     setPendingSeatInvite(null);
     unlockRoomAudio();
     if (accept) {
-      await requestMicPermission();
+      await ensureMicAccessNow("accept_invite", invite.seatIndex);
     }
     sendWsMessage({
       type: "seat_invite_respond",
@@ -1139,7 +1310,32 @@ export function LivePartyRoomView({
     );
   }, [activeRoom]);
 
-  // Direct user-gesture Mic Unmute + Browser Permission Request
+  const filteredSearchResults = useMemo(() => {
+    return searchResults.filter((u) => {
+      if (userFilterType === "live" && !u.liveRoomId) return false;
+      if (userFilterType === "male" && u.gender !== "male") return false;
+      if (userFilterType === "female" && u.gender !== "female") return false;
+      if (userCountryFilter !== "ALL" && u.country !== userCountryFilter) return false;
+      return true;
+    });
+  }, [searchResults, userCountryFilter, userFilterType]);
+
+  const filteredRooms = useMemo(() => {
+    const q = roomSearchQuery.trim().toLowerCase();
+    return rooms.filter((r) => {
+      if (roomFilterType === "public" && r.isLocked) return false;
+      if (roomFilterType === "locked" && !r.isLocked) return false;
+      if (roomFilterType === "open_seats" && r.seatedCount >= 9) return false;
+      if (roomCountryFilter !== "ALL" && r.hostCountry !== roomCountryFilter) return false;
+      if (q) {
+        const hay = `${r.title} ${r.hostName} ${r.hostPartyId} ${r.roomId} ${r.hostCountry}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [roomCountryFilter, roomFilterType, roomSearchQuery, rooms]);
+
+  // Direct user-gesture Mic Unmute + Instant Browser Permission Request
   const handleToggleMyMic = async () => {
     if (!mySeat || !activeRoom) return;
     unlockRoomAudio();
@@ -1148,8 +1344,8 @@ export function LivePartyRoomView({
       return;
     }
     if (mySeat.isSelfMuted) {
-      const micRes = await requestMicPermission();
-      if (!micRes.ok) return;
+      const ok = await ensureMicAccessNow("unmute");
+      if (!ok) return;
       sendWsMessage({
         type: "seat_toggle_self_mute",
         roomId: activeRoom.roomId,
@@ -1164,13 +1360,13 @@ export function LivePartyRoomView({
     }
   };
 
-  // Direct user-gesture Take Seat + Mic Permission Prompt
+  // Direct user-gesture Take Seat + Instant Mic Permission Prompt
   const handleTakeSeat = async (seatIndex: number) => {
     if (!activeRoom) return;
     unlockRoomAudio();
-    const micRes = await requestMicPermission();
+    const ok = await ensureMicAccessNow("take_seat", seatIndex);
     sendWsMessage({ type: "seat_take", roomId: activeRoom.roomId, seatIndex });
-    if (micRes.ok) {
+    if (ok) {
       // Unmute right away when user taps a seat & grants mic permission
       window.setTimeout(() => {
         sendWsMessage({
@@ -1179,6 +1375,54 @@ export function LivePartyRoomView({
           muted: false,
         });
       }, 280);
+    }
+  };
+
+  // Retry button inside the Instant Grant Access Modal
+  const handleRetryGrantPermissionModal = async () => {
+    if (!permissionPromptModal || retryingPermission) return;
+    setRetryingPermission(true);
+    try {
+      if (permissionPromptModal.kind === "mic") {
+        const micRes = await requestMicPermission({ silentToast: true });
+        if (micRes.ok) {
+          const action = permissionPromptModal.pendingAction;
+          const seatIdx = permissionPromptModal.seatIndex;
+          setPermissionPromptModal(null);
+          onToast("Microphone access granted & saved!");
+          if (activeRoom && (action === "unmute" || action === "take_seat" || action === "accept_invite")) {
+            if (action === "take_seat" && typeof seatIdx === "number") {
+              sendWsMessage({ type: "seat_take", roomId: activeRoom.roomId, seatIndex: seatIdx });
+            }
+            window.setTimeout(() => {
+              sendWsMessage({
+                type: "seat_toggle_self_mute",
+                roomId: activeRoom.roomId,
+                muted: false,
+              });
+            }, 220);
+          }
+        } else {
+          setPermissionPromptModal((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  blocked: Boolean(micRes.denied),
+                  reason: micRes.error || prev.reason,
+                }
+              : null
+          );
+        }
+      } else {
+        const granted = await handleRequestBrowserNotifications({
+          openModalIfBlocked: true,
+        });
+        if (granted) {
+          setPermissionPromptModal(null);
+        }
+      }
+    } finally {
+      setRetryingPermission(false);
     }
   };
 
@@ -1538,7 +1782,7 @@ export function LivePartyRoomView({
                             type="button"
                             onClick={() => {
                               setShowRoomMenu(false);
-                              void handleRequestBrowserNotifications();
+                              void handleRequestBrowserNotifications({ openModalIfBlocked: true });
                             }}
                             className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
                           >
@@ -1550,7 +1794,7 @@ export function LivePartyRoomView({
                               {browserNotifPerm === "granted"
                                 ? "ON"
                                 : browserNotifPerm === "denied"
-                                  ? "Blocked"
+                                  ? "Enable"
                                   : "Allow"}
                             </span>
                           </button>
@@ -1681,14 +1925,15 @@ export function LivePartyRoomView({
                 {activeRoom.seats.slice(1, 9).map((seat) => renderCrownSeat(seat, false))}
               </div>
 
-              {/* Compact Mic Permission Warning only if blocked */}
+              {/* Direct Mic Access Tap Action if Mic was denied */}
               {micError && (
                 <button
                   type="button"
-                  onClick={() => void requestMicPermission()}
-                  className="mt-1.5 rounded-lg border border-rose-400/45 bg-rose-950/75 px-2.5 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-900"
+                  onClick={() => void ensureMicAccessNow("unmute")}
+                  className="mt-1.5 inline-flex items-center gap-1.5 rounded-xl border border-[#FDE047]/55 bg-gradient-to-r from-[#9F1239] to-[#B45309] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-md hover:brightness-110"
                 >
-                  {micError} · Tap to retry Mic
+                  <Mic className="h-3.5 w-3.5 text-[#FDE047]" />
+                  <span>Allow Microphone Now</span>
                 </button>
               )}
             </div>
@@ -2087,158 +2332,414 @@ export function LivePartyRoomView({
               ) : (
                 /* AUTHENTICATED PARTY LOBBY */
                 <div className="space-y-6">
-                  {/* Profile Identity & Quick Actions Strip */}
-                  <div className="grid grid-cols-1 gap-4 rounded-3xl border border-[#E2B257]/35 bg-[#200C15]/85 p-5 backdrop-blur-md lg:grid-cols-12 lg:items-center">
-                    <div className="flex items-center gap-4 lg:col-span-6">
-                      <PartyAvatar dp={profile.dp} name={profile.name} size="lg" />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="font-display truncate text-lg font-extrabold text-white">
-                            {profile.name}
-                          </h2>
-                          <PartyLevelBadge xp={profile.xp} size="sm" showTitle />
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-100/80">
-                          <button
-                            type="button"
-                            onClick={copyMyPartyId}
-                            className="inline-flex items-center gap-1 font-mono-tabular font-extrabold text-[#FDE047] hover:underline"
-                          >
-                            <span>ID: {profile.partyId}</span>
-                            {copiedId ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <span>·</span>
-                          <span>
-                            {getCountryMeta(profile.country).flag} {profile.country}
-                          </span>
-                          {myAge !== null && (
-                            <>
-                              <span>·</span>
-                              <span>{myAge} yrs</span>
-                            </>
-                          )}
-                        </div>
-                        <div className="mt-2 flex items-center gap-2">
-                          <div className="h-2 w-36 overflow-hidden rounded-full bg-white/12">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#C8923E] to-[#FDE047]"
-                              style={{ width: `${myLevelMeta.progressPercent}%` }}
-                            />
+                  {/* Luxury Tier-Matched My Profile Showcase Card */}
+                  {(() => {
+                    const palette = getProfileCardPalette(myLevelMeta.level);
+                    return (
+                      <div
+                        className={`relative overflow-hidden rounded-3xl border ${palette.cardBorder} bg-gradient-to-br from-[#230B15]/95 via-[#180810]/95 to-[#12060B]/95 ${palette.glowShadow} backdrop-blur-md`}
+                      >
+                        {/* Metallic Royal Tier Banner Strip */}
+                        <div
+                          className={`relative h-16 bg-gradient-to-r ${palette.bannerGradient} px-5 sm:h-20`}
+                        >
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_20%,rgba(254,240,138,0.28),transparent_55%)]"
+                          />
+                          <Crown
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-2 right-5 h-14 w-14 text-white/12 sm:h-16 sm:w-16"
+                          />
+                          <div className="relative z-10 flex h-full items-center justify-between">
+                            <span
+                              className={`text-[11px] font-extrabold tracking-[0.16em] uppercase ${palette.accentText}`}
+                            >
+                              {palette.tierName} · {myLevelMeta.tierTitle}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleInspectUser(profile.partyId, {
+                                  partyId: profile.partyId,
+                                  name: profile.name,
+                                  dp: profile.dp,
+                                  gender: profile.gender,
+                                  dob: profile.dob,
+                                  age: myAge,
+                                  country: profile.country,
+                                  bio: profile.bio,
+                                  xp: profile.xp,
+                                  level: myLevelMeta.level,
+                                  watchMinutesTotal: profile.watchMinutesTotal,
+                                  sharesCount: profile.sharesCount,
+                                  isBanned,
+                                  isGlobalCommentMuted: isTimeRestrictionActive(
+                                    profile.globalCommentMutedUntilIso
+                                  ),
+                                  followersCount: profile.followers?.length || 0,
+                                  followingCount: profile.following?.length || 0,
+                                })
+                              }
+                              className="rounded-xl border border-white/25 bg-black/30 px-3 py-1.5 text-[11px] font-extrabold text-white backdrop-blur-sm transition-colors hover:bg-black/50"
+                            >
+                              Preview My Card
+                            </button>
                           </div>
-                          <span className="font-mono-tabular text-[11px] font-bold text-amber-200/85">
-                            {profile.xp.toLocaleString("en-IN")} /{" "}
-                            {myLevelMeta.nextLevelXp.toLocaleString("en-IN")} XP
-                          </span>
+                        </div>
+
+                        <div className="-mt-9 px-5 pb-5 sm:-mt-10 sm:px-6 sm:pb-6">
+                          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-end">
+                            {/* Left: Avatar + Name + Meta + XP */}
+                            <div className="flex flex-col gap-4 sm:flex-row sm:items-end lg:col-span-7">
+                              <div className="relative w-fit shrink-0">
+                                <PartyAvatar
+                                  dp={profile.dp}
+                                  name={profile.name}
+                                  size="xl"
+                                  className={`border-[3px] ${palette.avatarRing} shadow-2xl`}
+                                />
+                                {myAge !== null && (
+                                  <span className="font-mono-tabular absolute -right-1 -bottom-1 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-md">
+                                    {profile.gender === "female"
+                                      ? "♀"
+                                      : profile.gender === "male"
+                                        ? "♂"
+                                        : "✦"}{" "}
+                                    {myAge}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1 pt-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h2 className="font-display truncate text-xl font-extrabold text-white">
+                                    {profile.name}
+                                  </h2>
+                                  <PartyLevelBadge xp={profile.xp} size="sm" />
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-100/85">
+                                  <button
+                                    type="button"
+                                    onClick={copyMyPartyId}
+                                    className="font-mono-tabular inline-flex items-center gap-1 font-extrabold text-[#FDE047] hover:underline"
+                                  >
+                                    <span>{profile.partyId}</span>
+                                    {copiedId ? (
+                                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                  <span className="text-white/30">·</span>
+                                  <span>
+                                    {getCountryMeta(profile.country).flag} {profile.country}
+                                  </span>
+                                </div>
+
+                                {/* Metallic XP Progress Gauge */}
+                                <div className="mt-2.5 max-w-md">
+                                  <div className="flex items-center justify-between text-[11px] font-bold">
+                                    <span className="text-amber-200/80">
+                                      Level {myLevelMeta.level} Progress
+                                    </span>
+                                    <span className="font-mono-tabular text-amber-100">
+                                      {profile.xp.toLocaleString("en-IN")} /{" "}
+                                      {myLevelMeta.nextLevelXp.toLocaleString("en-IN")} XP
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                                    <div
+                                      className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
+                                      style={{ width: `${myLevelMeta.progressPercent}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Right: 3-Column Tabular Stats Strip + Quick Actions */}
+                            <div className="space-y-3 lg:col-span-5">
+                              <div className="grid grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/10 bg-black/35 py-2.5 text-center">
+                                <div className="px-2">
+                                  <p className="font-mono-tabular text-base font-extrabold text-white">
+                                    {(profile.followers?.length ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
+                                    Followers
+                                  </p>
+                                </div>
+                                <div className="px-2">
+                                  <p className="font-mono-tabular text-base font-extrabold text-white">
+                                    {(profile.following?.length ?? 0).toLocaleString("en-IN")}
+                                  </p>
+                                  <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
+                                    Following
+                                  </p>
+                                </div>
+                                <div className="px-2">
+                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
+                                    {formatWatchDuration(profile.watchMinutesTotal)}
+                                  </p>
+                                  <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
+                                    Watch Time
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowProfileModal(true)}
+                                  className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-bold text-amber-100 hover:bg-white/15 sm:flex-none"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                  <span>Edit</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setShowBlacklistModal(true)}
+                                  className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-bold text-amber-100 hover:bg-white/15 sm:flex-none"
+                                >
+                                  <Ban className="h-3.5 w-3.5 text-rose-300" />
+                                  <span>Blocked ({blacklistedUsers.length})</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setShowCreateModal(true)}
+                                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9F1239] via-[#B42A4E] to-[#C8923E] px-5 text-xs font-extrabold text-white shadow-lg hover:brightness-110 sm:w-auto sm:flex-1"
+                                >
+                                  <Crown className="h-4 w-4 text-[#FDE047]" />
+                                  <span>Open Party Room</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    );
+                  })()}
 
-                    <div className="flex flex-wrap items-center gap-2.5 lg:col-span-6 lg:justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setShowProfileModal(true)}
-                        className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-bold text-amber-100 hover:bg-white/15"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        <span>Edit Profile</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowBlacklistModal(true)}
-                        className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-bold text-amber-100 hover:bg-white/15"
-                      >
-                        <Ban className="h-3.5 w-3.5 text-rose-300" />
-                        <span>Blacklist ({blacklistedUsers.length})</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateModal(true)}
-                        className="inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-[#9F1239] via-[#B42A4E] to-[#C8923E] px-5 text-xs font-extrabold text-white shadow-lg hover:brightness-110"
-                      >
-                        <Crown className="h-4 w-4 text-[#FDE047]" />
-                        <span>Open Party Room</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Global Team Party ID / Name Search Bar */}
+                  {/* Global Team Party ID / Name Search + Interactive Filters */}
                   <div className="rounded-2xl border border-[#E2B257]/30 bg-[#1B0A12]/85 p-4 backdrop-blur-md">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-amber-200/60" />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search any user by Team Party ID (e.g. TP-501001) or Name..."
-                        className="h-11 w-full rounded-xl border border-white/15 bg-black/40 pr-4 pl-10 text-sm text-white placeholder:text-white/45 focus:border-[#E2B257] focus:outline-none"
-                      />
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-amber-200/60" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search users by Team Party ID (e.g. TP-501001) or Name..."
+                          className="h-11 w-full rounded-xl border border-white/15 bg-black/40 pr-9 pl-10 text-sm text-white placeholder:text-white/45 focus:border-[#E2B257] focus:outline-none"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            aria-label="Clear user search"
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-amber-200/70 hover:bg-white/10 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: "all", label: "All" },
+                            { id: "live", label: "Live" },
+                            { id: "male", label: "Male" },
+                            { id: "female", label: "Female" },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setUserFilterType(tab.id)}
+                            className={`h-9 rounded-xl px-3 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                              userFilterType === tab.id
+                                ? "bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-[#1E0B0E] shadow-sm"
+                                : "border border-white/12 bg-white/6 text-amber-100/80 hover:bg-white/12"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                        <select
+                          aria-label="Filter users by country"
+                          value={userCountryFilter}
+                          onChange={(e) => setUserCountryFilter(e.target.value)}
+                          className="h-9 rounded-xl border border-white/15 bg-black/45 px-2.5 text-xs font-bold text-amber-100 focus:border-[#E2B257] focus:outline-none"
+                        >
+                          <option value="ALL">All Countries</option>
+                          {PARTY_COUNTRIES.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.flag} {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
                     {searchQuery.trim() && (
                       <div className="mt-3 space-y-2">
                         {searching ? (
                           <p className="text-xs text-amber-200/70">Searching Team Party IDs...</p>
-                        ) : searchResults.length === 0 ? (
-                          <p className="text-xs text-amber-200/70">
-                            No matching user found for &ldquo;{searchQuery.trim()}&rdquo;.
-                          </p>
-                        ) : (
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                            {searchResults.map((u) => (
+                        ) : filteredSearchResults.length === 0 ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-xs text-amber-200/80">
+                            <span>
+                              No matching user found for &ldquo;{searchQuery.trim()}&rdquo;
+                              {userFilterType !== "all" || userCountryFilter !== "ALL"
+                                ? " with current filters."
+                                : "."}
+                            </span>
+                            {(userFilterType !== "all" || userCountryFilter !== "ALL") && (
                               <button
-                                key={u.partyId}
                                 type="button"
-                                onClick={() => void handleInspectUser(u.partyId, u)}
-                                className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/6 p-3 text-left transition-colors hover:border-[#E2B257]/60 hover:bg-white/10"
+                                onClick={() => {
+                                  setUserFilterType("all");
+                                  setUserCountryFilter("ALL");
+                                }}
+                                className="font-extrabold text-[#FDE047] hover:underline"
                               >
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <PartyAvatar dp={u.dp} name={u.name} size="sm" />
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <p className="truncate text-xs font-extrabold text-white">
-                                        {u.name}
-                                      </p>
-                                      <PartyLevelBadge level={u.level} size="xs" />
-                                    </div>
-                                    <p className="font-mono-tabular mt-0.5 text-[11px] text-amber-200/80">
-                                      {u.partyId} · {getCountryMeta(u.country).flag}
-                                      {u.age !== null ? ` · ${u.age}y` : ""}
-                                    </p>
-                                  </div>
-                                </div>
-                                {u.liveRoomId && (
-                                  <span className="shrink-0 text-[10px] font-extrabold text-emerald-300">
-                                    LIVE
-                                  </span>
-                                )}
+                                Reset Filters
                               </button>
-                            ))}
+                            )}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                            {filteredSearchResults.map((u) => {
+                              const uPalette = getProfileCardPalette(u.level);
+                              return (
+                                <button
+                                  key={u.partyId}
+                                  type="button"
+                                  onClick={() => void handleInspectUser(u.partyId, u)}
+                                  className={`group relative overflow-hidden rounded-2xl border ${uPalette.cardBorder} bg-gradient-to-br from-[#260D18]/90 to-[#14070D]/95 p-3 text-left transition-transform hover:-translate-y-0.5`}
+                                >
+                                  <div
+                                    className={`pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${uPalette.bannerGradient}`}
+                                  />
+                                  <div className="flex items-center justify-between gap-2.5">
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <PartyAvatar
+                                        dp={u.dp}
+                                        name={u.name}
+                                        size="md"
+                                        className={`border-2 ${uPalette.avatarRing}`}
+                                      />
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5">
+                                          <p className="truncate text-xs font-extrabold text-white">
+                                            {u.name}
+                                          </p>
+                                          <PartyLevelBadge level={u.level} size="xs" />
+                                        </div>
+                                        <p className="font-mono-tabular mt-0.5 text-[11px] font-bold text-[#FDE68A]">
+                                          {u.partyId} · {getCountryMeta(u.country).flag}
+                                          {u.age !== null ? ` · ${u.age}y` : ""}
+                                        </p>
+                                        <p className="font-mono-tabular mt-0.5 text-[10px] text-amber-100/70">
+                                          {u.followersCount ?? 0} Followers ·{" "}
+                                          {formatWatchDuration(u.watchMinutesTotal)} watch
+                                        </p>
+                                      </div>
+                                    </div>
+                                    {u.liveRoomId && (
+                                      <span className="shrink-0 text-[10px] font-extrabold text-emerald-300">
+                                        LIVE
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
                     )}
                   </div>
 
-                  {/* Active Public & PIN-Locked Party Rooms Grid */}
+                  {/* Active Public & PIN-Locked Party Rooms Grid + Search & Filter Bar */}
                   <div>
-                    <div className="mb-3 flex items-center justify-between">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-display text-lg font-extrabold text-white">
-                        Live Party Rooms ({rooms.length})
+                        Live Party Rooms ({filteredRooms.length}
+                        {filteredRooms.length !== rooms.length ? ` / ${rooms.length}` : ""})
                       </h3>
                       <button
                         type="button"
                         onClick={() => void loadLobbyState()}
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-200 hover:text-white"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-white/6 px-3 text-xs font-bold text-amber-200 hover:bg-white/12 hover:text-white"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         <span>Refresh</span>
                       </button>
+                    </div>
+
+                    {/* Interactive Room Search & Filter Controls */}
+                    <div className="mb-4 flex flex-col gap-2.5 rounded-2xl border border-[#E2B257]/25 bg-[#1B0A12]/80 p-3 backdrop-blur-md lg:flex-row lg:items-center lg:justify-between">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-amber-200/60" />
+                        <input
+                          type="text"
+                          value={roomSearchQuery}
+                          onChange={(e) => setRoomSearchQuery(e.target.value)}
+                          placeholder="Filter live rooms by title, host name, Party ID, or country..."
+                          className="h-10 w-full rounded-xl border border-white/15 bg-black/40 pr-9 pl-10 text-xs text-white placeholder:text-white/45 focus:border-[#E2B257] focus:outline-none sm:text-sm"
+                        />
+                        {roomSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setRoomSearchQuery("")}
+                            aria-label="Clear room search"
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-amber-200/70 hover:bg-white/10 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: "all", label: "All Rooms" },
+                            { id: "public", label: "Public" },
+                            { id: "locked", label: "PIN Locked" },
+                            { id: "open_seats", label: "Open Seats" },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setRoomFilterType(tab.id)}
+                            className={`h-9 rounded-xl px-3 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                              roomFilterType === tab.id
+                                ? "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow-sm"
+                                : "border border-white/12 bg-white/6 text-amber-100/80 hover:bg-white/12"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+
+                        <select
+                          aria-label="Filter rooms by country"
+                          value={roomCountryFilter}
+                          onChange={(e) => setRoomCountryFilter(e.target.value)}
+                          className="h-9 rounded-xl border border-white/15 bg-black/45 px-2.5 text-xs font-bold text-amber-100 focus:border-[#E2B257] focus:outline-none"
+                        >
+                          <option value="ALL">All Countries</option>
+                          {PARTY_COUNTRIES.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.flag} {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
                     {rooms.length === 0 ? (
@@ -2260,9 +2761,30 @@ export function LivePartyRoomView({
                           <span>Create Your Party Room</span>
                         </button>
                       </div>
+                    ) : filteredRooms.length === 0 ? (
+                      <div className="rounded-3xl border border-[#E2B257]/30 bg-[#1B0A12]/80 px-6 py-10 text-center">
+                        <Search className="mx-auto h-8 w-8 text-[#E2B257]/70" />
+                        <h4 className="font-display mt-2.5 text-base font-extrabold text-white">
+                          No Party Rooms Match Your Filter
+                        </h4>
+                        <p className="mx-auto mt-1 max-w-md text-xs text-amber-100/75">
+                          Try clearing your room search or switching back to All Rooms.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoomSearchQuery("");
+                            setRoomFilterType("all");
+                            setRoomCountryFilter("ALL");
+                          }}
+                          className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-4 text-xs font-extrabold text-[#1E0B0E]"
+                        >
+                          <span>Clear Filters</span>
+                        </button>
+                      </div>
                     ) : (
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        {rooms.map((room) => (
+                        {filteredRooms.map((room) => (
                           <button
                             key={room.roomId}
                             type="button"
@@ -2672,118 +3194,180 @@ export function LivePartyRoomView({
       </AnimatePresence>
 
       {/* ================================================================= */}
-      {/* MODAL 4: RICH 3D USER PROFILE INSPECTION CARD                     */}
+      {/* MODAL 4: LUXURY 3D USER PROFILE INSPECTION CARD                   */}
       {/* ================================================================= */}
       <AnimatePresence>
-        {inspectedUser && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => {
-              setInspectedUser(null);
-              setInspectedSeat(null);
-            }}
-            className="fixed inset-0 z-[170] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          >
+        {inspectedUser && (() => {
+          const lv = calculatePartyLevel(inspectedUser.xp);
+          const palette = getProfileCardPalette(lv.level);
+          const genderGlyph =
+            inspectedUser.gender === "female"
+              ? "♀"
+              : inspectedUser.gender === "male"
+                ? "♂"
+                : "✦";
+
+          return (
             <motion.div
-              initial={{ scale: 0.94, y: 14 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md overflow-hidden rounded-3xl border border-[#E2B257]/60 bg-gradient-to-b from-[#2A0E1B] to-[#14070D] text-white shadow-2xl"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                setInspectedUser(null);
+                setInspectedSeat(null);
+              }}
+              className="fixed inset-0 z-[170] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
             >
-              {/* Royal Banner Header */}
-              <div className="relative h-24 bg-gradient-to-r from-[#7C1433] via-[#9F1239] to-[#92400E] px-5 pt-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInspectedUser(null);
-                    setInspectedSeat(null);
-                  }}
-                  className="absolute top-3 right-3 rounded-xl bg-black/35 p-2 text-white hover:bg-black/55"
+              <motion.div
+                initial={{ scale: 0.93, y: 16 }}
+                animate={{ scale: 1, y: 0 }}
+                exit={{ scale: 0.93, opacity: 0 }}
+                onClick={(e) => e.stopPropagation()}
+                className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 ${palette.cardBorder} bg-gradient-to-b from-[#230B15] via-[#17070F] to-[#0F050A] text-white ${palette.glowShadow}`}
+              >
+                {/* Tier-Matched Royal Metallic Banner */}
+                <div
+                  className={`relative h-28 bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4`}
                 >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="-mt-11 px-5 pb-5">
-                <div className="flex items-end justify-between gap-3">
-                  <PartyAvatar
-                    dp={inspectedUser.dp}
-                    name={inspectedUser.name}
-                    size="xl"
-                    className="border-[3px] border-[#FDE047] shadow-xl"
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.22),transparent_55%),radial-gradient(circle_at_85%_80%,rgba(254,240,138,0.24),transparent_50%)]"
                   />
-                  <PartyLevelBadge xp={inspectedUser.xp} size="lg" />
-                </div>
-
-                <div className="mt-3">
-                  <h3 className="font-display text-xl font-extrabold text-white">
-                    {inspectedUser.name}
-                  </h3>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-100/85">
+                  <Crown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-2 bottom-1 h-24 w-24 rotate-12 text-white/12"
+                  />
+                  <div className="relative z-10 flex items-center justify-between">
+                    <div>
+                      <p
+                        className={`text-[10px] font-extrabold tracking-[0.18em] uppercase ${palette.accentText}`}
+                      >
+                        {palette.tierName}
+                      </p>
+                      <p className="font-display text-sm font-extrabold text-white/95">
+                        {lv.tierTitle}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
-                        void navigator.clipboard.writeText(inspectedUser.partyId).catch(() => {});
-                        onToast(`Copied ID ${inspectedUser.partyId}`);
+                        setInspectedUser(null);
+                        setInspectedSeat(null);
                       }}
-                      className="font-mono-tabular inline-flex items-center gap-1 font-extrabold text-[#FDE047] hover:underline"
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-black/35 text-white backdrop-blur-sm hover:bg-black/60"
                     >
-                      <span>{inspectedUser.partyId}</span>
-                      <Copy className="h-3 w-3" />
+                      <X className="h-4 w-4" />
                     </button>
-                    <span>·</span>
-                    <span className="capitalize">{inspectedUser.gender}</span>
-                    {inspectedUser.age !== null && (
-                      <>
-                        <span>·</span>
-                        <span className="font-mono-tabular font-bold text-white">
-                          {inspectedUser.age} years old
+                  </div>
+                </div>
+
+                <div className="-mt-12 px-5 pb-5">
+                  {/* Glowing Portrait Avatar + 3D Level Emblem */}
+                  <div className="relative z-10 flex items-end justify-between gap-3">
+                    <div className="relative">
+                      <PartyAvatar
+                        dp={inspectedUser.dp}
+                        name={inspectedUser.name}
+                        size="xl"
+                        className={`border-[3px] ${palette.avatarRing} shadow-2xl`}
+                      />
+                      {inspectedUser.age !== null && (
+                        <span className="font-mono-tabular absolute -right-1 -bottom-1 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-lg">
+                          {genderGlyph} {inspectedUser.age}
                         </span>
-                      </>
-                    )}
-                    <span>·</span>
-                    <span>
-                      {getCountryMeta(inspectedUser.country).flag} {inspectedUser.country}
-                    </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1 pb-0.5">
+                      <PartyLevelBadge xp={inspectedUser.xp} size="lg" />
+                      {inspectedUser.liveRoomId && (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+                          <span>LIVE IN ROOM</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  {inspectedUser.bio && (
-                    <p className="mt-2.5 text-xs leading-relaxed text-amber-100/80">
-                      {inspectedUser.bio}
-                    </p>
-                  )}
+                  {/* Verified Identity Block */}
+                  <div className="mt-3.5">
+                    <h3 className="font-display text-2xl leading-tight font-extrabold text-white">
+                      {inspectedUser.name}
+                    </h3>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-100/85">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(inspectedUser.partyId).catch(() => {});
+                          onToast(`Copied ID ${inspectedUser.partyId}`);
+                        }}
+                        className="font-mono-tabular inline-flex items-center gap-1 font-extrabold text-[#FDE047] hover:underline"
+                      >
+                        <span>{inspectedUser.partyId}</span>
+                        <Copy className="h-3 w-3" />
+                      </button>
+                      <span className="text-white/30">·</span>
+                      <span className="capitalize">{inspectedUser.gender}</span>
+                      <span className="text-white/30">·</span>
+                      <span>
+                        {getCountryMeta(inspectedUser.country).flag} {inspectedUser.country}
+                      </span>
+                    </div>
 
-                  {/* XP Progress Details */}
-                  {(() => {
-                    const lv = calculatePartyLevel(inspectedUser.xp);
-                    return (
-                      <div className="mt-3.5 rounded-2xl border border-white/10 bg-black/35 p-3">
-                        <div className="flex items-center justify-between text-[11px] font-bold">
-                          <span className="text-[#FDE68A]">{lv.tierTitle}</span>
-                          <span className="font-mono-tabular text-amber-100/80">
-                            {inspectedUser.xp.toLocaleString("en-IN")} /{" "}
-                            {lv.nextLevelXp.toLocaleString("en-IN")} XP
-                          </span>
-                        </div>
-                        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/12">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#C8923E] to-[#FDE047]"
-                            style={{ width: `${lv.progressPercent}%` }}
-                          />
-                        </div>
-                        <div className="mt-2 flex items-center justify-between text-[11px] text-amber-200/75">
-                          <span className="font-mono-tabular font-bold text-white">
-                            {inspectedUser.followersCount ?? 0} Followers ·{" "}
-                            {inspectedUser.followingCount ?? 0} Following
-                          </span>
-                          <span>Watch {inspectedUser.watchMinutesTotal}m</span>
-                        </div>
+                    {inspectedUser.bio && (
+                      <div className="mt-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
+                        <p className="text-xs leading-relaxed text-amber-50/90">
+                          &ldquo;{inspectedUser.bio}&rdquo;
+                        </p>
                       </div>
-                    );
-                  })()}
+                    )}
+
+                    {/* Clean 3-Column Tabular Stats Strip */}
+                    <div className="mt-3.5 grid grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/12 bg-black/40 py-3 text-center">
+                      <div className="px-2">
+                        <p className="font-mono-tabular text-lg font-extrabold text-white">
+                          {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
+                        </p>
+                        <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
+                          Followers
+                        </p>
+                      </div>
+                      <div className="px-2">
+                        <p className="font-mono-tabular text-lg font-extrabold text-white">
+                          {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
+                        </p>
+                        <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
+                          Following
+                        </p>
+                      </div>
+                      <div className="px-2">
+                        <p className="font-mono-tabular text-lg font-extrabold text-[#FDE047]">
+                          {formatWatchDuration(inspectedUser.watchMinutesTotal)}
+                        </p>
+                        <p className="text-[10px] font-bold tracking-wider text-amber-200/70 uppercase">
+                          Watch Time
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Metallic XP Progression Bar */}
+                    <div className="mt-3 rounded-2xl border border-white/10 bg-black/35 p-3">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className={palette.accentText}>
+                          Level {lv.level} · {lv.tierTitle}
+                        </span>
+                        <span className="font-mono-tabular text-amber-100/85">
+                          {inspectedUser.xp.toLocaleString("en-IN")} /{" "}
+                          {lv.nextLevelXp.toLocaleString("en-IN")} XP
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
+                          style={{ width: `${lv.progressPercent}%` }}
+                        />
+                      </div>
+                    </div>
 
                   {/* Follow / Unfollow + Host Invite to Seat */}
                   {profile && inspectedUser.partyId !== profile.partyId && (
@@ -2972,7 +3556,8 @@ export function LivePartyRoomView({
               </div>
             </motion.div>
           </motion.div>
-        )}
+          );
+        })()}
       </AnimatePresence>
 
       {/* ================================================================= */}
@@ -3177,7 +3762,9 @@ export function LivePartyRoomView({
                   </p>
                   <button
                     type="button"
-                    onClick={() => void handleRequestBrowserNotifications()}
+                    onClick={() =>
+                      void handleRequestBrowserNotifications({ openModalIfBlocked: true })
+                    }
                     className="shrink-0 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-3 py-1.5 text-[11px] font-extrabold text-[#1E0B0E]"
                   >
                     Allow
@@ -3422,6 +4009,89 @@ export function LivePartyRoomView({
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   <span>Accept &amp; Speak</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 10: INSTANT ON-THE-SPOT PERMISSION ACCESS PROMPT            */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {permissionPromptModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPermissionPromptModal(null)}
+            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.93, y: 14 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.93, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm overflow-hidden rounded-3xl border-2 border-[#FDE047]/65 bg-gradient-to-b from-[#2C0E1B] to-[#13060C] p-5 text-center text-white shadow-[0_0_50px_rgba(251,191,36,0.25)]"
+            >
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#FDE047]/50 bg-gradient-to-br from-[#9F1239] to-[#B45309] shadow-lg">
+                {permissionPromptModal.kind === "mic" ? (
+                  <Mic className="h-7 w-7 text-[#FDE047]" />
+                ) : (
+                  <BellRing className="h-7 w-7 text-[#FDE047]" />
+                )}
+              </div>
+
+              <h3 className="font-display mt-3.5 text-lg font-extrabold text-white">
+                {permissionPromptModal.kind === "mic"
+                  ? "Allow Microphone Access"
+                  : "Allow Live Notifications"}
+              </h3>
+
+              <p className="mt-1.5 text-xs leading-relaxed text-amber-100/85">
+                {permissionPromptModal.kind === "mic"
+                  ? "Grant Microphone access right now to talk live on Crown Seats. Once allowed, it stays saved on this browser until Logout."
+                  : "Enable Notifications right now to get instant Follow, Room Live, and Crown Seat Invite alerts."}
+              </p>
+
+              {permissionPromptModal.blocked && (
+                <div className="mt-3 rounded-xl border border-amber-400/35 bg-black/45 px-3 py-2.5 text-left text-[11px] leading-relaxed text-amber-100/90">
+                  <strong className="text-[#FDE047]">Browser blocked previous prompt:</strong>{" "}
+                  Tap the lock / site-settings icon in your browser address bar, set{" "}
+                  <strong>
+                    {permissionPromptModal.kind === "mic" ? "Microphone" : "Notifications"}
+                  </strong>{" "}
+                  to <strong>Allow</strong>, then tap the button below.
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={retryingPermission}
+                  onClick={() => void handleRetryGrantPermissionModal()}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 text-xs font-extrabold text-white shadow-lg hover:brightness-110 disabled:opacity-60"
+                >
+                  {permissionPromptModal.kind === "mic" ? (
+                    <Mic className="h-4 w-4" />
+                  ) : (
+                    <BellRing className="h-4 w-4" />
+                  )}
+                  <span>
+                    {retryingPermission
+                      ? "Requesting Access..."
+                      : permissionPromptModal.kind === "mic"
+                        ? "Allow Microphone Now"
+                        : "Allow Notifications Now"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPermissionPromptModal(null)}
+                  className="h-10 w-full rounded-xl border border-white/15 bg-white/8 text-xs font-bold text-amber-100/85 hover:bg-white/15"
+                >
+                  Not Now
                 </button>
               </div>
             </motion.div>

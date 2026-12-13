@@ -462,21 +462,256 @@ function getSoundBank(): Record<SoundKey, Howl> | null {
   return soundBank;
 }
 
+/* ========================================================================== */
+/* NATIVE WEB AUDIO API SYNTHESIZER (REEL SPINNING LOOP & BUTTON CLICKS)      */
+/* ========================================================================== */
+
+let webAudioCtx: AudioContext | null = null;
+let spinLoopIntervalId: number | null = null;
+let spinHumOsc: OscillatorNode | null = null;
+let spinHumGain: GainNode | null = null;
+let spinTickStep = 0;
+
+function getWebAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const Ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  if (!webAudioCtx || webAudioCtx.state === "closed") {
+    try {
+      webAudioCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  if (webAudioCtx.state === "suspended") {
+    void webAudioCtx.resume().catch(() => {});
+  }
+  return webAudioCtx;
+}
+
+export type SlotClickVariant = "tap" | "betUp" | "betDown" | "toggle" | "spin";
+
+/**
+ * Crisp zero-latency Web Audio API button click sound effect for casino console controls.
+ */
+export function playSlotButtonClick(
+  muted: boolean,
+  variant: SlotClickVariant = "tap"
+): void {
+  if (muted) return;
+  const ctx = getWebAudioContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const harmonic = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    filter.type = "bandpass";
+    filter.Q.setValueAtTime(1.8, now);
+
+    if (variant === "spin") {
+      // Tactile emerald plunger thump + rising crystal click
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(560, now + 0.07);
+      harmonic.type = "sine";
+      harmonic.frequency.setValueAtTime(780, now);
+      harmonic.frequency.exponentialRampToValueAtTime(1240, now + 0.08);
+      filter.frequency.setValueAtTime(1400, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+    } else if (variant === "betUp") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.055);
+      harmonic.type = "sine";
+      harmonic.frequency.setValueAtTime(1320, now);
+      filter.frequency.setValueAtTime(1800, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+    } else if (variant === "betDown") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(620, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.055);
+      harmonic.type = "sine";
+      harmonic.frequency.setValueAtTime(840, now);
+      filter.frequency.setValueAtTime(1200, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.13, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+    } else if (variant === "toggle") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.06);
+      harmonic.type = "triangle";
+      harmonic.frequency.setValueAtTime(1040, now);
+      filter.frequency.setValueAtTime(1600, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+    } else {
+      // Crisp mechanical glass tap
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.04);
+      harmonic.type = "sine";
+      harmonic.frequency.setValueAtTime(1520, now);
+      filter.frequency.setValueAtTime(1900, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.055);
+    }
+
+    osc.connect(filter);
+    harmonic.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    harmonic.start(now);
+    const stopAt = now + (variant === "spin" ? 0.12 : 0.09);
+    osc.stop(stopAt);
+    harmonic.stop(stopAt);
+  } catch {
+    // Ignore transient Web Audio error
+  }
+}
+
+function triggerSingleReelTick(ctx: AudioContext, step: number): void {
+  try {
+    const now = ctx.currentTime;
+    // Rhythmic mechanical reel cog tick with subtle alternating tonal contour
+    const basePitch = 340 + (step % 5) * 42;
+    const osc = ctx.createOscillator();
+    const bp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = "square";
+    osc.frequency.setValueAtTime(basePitch, now);
+    osc.frequency.exponentialRampToValueAtTime(basePitch * 0.55, now + 0.028);
+
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1150 + (step % 4) * 140, now);
+    bp.Q.setValueAtTime(2.4, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
+
+    osc.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.042);
+  } catch {
+    // Ignore transient tick failure
+  }
+}
+
+/**
+ * Starts a continuous Web Audio API mechanical reel-spinning whir & rhythmic click loop
+ * while the 5 slot machine reels are spinning.
+ */
+export function startReelSpinLoop(muted: boolean, turboMode = false): void {
+  stopReelSpinLoop();
+  if (muted) return;
+  const ctx = getWebAudioContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
+    // Subtle warm motor whir beneath the mechanical ticks
+    const hum = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const humGain = ctx.createGain();
+
+    hum.type = "sawtooth";
+    hum.frequency.setValueAtTime(turboMode ? 128 : 96, now);
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(280, now);
+
+    humGain.gain.setValueAtTime(0.001, now);
+    humGain.gain.linearRampToValueAtTime(0.032, now + 0.12);
+
+    hum.connect(lp);
+    lp.connect(humGain);
+    humGain.connect(ctx.destination);
+    hum.start(now);
+
+    spinHumOsc = hum;
+    spinHumGain = humGain;
+    spinTickStep = 0;
+
+    triggerSingleReelTick(ctx, spinTickStep++);
+    const cadenceMs = turboMode ? 54 : 74;
+    spinLoopIntervalId = window.setInterval(() => {
+      if (!webAudioCtx || webAudioCtx.state !== "running") return;
+      triggerSingleReelTick(webAudioCtx, spinTickStep++);
+    }, cadenceMs);
+  } catch {
+    stopReelSpinLoop();
+  }
+}
+
+/**
+ * Cleanly fades out and stops the Web Audio API slot reel spinning loop.
+ */
+export function stopReelSpinLoop(): void {
+  if (spinLoopIntervalId !== null) {
+    window.clearInterval(spinLoopIntervalId);
+    spinLoopIntervalId = null;
+  }
+  if (spinHumGain && webAudioCtx && webAudioCtx.state === "running") {
+    try {
+      const now = webAudioCtx.currentTime;
+      spinHumGain.gain.cancelScheduledValues(now);
+      spinHumGain.gain.setTargetAtTime(0.0001, now, 0.025);
+    } catch {
+      // ignore
+    }
+  }
+  const oscToStop = spinHumOsc;
+  spinHumOsc = null;
+  spinHumGain = null;
+  if (oscToStop) {
+    try {
+      oscToStop.stop(webAudioCtx ? webAudioCtx.currentTime + 0.06 : 0);
+    } catch {
+      try {
+        oscToStop.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
 export function setSlotAudioMuted(muted: boolean) {
   Howler.mute(muted);
   if (muted) {
+    stopReelSpinLoop();
     stopSlotCelebrationSound();
   }
 }
 
 export function unlockSlotAudio() {
   getSoundBank();
+  getWebAudioContext();
   if (Howler.ctx && Howler.ctx.state === "suspended") {
     void Howler.ctx.resume();
   }
 }
 
 export function stopSlotCelebrationSound() {
+  stopReelSpinLoop();
   if (!soundBank) return;
   soundBank.bigWin.stop();
   soundBank.megaWin.stop();
