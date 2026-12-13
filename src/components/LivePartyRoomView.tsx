@@ -12,6 +12,7 @@ import {
   Copyright,
   Crown,
   Edit3,
+  ExternalLink,
   FileText,
   Globe,
   Heart,
@@ -56,7 +57,11 @@ import royalCrownPartyBg from "../assets/images/royal_crown_party_bg_17969628615
 import rubyPalaceBg from "../assets/images/party_theme_ruby_palace_1797137220013.jpg";
 import sapphireDarbarBg from "../assets/images/party_theme_sapphire_darbar_1797137218222.jpg";
 import emeraldMajlisBg from "../assets/images/party_theme_emerald_majlis_1797137221568.jpg";
-import { clearSavedMicPermission, usePartyVoice } from "../hooks/usePartyVoice";
+import {
+  clearSavedMicPermission,
+  usePartyVoice,
+  type MicRequestReason,
+} from "../hooks/usePartyVoice";
 import { compressDpImageFile } from "../lib/dpImage";
 import {
   FirebaseUnauthorizedDomainError,
@@ -275,6 +280,7 @@ interface FloatingReaction {
 interface PermissionPromptState {
   kind: "mic" | "notifications";
   blocked: boolean;
+  micReason?: MicRequestReason;
   reason?: string;
   pendingAction?: "unmute" | "take_seat" | "accept_invite" | "create_room";
   seatIndex?: number;
@@ -579,8 +585,8 @@ export function LivePartyRoomView({
     [fireBrowserNotification]
   );
 
-  // Instant On-the-Spot Microphone Access: ALWAYS fires native browser prompt directly;
-  // only opens the interactive Grant Access modal if browser itself blocks or denies.
+  // Instant On-the-Spot Microphone Access: ALWAYS calls getUserMedia directly inside the click gesture
+  // so Chrome/Safari shows the native Allow popup immediately with zero intermediate dialog.
   const ensureMicAccessNow = useCallback(
     async (
       pendingAction?: PermissionPromptState["pendingAction"],
@@ -591,9 +597,16 @@ export function LivePartyRoomView({
         setPermissionPromptModal((prev) => (prev?.kind === "mic" ? null : prev));
         return true;
       }
+      // If user simply dismissed the native prompt, do NOT show an instruction modal —
+      // permission is still "prompt", so the very next tap will pop up Chrome's native Allow dialog again!
+      if (micRes.reason === "dismissed") {
+        onToastRef.current("Tap Mic again and select Allow to speak live.");
+        return false;
+      }
       setPermissionPromptModal({
         kind: "mic",
         blocked: Boolean(micRes.denied),
+        micReason: micRes.reason,
         reason:
           micRes.error ||
           "Microphone access is needed so everyone in the Party Room can hear you live.",
@@ -604,6 +617,34 @@ export function LivePartyRoomView({
     },
     [requestMicPermission]
   );
+
+  // Live auto-recovery: the instant browser Microphone permission switches to "granted",
+  // auto-close the prompt modal, activate live mic, and complete the user's pending seat/unmute action!
+  useEffect(() => {
+    if (micPermission !== "granted" || permissionPromptModal?.kind !== "mic") return;
+    let cancelled = false;
+    const pending = permissionPromptModal;
+    void (async () => {
+      const res = await requestMicPermission({ silentToast: true });
+      if (cancelled || !res.ok) return;
+      setPermissionPromptModal(null);
+      onToastRef.current("Microphone connected & saved!");
+      const roomId = activeRoomIdRef.current;
+      if (roomId) {
+        if (pending.pendingAction === "take_seat" && typeof pending.seatIndex === "number") {
+          sendWsMessage({ type: "seat_take", roomId, seatIndex: pending.seatIndex, muted: false });
+        } else if (
+          pending.pendingAction === "unmute" ||
+          pending.pendingAction === "accept_invite"
+        ) {
+          sendWsMessage({ type: "seat_toggle_self_mute", roomId, muted: false });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [micPermission, permissionPromptModal, requestMicPermission, sendWsMessage]);
 
   // Countdown timer for active Crown Seat Invite popup
   useEffect(() => {
@@ -1205,13 +1246,10 @@ export function LivePartyRoomView({
       onToast("Private Party Room requires a 4–8 digit PIN.");
       return;
     }
-    // Directly prompt native Mic & Notification access right inside the user gesture if not yet granted
+    // Only request Microphone directly inside this user gesture (never collide with Notification prompt!)
     unlockRoomAudio();
-    if (micPermission !== "granted") {
+    if (micPermission === "prompt") {
       void requestMicPermission({ silentToast: true });
-    }
-    if (browserNotifPerm === "default") {
-      void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
     }
     setCreatingRoom(true);
     try {
@@ -1397,13 +1435,15 @@ export function LivePartyRoomView({
     const invite = pendingSeatInvite;
     setPendingSeatInvite(null);
     unlockRoomAudio();
+    let micOk = false;
     if (accept) {
-      await ensureMicAccessNow("accept_invite", invite.seatIndex);
+      micOk = await ensureMicAccessNow("accept_invite", invite.seatIndex);
     }
     sendWsMessage({
       type: "seat_invite_respond",
       inviteId: invite.inviteId,
       accept,
+      ...(accept ? { muted: !micOk } : {}),
     });
   };
 
@@ -1852,17 +1892,12 @@ export function LivePartyRoomView({
     if (!activeRoom) return;
     unlockRoomAudio();
     const ok = await ensureMicAccessNow("take_seat", seatIndex);
-    sendWsMessage({ type: "seat_take", roomId: activeRoom.roomId, seatIndex });
-    if (ok) {
-      // Unmute right away when user taps a seat & grants mic permission
-      window.setTimeout(() => {
-        sendWsMessage({
-          type: "seat_toggle_self_mute",
-          roomId: activeRoom.roomId,
-          muted: false,
-        });
-      }, 280);
-    }
+    sendWsMessage({
+      type: "seat_take",
+      roomId: activeRoom.roomId,
+      seatIndex,
+      muted: !ok,
+    });
   };
 
   // Retry button inside the Instant Grant Access Modal
@@ -1879,22 +1914,30 @@ export function LivePartyRoomView({
           onToast("Microphone access granted & saved!");
           if (activeRoom && (action === "unmute" || action === "take_seat" || action === "accept_invite")) {
             if (action === "take_seat" && typeof seatIdx === "number") {
-              sendWsMessage({ type: "seat_take", roomId: activeRoom.roomId, seatIndex: seatIdx });
-            }
-            window.setTimeout(() => {
+              sendWsMessage({
+                type: "seat_take",
+                roomId: activeRoom.roomId,
+                seatIndex: seatIdx,
+                muted: false,
+              });
+            } else {
               sendWsMessage({
                 type: "seat_toggle_self_mute",
                 roomId: activeRoom.roomId,
                 muted: false,
               });
-            }, 220);
+            }
           }
+        } else if (micRes.reason === "dismissed") {
+          setPermissionPromptModal(null);
+          onToast("Tap Mic again and select Allow to speak live.");
         } else {
           setPermissionPromptModal((prev) =>
             prev
               ? {
                   ...prev,
                   blocked: Boolean(micRes.denied),
+                  micReason: micRes.reason,
                   reason: micRes.error || prev.reason,
                 }
               : null
@@ -5589,47 +5632,81 @@ export function LivePartyRoomView({
 
               <h3 className="font-display mt-3.5 text-lg font-extrabold text-white">
                 {permissionPromptModal.kind === "mic"
-                  ? "Allow Microphone Access"
+                  ? permissionPromptModal.micReason === "iframe_blocked"
+                    ? "Open Direct Tab for Live Mic"
+                    : "Allow Microphone Access"
                   : "Allow Live Notifications"}
               </h3>
 
               <p className="mt-1.5 text-xs leading-relaxed text-amber-100/85">
                 {permissionPromptModal.kind === "mic"
-                  ? "Grant Microphone access right now to talk live on Crown Seats. Once allowed, it stays saved on this browser until Logout."
+                  ? permissionPromptModal.reason ||
+                    "Grant Microphone access right now to talk live on Crown Seats."
                   : "Enable Notifications right now to get instant Follow, Room Live, and Crown Seat Invite alerts."}
               </p>
 
-              {permissionPromptModal.blocked && (
-                <div className="mt-3 rounded-xl border border-amber-400/35 bg-black/45 px-3 py-2.5 text-left text-[11px] leading-relaxed text-amber-100/90">
-                  <strong className="text-[#FDE047]">Browser blocked previous prompt:</strong>{" "}
-                  Tap the lock / site-settings icon in your browser address bar, set{" "}
-                  <strong>
-                    {permissionPromptModal.kind === "mic" ? "Microphone" : "Notifications"}
-                  </strong>{" "}
-                  to <strong>Allow</strong>, then tap the button below.
-                </div>
+              {permissionPromptModal.kind === "mic" &&
+                permissionPromptModal.micReason === "denied" && (
+                  <p className="mt-2.5 rounded-xl border border-amber-400/35 bg-black/45 px-3 py-2 text-[11px] leading-relaxed text-amber-100/90">
+                    Chrome hides the Allow popup once Microphone is set to Blocked. Switch{" "}
+                    <strong className="text-[#FDE047]">Microphone → Allow</strong> in the address
+                    bar icon and your mic will connect automatically.
+                  </p>
+                )}
+
+              {permissionPromptModal.kind === "notifications" && permissionPromptModal.blocked && (
+                <p className="mt-2.5 rounded-xl border border-amber-400/35 bg-black/45 px-3 py-2 text-[11px] leading-relaxed text-amber-100/90">
+                  Switch <strong className="text-[#FDE047]">Notifications → Allow</strong> in the
+                  browser address bar icon, then tap below.
+                </p>
               )}
 
               <div className="mt-4 flex flex-col gap-2">
-                <button
-                  type="button"
-                  disabled={retryingPermission}
-                  onClick={() => void handleRetryGrantPermissionModal()}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 text-xs font-extrabold text-white shadow-lg hover:brightness-110 disabled:opacity-60"
-                >
-                  {permissionPromptModal.kind === "mic" ? (
-                    <Mic className="h-4 w-4" />
-                  ) : (
-                    <BellRing className="h-4 w-4" />
-                  )}
-                  <span>
-                    {retryingPermission
-                      ? "Requesting Access..."
-                      : permissionPromptModal.kind === "mic"
-                        ? "Allow Microphone Now"
-                        : "Allow Notifications Now"}
-                  </span>
-                </button>
+                {permissionPromptModal.kind === "mic" &&
+                permissionPromptModal.micReason === "iframe_blocked" ? (
+                  <>
+                    <a
+                      href={typeof window !== "undefined" ? window.location.href : "/"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 text-xs font-extrabold text-white shadow-lg hover:brightness-110"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                      <span>Open Direct Tab & Allow Mic</span>
+                    </a>
+                    <button
+                      type="button"
+                      disabled={retryingPermission}
+                      onClick={() => void handleRetryGrantPermissionModal()}
+                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#FDE047]/40 bg-[#FDE047]/10 text-xs font-extrabold text-[#FEF08A] hover:bg-[#FDE047]/20 disabled:opacity-60"
+                    >
+                      <Mic className="h-4 w-4" />
+                      <span>
+                        {retryingPermission ? "Requesting Mic..." : "Try Allow Mic Here"}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={retryingPermission}
+                    onClick={() => void handleRetryGrantPermissionModal()}
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 text-xs font-extrabold text-white shadow-lg hover:brightness-110 disabled:opacity-60"
+                  >
+                    {permissionPromptModal.kind === "mic" ? (
+                      <Mic className="h-4 w-4" />
+                    ) : (
+                      <BellRing className="h-4 w-4" />
+                    )}
+                    <span>
+                      {retryingPermission
+                        ? "Requesting Access..."
+                        : permissionPromptModal.kind === "mic"
+                          ? "Allow Microphone Now"
+                          : "Allow Notifications Now"}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPermissionPromptModal(null)}

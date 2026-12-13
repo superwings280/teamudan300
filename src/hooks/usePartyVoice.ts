@@ -11,6 +11,24 @@ const RTC_CONFIG: RTCConfiguration = {
 
 export type MicPermissionStatus = "prompt" | "granted" | "denied" | "unsupported";
 
+export type MicRequestReason =
+  | "ok"
+  | "dismissed"
+  | "denied"
+  | "iframe_blocked"
+  | "system_denied"
+  | "no_device"
+  | "hardware_busy"
+  | "insecure"
+  | "unsupported";
+
+export interface MicRequestResult {
+  ok: boolean;
+  denied?: boolean;
+  reason: MicRequestReason;
+  error?: string;
+}
+
 export interface LocalAudioTrack {
   id: string;
   name: string;
@@ -90,6 +108,9 @@ export function usePartyVoice({
   const [micPermission, setMicPermission] = useState<MicPermissionStatus>(() =>
     readSavedMicGranted() ? "granted" : "prompt"
   );
+  const micPermissionRef = useRef<MicPermissionStatus>(micPermission);
+  micPermissionRef.current = micPermission;
+  const micRequestInFlightRef = useRef<Promise<MicRequestResult> | null>(null);
   const [speakerMutedAll, setSpeakerMutedAll] = useState(false);
   speakerMutedRef.current = speakerMutedAll;
 
@@ -148,11 +169,14 @@ export function usePartyVoice({
       if (state === "granted") {
         writeSavedMicGranted(true);
         setMicPermission("granted");
+        setMicError("");
       } else if (state === "denied") {
         writeSavedMicGranted(false);
         setMicPermission("denied");
       } else {
-        setMicPermission(readSavedMicGranted() ? "granted" : "prompt");
+        // Real browser state is "prompt": clear any stale saved flag so direct native Allow prompt fires cleanly
+        writeSavedMicGranted(false);
+        setMicPermission("prompt");
       }
     };
     const handlePermChange = () => {
@@ -514,81 +538,192 @@ export function usePartyVoice({
 
   /**
    * Call DIRECTLY inside user click handlers (Unmute / Take Seat / Accept Seat Invite)
-   * so browsers always trigger the native Microphone Permission popup!
+   * with ZERO prior awaits so browsers ALWAYS trigger the native Microphone Allow popup!
    */
   const requestMicPermission = useCallback(
-    async (options?: { silentToast?: boolean }): Promise<{
-      ok: boolean;
-      denied?: boolean;
-      error?: string;
-    }> => {
-      try {
-        if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-          const msg = "Microphone is not supported in this browser.";
-          setMicPermission("unsupported");
-          setMicError(msg);
-          if (!options?.silentToast) onVoiceError?.(msg);
-          return { ok: false, denied: false, error: msg };
+    async (options?: { silentToast?: boolean }): Promise<MicRequestResult> => {
+      // 1. Check secure context & MediaDevices API synchronously
+      if (typeof window !== "undefined" && window.isSecureContext === false) {
+        const msg = "Microphone requires a secure HTTPS connection.";
+        setMicPermission("unsupported");
+        setMicError(msg);
+        if (!options?.silentToast) onVoiceError?.(msg);
+        return { ok: false, denied: false, reason: "insecure", error: msg };
+      }
+
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+        const msg = "Microphone is not supported in this browser.";
+        setMicPermission("unsupported");
+        setMicError(msg);
+        if (!options?.silentToast) onVoiceError?.(msg);
+        return { ok: false, denied: false, reason: "unsupported", error: msg };
+      }
+
+      // 2. Reuse existing live mic stream without re-calling getUserMedia (zero re-prompt!)
+      if (
+        localStreamRef.current &&
+        localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
+      ) {
+        for (const t of localStreamRef.current.getAudioTracks()) {
+          t.enabled = true;
         }
-
-        // Reuse existing live mic stream without re-calling getUserMedia (zero re-prompt!)
-        if (
-          localStreamRef.current &&
-          localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
-        ) {
-          for (const t of localStreamRef.current.getAudioTracks()) {
-            t.enabled = true;
-          }
-          if (micGainRef.current) micGainRef.current.gain.value = 1;
-          writeSavedMicGranted(true);
-          setMicPermission("granted");
-          setMicError("");
-          setMicActive(true);
-          ensureAudioMixer();
-          startVadMonitor(localStreamRef.current);
-          void pushOffersToCurrentPeers();
-          return { ok: true };
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
-
-        localStreamRef.current = stream;
+        if (micGainRef.current) micGainRef.current.gain.value = 1;
         writeSavedMicGranted(true);
         setMicPermission("granted");
         setMicError("");
         setMicActive(true);
         ensureAudioMixer();
-        startVadMonitor(stream);
+        startVadMonitor(localStreamRef.current);
         void pushOffersToCurrentPeers();
-        return { ok: true };
-      } catch (err) {
-        const errName = err instanceof DOMException ? err.name : "";
-        const isDenied =
-          errName === "NotAllowedError" || errName === "PermissionDeniedError";
-        let message =
-          "Microphone permission is required to speak on Crown Seats.";
-        if (isDenied) {
-          writeSavedMicGranted(false);
-          setMicPermission("denied");
-          message =
-            "Browser blocked Microphone access. Tap Allow Microphone below or enable Mic from the browser address bar lock icon.";
-        } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
-          message = "No microphone detected on this device.";
-        } else if (err instanceof Error && err.message) {
-          message = err.message;
-        }
-        setMicError(message);
-        setMicActive(false);
-        if (!options?.silentToast) onVoiceError?.(message);
-        return { ok: false, denied: isDenied, error: message };
+        return { ok: true, reason: "ok" };
       }
+
+      // 3. Deduplicate concurrent getUserMedia requests so Android Chrome never aborts colliding prompts
+      if (micRequestInFlightRef.current) {
+        return micRequestInFlightRef.current;
+      }
+
+      const run = (async (): Promise<MicRequestResult> => {
+        const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+        try {
+          let stream: MediaStream;
+          try {
+            // Invoke getUserMedia as the VERY FIRST async call to preserve transient user gesture activation
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+              video: false,
+            });
+          } catch (firstErr) {
+            const firstName = firstErr instanceof DOMException ? firstErr.name : "";
+            const isPermErr =
+              firstName === "NotAllowedError" ||
+              firstName === "PermissionDeniedError" ||
+              firstName === "SecurityError";
+            if (isPermErr) {
+              throw firstErr;
+            }
+            // Immediate plain-audio fallback for Android/Bluetooth/OEM audio HAL constraint mismatches
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+
+          localStreamRef.current = stream;
+          writeSavedMicGranted(true);
+          setMicPermission("granted");
+          setMicError("");
+          setMicActive(true);
+          ensureAudioMixer();
+          startVadMonitor(stream);
+          void pushOffersToCurrentPeers();
+          return { ok: true, reason: "ok" };
+        } catch (err) {
+          const elapsedMs =
+            (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+          const errName = err instanceof DOMException ? err.name : "";
+          const errMsg = err instanceof Error ? err.message : String(err || "");
+          const isPermDenied =
+            errName === "NotAllowedError" ||
+            errName === "PermissionDeniedError" ||
+            errName === "SecurityError";
+
+          // Diagnose exact browser state AFTER failure (never before getUserMedia!)
+          let queriedState: PermissionState | "unknown" = "unknown";
+          try {
+            if (navigator.permissions?.query) {
+              const st = await navigator.permissions.query({
+                name: "microphone" as PermissionName,
+              });
+              queriedState = st.state;
+            }
+          } catch {
+            // Ignore browsers without permissions.query('microphone')
+          }
+
+          let isInIframe = false;
+          try {
+            isInIframe = window.self !== window.top;
+          } catch {
+            isInIframe = true;
+          }
+
+          let policyAllowsMic: boolean | null = null;
+          try {
+            const docWithPolicy = document as Document & {
+              permissionsPolicy?: { allowsFeature?: (f: string) => boolean };
+              featurePolicy?: { allowsFeature?: (f: string) => boolean };
+            };
+            const policy = docWithPolicy.permissionsPolicy || docWithPolicy.featurePolicy;
+            if (policy?.allowsFeature) {
+              policyAllowsMic = policy.allowsFeature("microphone");
+            }
+          } catch {
+            // Ignore unsupported permissionsPolicy
+          }
+
+          let reason: MicRequestReason = "denied";
+          let message = "Microphone permission is required to speak on Crown Seats.";
+
+          if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+            reason = "no_device";
+            message = "No microphone detected on this device.";
+          } else if (errName === "NotReadableError" || errName === "TrackStartError") {
+            reason = "hardware_busy";
+            message =
+              "Microphone is currently in use by another app or call. Close the other audio app and tap Mic again.";
+          } else if (isPermDenied) {
+            if (/permission denied by system/i.test(errMsg)) {
+              reason = "system_denied";
+              writeSavedMicGranted(false);
+              setMicPermission("denied");
+              message =
+                "Microphone is turned OFF for your browser in Phone App Permissions. Enable Microphone for Chrome in phone settings and tap Retry.";
+            } else if (
+              policyAllowsMic === false ||
+              /permissions?\s*policy|feature\s*policy/i.test(errMsg) ||
+              (isInIframe && queriedState !== "denied" && elapsedMs < 350)
+            ) {
+              reason = "iframe_blocked";
+              writeSavedMicGranted(false);
+              setMicPermission("prompt");
+              message =
+                "Embedded preview frame blocked the native Microphone popup. Open the app directly in Chrome to tap Allow Microphone.";
+            } else if (/dismiss/i.test(errMsg) || queriedState === "prompt") {
+              reason = "dismissed";
+              writeSavedMicGranted(false);
+              setMicPermission("prompt");
+              message =
+                "Microphone prompt was dismissed. Tap the Mic button again and choose Allow.";
+            } else {
+              reason = "denied";
+              writeSavedMicGranted(false);
+              setMicPermission("denied");
+              message =
+                "Microphone is currently blocked for this site in Chrome. Set Microphone to Allow in the address bar icon and it will activate immediately.";
+            }
+          } else if (errMsg) {
+            reason = "hardware_busy";
+            message = errMsg;
+          }
+
+          setMicError(reason === "dismissed" ? "" : message);
+          setMicActive(false);
+          if (!options?.silentToast) onVoiceError?.(message);
+          return {
+            ok: false,
+            denied: reason === "denied" || reason === "system_denied",
+            reason,
+            error: message,
+          };
+        } finally {
+          micRequestInFlightRef.current = null;
+        }
+      })();
+
+      micRequestInFlightRef.current = run;
+      return run;
     },
     [ensureAudioMixer, onVoiceError, pushOffersToCurrentPeers, startVadMonitor]
   );
@@ -838,9 +973,9 @@ export function usePartyVoice({
       ensureAudioMixer();
       startVadMonitor(localStreamRef.current);
       void pushOffersToCurrentPeers();
-    } else {
-      // Capture automatically once seated & unmuted (already granted in browser -> silent reuse)
-      void requestMicPermission();
+    } else if (micPermissionRef.current === "granted") {
+      // Silently resume mic capture ONLY when permission is already granted (never fire non-gesture prompts!)
+      void requestMicPermission({ silentToast: true });
     }
   }, [
     activeRoom?.roomId,

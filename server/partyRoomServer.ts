@@ -2472,7 +2472,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         // without opening the seat to uninvited users!
         chosenSeat.occupantPartyId = actor.partyId;
         chosenSeat.isMutedByHost = false;
-        chosenSeat.isSelfMuted = false;
+        chosenSeat.isSelfMuted = Boolean(msg.muted);
         chosenSeat.isSpeaking = false;
 
         sendWs(ws, {
@@ -2836,7 +2836,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         targetSeat.occupantPartyId = actor.partyId;
         targetSeat.isMutedByHost = false;
-        targetSeat.isSelfMuted = false; // Turn mic ready upon sitting
+        targetSeat.isSelfMuted = Boolean(msg.muted);
         targetSeat.isSpeaking = false;
         broadcastRoomSnapshot(room);
         return;
