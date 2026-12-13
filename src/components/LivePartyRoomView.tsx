@@ -618,10 +618,27 @@ export function LivePartyRoomView({
     [requestMicPermission]
   );
 
-  // Live auto-recovery: the instant browser Microphone permission switches to "granted",
-  // auto-close the prompt modal, activate live mic, and complete the user's pending seat/unmute action!
+  // Live auto-recovery:
+  // 1) If browser Microphone permission switches to "granted", auto-connect mic and close modal.
+  // 2) If user turns ON Chrome's global Microphone toggle or taps "Reset permissions" (state -> "prompt"),
+  //    switch Modal 10 to ready state so tapping "Allow Microphone Now" fires Chrome's native Allow popup!
   useEffect(() => {
-    if (micPermission !== "granted" || permissionPromptModal?.kind !== "mic") return;
+    if (permissionPromptModal?.kind !== "mic") return;
+    if (micPermission === "prompt" && permissionPromptModal.blocked) {
+      setPermissionPromptModal((prev) =>
+        prev && prev.kind === "mic"
+          ? {
+              ...prev,
+              blocked: false,
+              micReason: undefined,
+              reason:
+                "Microphone is ready! Tap 'Allow Microphone Now' below to get the browser Allow popup.",
+            }
+          : prev
+      );
+      return;
+    }
+    if (micPermission !== "granted") return;
     let cancelled = false;
     const pending = permissionPromptModal;
     void (async () => {
@@ -1246,11 +1263,9 @@ export function LivePartyRoomView({
       onToast("Private Party Room requires a 4–8 digit PIN.");
       return;
     }
-    // Only request Microphone directly inside this user gesture (never collide with Notification prompt!)
+    // Unlock speaker playback on room creation; ask Microphone explicitly when user taps Mic / Crown Seat
+    // so UI transitions never accidentally dismiss Chrome's native prompt or trigger Chrome's embargo.
     unlockRoomAudio();
-    if (micPermission === "prompt") {
-      void requestMicPermission({ silentToast: true });
-    }
     setCreatingRoom(true);
     try {
       const res = await createPartyRoom(
@@ -5647,11 +5662,24 @@ export function LivePartyRoomView({
 
               {permissionPromptModal.kind === "mic" &&
                 permissionPromptModal.micReason === "denied" && (
-                  <p className="mt-2.5 rounded-xl border border-amber-400/35 bg-black/45 px-3 py-2 text-[11px] leading-relaxed text-amber-100/90">
-                    Chrome hides the Allow popup once Microphone is set to Blocked. Switch{" "}
-                    <strong className="text-[#FDE047]">Microphone → Allow</strong> in the address
-                    bar icon and your mic will connect automatically.
-                  </p>
+                  <div className="mt-2.5 space-y-1.5 rounded-xl border border-amber-400/35 bg-black/45 px-3 py-2.5 text-left text-[11px] leading-relaxed text-amber-100/90">
+                    <p className="font-bold text-[#FDE047]">
+                      Chrome paused the Allow popup for this site:
+                    </p>
+                    <p>
+                      1. Tap the address-bar icon → <strong>Permissions</strong> → tap{" "}
+                      <strong className="text-[#FDE047]">Reset permissions</strong> (this clears
+                      Chrome&apos;s hidden auto-block immediately).
+                    </p>
+                    <p>
+                      2. Make sure Chrome <strong>⋮ → Settings → Site settings → Microphone</strong>{" "}
+                      is <strong>ON</strong>.
+                    </p>
+                    <p className="text-amber-200/75">
+                      Then tap <strong>Allow Microphone Now</strong> below — Chrome&apos;s native
+                      Allow popup will appear right away.
+                    </p>
+                  </div>
                 )}
 
               {permissionPromptModal.kind === "notifications" && permissionPromptModal.blocked && (

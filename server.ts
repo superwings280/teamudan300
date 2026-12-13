@@ -2907,7 +2907,7 @@ async function startServer(): Promise<void> {
   const app = express();
   const httpServer = http.createServer(app);
   app.use((_req, res, next) => {
-    res.setHeader("Permissions-Policy", "microphone=*, autoplay=*");
+    res.setHeader("Permissions-Policy", "microphone=*");
     next();
   });
   app.use(express.json({ limit: "2mb" }));

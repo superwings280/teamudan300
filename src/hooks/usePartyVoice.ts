@@ -183,21 +183,36 @@ export function usePartyVoice({
       if (!permObj) return;
       syncPerm(permObj.state);
     };
-    if (navigator.permissions?.query) {
+    const queryAndSync = () => {
+      if (!navigator.permissions?.query) return;
       navigator.permissions
         .query({ name: "microphone" as PermissionName })
         .then((status) => {
           if (!mounted) return;
+          if (permObj && permObj !== status) {
+            permObj.removeEventListener("change", handlePermChange);
+          }
           permObj = status;
           syncPerm(status.state);
+          status.removeEventListener("change", handlePermChange);
           status.addEventListener("change", handlePermChange);
         })
         .catch(() => {
           // Safari/Firefox may not support querying microphone permission directly
         });
-    }
+    };
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        queryAndSync();
+      }
+    };
+    queryAndSync();
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     return () => {
       mounted = false;
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       permObj?.removeEventListener("change", handlePermChange);
     };
   }, []);
@@ -586,28 +601,20 @@ export function usePartyVoice({
       const run = (async (): Promise<MicRequestResult> => {
         const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
         try {
-          let stream: MediaStream;
-          try {
-            // Invoke getUserMedia as the VERY FIRST async call to preserve transient user gesture activation
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: {
+          // Invoke getUserMedia({ audio: true }) as the VERY FIRST async call to preserve
+          // transient user gesture activation and avoid Android/OEM constraint rejections.
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const primaryTrack = stream.getAudioTracks()[0];
+          if (primaryTrack?.applyConstraints) {
+            void primaryTrack
+              .applyConstraints({
                 echoCancellation: true,
                 noiseSuppression: true,
                 autoGainControl: true,
-              },
-              video: false,
-            });
-          } catch (firstErr) {
-            const firstName = firstErr instanceof DOMException ? firstErr.name : "";
-            const isPermErr =
-              firstName === "NotAllowedError" ||
-              firstName === "PermissionDeniedError" ||
-              firstName === "SecurityError";
-            if (isPermErr) {
-              throw firstErr;
-            }
-            // Immediate plain-audio fallback for Android/Bluetooth/OEM audio HAL constraint mismatches
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              })
+              .catch(() => {
+                // Keep plain audio stream if device does not support optional DSP constraints
+              });
           }
 
           localStreamRef.current = stream;
