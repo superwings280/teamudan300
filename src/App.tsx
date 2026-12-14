@@ -35,6 +35,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { AdminBackendJoinerModal } from "./components/AdminBackendJoinerModal";
 import { AdminDashboardModal } from "./components/AdminDashboardModal";
 import { CertificateModal } from "./components/CertificateModal";
 import { CreatorFeedbackSection } from "./components/CreatorFeedbackSection";
@@ -293,6 +294,7 @@ export default function App() {
   const [adminToken, setAdminToken] = useState("");
   const [adminData, setAdminData] = useState<AdminDashboardData | null>(null);
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [adminBackendOpen, setAdminBackendOpen] = useState(false);
   const [adminUpdateVersion, setAdminUpdateVersion] = useState(0);
   const [balanceRefreshVersion, setBalanceRefreshVersion] = useState(0);
   const initialHydratedRef = useRef(false);
@@ -1079,7 +1081,23 @@ export default function App() {
                   </button>
 
                   {/* Admin Control Entry */}
-                  <div className="mt-2 border-t border-[#EFE3D2] pt-2 dark:border-white/10">
+                  <div className="mt-2 space-y-1.5 border-t border-[#EFE3D2] pt-2 dark:border-white/10">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setAdminBackendOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-[#E5D0AC] bg-[#FDF6E9] px-3 py-2.5 text-xs font-extrabold text-[#7C4F16] transition-colors hover:bg-[#F9EBD1] dark:border-amber-400/25 dark:bg-amber-400/12 dark:text-amber-200 dark:hover:bg-amber-400/20"
+                    >
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <KeyRound className="h-4 w-4 shrink-0 text-[#B88435] dark:text-amber-300" />
+                        <span>Admin Backend Area</span>
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    </button>
+
                     <button
                       type="button"
                       role="menuitem"
@@ -2134,6 +2152,13 @@ export default function App() {
           setAdminPanelOpen(false);
           void openFreshLoginModal();
         }}
+      />
+
+      {/* 4-DIGIT PIN SECURED ADMIN BACKEND AREA (SMART LINK JOINER) */}
+      <AdminBackendJoinerModal
+        open={adminBackendOpen}
+        onClose={() => setAdminBackendOpen(false)}
+        onToast={showToast}
       />
 
       {/* FULL-SCREEN CREATOR DASHBOARD & PREVIOUS RECORDS PAGE */}
