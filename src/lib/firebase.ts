@@ -73,6 +73,17 @@ export async function signInWithGooglePopup(): Promise<{
   }
 }
 
+export async function getSavedFirebaseIdToken(forceRefresh = false): Promise<string | null> {
+  try {
+    await firebaseAuth.authStateReady();
+    const user = firebaseAuth.currentUser;
+    if (!user) return null;
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
 export async function signOutFirebaseGoogle(): Promise<void> {
   try {
     await signOut(firebaseAuth);

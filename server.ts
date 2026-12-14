@@ -18,7 +18,10 @@ import {
   isTimeRestrictionActive,
 } from "./src/lib/partyEngine.ts";
 import type {
+  PartyDirectMessage,
   PartyGender,
+  PartyNotification,
+  PartyProfileFrameId,
   PartyRoomMuteRecord,
   PartyRoomTheme,
   PartyUserProfile,
@@ -76,24 +79,49 @@ const PLAYER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PLAYER_COOKIE_NAME = "udan_player_session";
 const PLAYER_SESSION_SECRET_FILE = path.join(DATA_DIR, ".player-session-secret");
 
-function resolvePersistentPlayerSessionSecret(): string {
+const DEFAULT_LINKED_SHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
+const DEFAULT_SHEET_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbzcal0_2cj6NcKVjAQIQPUooZcKoEbIcMA9UspPIaoe5SrpKGYBmqCfxfPPn0xgtULsjw/exec";
+
+function computeDeterministicSessionSecret(): string {
   const fromEnv = String(process.env.PLAYER_SESSION_SECRET || "").trim();
   if (fromEnv) return fromEnv;
+  let firebaseSeed = "";
+  try {
+    const cfgPath = path.resolve(process.cwd(), "firebase-applet-config.json");
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as {
+        projectId?: string;
+        appId?: string;
+        oAuthClientId?: string;
+      };
+      firebaseSeed = `${cfg.projectId || ""}|${cfg.appId || ""}|${cfg.oAuthClientId || ""}`;
+    }
+  } catch {
+    // Fallback to sheet ID seed
+  }
+  return crypto
+    .createHash("sha256")
+    .update(`team-udan-persistent-session-v1|${firebaseSeed}|${DEFAULT_LINKED_SHEET_ID}`)
+    .digest("hex");
+}
+
+function resolveLegacyFileSessionSecret(primarySecret: string): string | undefined {
   try {
     if (fs.existsSync(PLAYER_SESSION_SECRET_FILE)) {
       const saved = fs.readFileSync(PLAYER_SESSION_SECRET_FILE, "utf8").trim();
-      if (saved.length >= 32) return saved;
+      if (saved.length >= 32 && saved !== primarySecret) {
+        return saved;
+      }
     }
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const generated = crypto.randomBytes(32).toString("hex");
-    fs.writeFileSync(PLAYER_SESSION_SECRET_FILE, generated, { encoding: "utf8", mode: 0o600 });
-    return generated;
   } catch {
-    return crypto.randomBytes(32).toString("hex");
+    // Ignore read error
   }
+  return undefined;
 }
 
-const PLAYER_SESSION_SECRET = resolvePersistentPlayerSessionSecret();
+const PLAYER_SESSION_SECRET = computeDeterministicSessionSecret();
+const LEGACY_PLAYER_SESSION_SECRET = resolveLegacyFileSessionSecret(PLAYER_SESSION_SECRET);
 
 interface AdminSession {
   username: string;
@@ -257,6 +285,22 @@ function canonicalizeRestrictionValue(rawVal: unknown): string {
   return s.toUpperCase();
 }
 
+const VALID_PARTY_FRAME_IDS = new Set<string>([
+  "bronze-ember",
+  "silver-wing",
+  "emerald-lotus",
+  "sapphire-crown",
+  "ruby-phoenix",
+  "amethyst-nebula",
+  "sovereign-gold",
+  "mythic-diamond",
+]);
+
+function sanitizePartyFrameId(raw: unknown): PartyProfileFrameId | undefined {
+  const val = String(raw || "").trim();
+  return VALID_PARTY_FRAME_IDS.has(val) ? (val as PartyProfileFrameId) : undefined;
+}
+
 function serializePartyUserForSheet(user: PartyUserProfile): Record<string, unknown> {
   const age = calculateAgeFromDob(user.dob);
   const lvl = calculatePartyLevel(user.xp).level;
@@ -274,13 +318,21 @@ function serializePartyUserForSheet(user: PartyUserProfile): Record<string, unkn
     xp: Math.max(0, Math.round(user.xp || 0)),
     level: lvl,
     watchMinutesTotal: Math.max(0, Math.round(user.watchMinutesTotal || 0)),
+    liveMinutesTotal: Math.max(0, Math.round(user.liveMinutesTotal || 0)),
     sharesCount: Math.max(0, Math.round(user.sharesCount || 0)),
+    dailyShareDateKey: user.dailyShareDateKey || "",
+    dailyShareCount: Math.max(0, Math.round(user.dailyShareCount || 0)),
+    equippedFrameId: user.equippedFrameId || "",
+    equippedEntryBadgeId: user.equippedEntryBadgeId || "",
+    privacyAccepted: Boolean(user.privacyAccepted),
     profileCompleted: Boolean(user.profileCompleted),
     bannedUntilIso: user.bannedUntilIso || "",
     banReason: user.banReason || "",
     globalCommentMutedUntilIso: user.globalCommentMutedUntilIso || "",
     globalMuteReason: user.globalMuteReason || "",
     blacklist: Array.isArray(user.blacklist) ? user.blacklist : [],
+    followers: Array.isArray(user.followers) ? user.followers : [],
+    following: Array.isArray(user.following) ? user.following : [],
     createdAtIso: user.createdAtIso || "",
     updatedAtIso: user.updatedAtIso || "",
   };
@@ -374,11 +426,19 @@ function verifyPlayerSessionToken(token: string): { sid: string; poppoId: string
   const encoded = trimmed.slice(0, dotIdx);
   const sig = trimmed.slice(dotIdx + 1);
   if (!encoded || !sig || sig.length !== 64) return null;
-  const expectedSig = crypto
+  const expectedPrimary = crypto
     .createHmac("sha256", PLAYER_SESSION_SECRET)
     .update(encoded)
     .digest("hex");
-  if (!timingSafeStringEqual(sig, expectedSig)) return null;
+  const expectedLegacy = LEGACY_PLAYER_SESSION_SECRET
+    ? crypto.createHmac("sha256", LEGACY_PLAYER_SESSION_SECRET).update(encoded).digest("hex")
+    : "";
+  if (
+    !timingSafeStringEqual(sig, expectedPrimary) &&
+    !(expectedLegacy && timingSafeStringEqual(sig, expectedLegacy))
+  ) {
+    return null;
+  }
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
@@ -434,7 +494,15 @@ function verifyPartyTokenForSlot(token: string): { sid: string; partyId: string 
     .createHmac("sha256", PLAYER_SESSION_SECRET)
     .update(encoded)
     .digest("hex");
-  if (!timingSafeStringEqual(sig, expectedSig)) return null;
+  const expectedLegacySig = LEGACY_PLAYER_SESSION_SECRET
+    ? crypto.createHmac("sha256", LEGACY_PLAYER_SESSION_SECRET).update(encoded).digest("hex")
+    : "";
+  if (
+    !timingSafeStringEqual(sig, expectedSig) &&
+    !(expectedLegacySig && timingSafeStringEqual(sig, expectedLegacySig))
+  ) {
+    return null;
+  }
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
@@ -745,9 +813,6 @@ async function forwardToGoogleSheetWebhook(
 }
 
 const SHEET_SYNC_INTERVAL_MS = 20_000;
-const DEFAULT_LINKED_SHEET_ID = "19mfLAsrqVW5WBbGveG3W4ctYUpdJUL2JNiKWgYGb9SI";
-const DEFAULT_SHEET_WEBHOOK_URL =
-  "https://script.google.com/macros/s/AKfycbzcal0_2cj6NcKVjAQIQPUooZcKoEbIcMA9UspPIaoe5SrpKGYBmqCfxfPPn0xgtULsjw/exec";
 
 const sheetSyncState = {
   inFlight: false,
@@ -804,9 +869,51 @@ async function pullFromGoogleSheetWebhook(
   }
 }
 
+const SETTINGS_CHUNK_SIZE = 34_000;
+
+function writeChunkedSetting(
+  out: Record<string, string | number>,
+  prefix: string,
+  jsonStr: string
+): void {
+  if (!jsonStr || jsonStr === "{}" || jsonStr === "[]") {
+    out[`${prefix}_COUNT`] = 0;
+    return;
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < jsonStr.length; i += SETTINGS_CHUNK_SIZE) {
+    chunks.push(jsonStr.slice(i, i + SETTINGS_CHUNK_SIZE));
+  }
+  out[`${prefix}_COUNT`] = chunks.length;
+  chunks.forEach((chunk, idx) => {
+    out[`${prefix}_${idx}`] = chunk;
+  });
+}
+
+function readChunkedSetting(
+  settings: Record<string, unknown>,
+  prefix: string
+): string | null {
+  const rawCount = settings[`${prefix}_COUNT`];
+  if (rawCount === undefined || rawCount === null || String(rawCount).trim() === "") {
+    return null;
+  }
+  const count = Math.max(0, Math.min(25, Math.round(Number(rawCount) || 0)));
+  if (count === 0) return "";
+  let combined = "";
+  for (let i = 0; i < count; i++) {
+    const part = settings[`${prefix}_${i}`];
+    if (typeof part !== "string") return null;
+    combined += part;
+  }
+  return combined;
+}
+
 function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string, string | number> {
   const slot = getSlotSlice(db);
-  return {
+  const party = getPartySlice(db);
+  const snap = db.sheetSyncSnapshot;
+  const out: Record<string, string | number> = {
     APP_NAME: db.config.APP_NAME || "",
     AGENCY_NAME: db.config.AGENCY_NAME || "",
     AGENCY_ID: db.config.AGENCY_ID || "",
@@ -823,6 +930,50 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     SLOT_CREDITS_PER_UNIT: slot.config.creditsPerConversionUnit,
     SLOT_MIN_REDEEM_COINS: slot.config.minRedeemCoins,
   };
+
+  // Compact persistent Party social graph, baggage, live minutes, daily shares & notifications backup
+  // (Ensures ZERO data loss across container updates even before user redeploys Code.gs!)
+  const socialBackup: Record<string, Record<string, unknown>> = {};
+  for (const u of party.users) {
+    const fl = Array.isArray(u.followers) ? u.followers : [];
+    const fg = Array.isArray(u.following) ? u.following : [];
+    const lm = Math.max(0, Math.round(u.liveMinutesTotal || 0));
+    const dsc = Math.max(0, Math.round(u.dailyShareCount || 0));
+    const nts = Array.isArray(u.notifications) ? u.notifications.slice(0, 6) : [];
+    const entry: Record<string, unknown> = {};
+    if (fl.length > 0) entry.fl = fl;
+    if (fg.length > 0) entry.fg = fg;
+    if (lm > 0) entry.lm = lm;
+    if (u.dailyShareDateKey) entry.dsk = u.dailyShareDateKey;
+    if (dsc > 0) entry.dsc = dsc;
+    if (u.equippedFrameId) entry.fr = u.equippedFrameId;
+    if (u.equippedEntryBadgeId) entry.bg = u.equippedEntryBadgeId;
+    if (u.privacyAccepted) entry.pa = 1;
+    if (nts.length > 0) entry.nt = nts;
+    if (Object.keys(entry).length > 0) {
+      socialBackup[u.partyId] = entry;
+    }
+  }
+  writeChunkedSetting(out, "PARTY_SOCIAL_CHUNK", JSON.stringify(socialBackup));
+
+  // Compact persistent PM Inbox backup (latest 500 DMs)
+  const dmCompact = (party.directMessages || []).slice(-500).map((m) => ({
+    i: m.id,
+    c: m.conversationId,
+    f: m.fromPartyId,
+    t: m.toPartyId,
+    x: m.text,
+    d: m.createdAtIso,
+    r: m.read ? 1 : 0,
+  }));
+  writeChunkedSetting(out, "PARTY_DM_CHUNK", JSON.stringify(dmCompact));
+
+  const deletedDmIds = snap?.deletedTombstones?.partyMessages
+    ? Object.keys(snap.deletedTombstones.partyMessages).slice(-300)
+    : [];
+  out.PARTY_DELETED_DM_IDS = deletedDmIds.length > 0 ? JSON.stringify(deletedDmIds) : "";
+
+  return out;
 }
 
 const ADMIN_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
@@ -841,6 +992,7 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
     archiveIds: [],
     partyUserIds: [],
     partyRoomIds: [],
+    partyMessageIds: [],
     nocRequestBaselines: {},
     feedbackBaselines: {},
     redemptionBaselines: {},
@@ -854,6 +1006,7 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
       archive: {},
       partyUsers: {},
       partyRooms: {},
+      partyMessages: {},
     },
   };
 }
@@ -872,6 +1025,7 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   if (!Array.isArray(snap.archiveIds)) snap.archiveIds = [];
   if (!Array.isArray(snap.partyUserIds)) snap.partyUserIds = [];
   if (!Array.isArray(snap.partyRoomIds)) snap.partyRoomIds = [];
+  if (!Array.isArray(snap.partyMessageIds)) snap.partyMessageIds = [];
   if (!snap.nocRequestBaselines || typeof snap.nocRequestBaselines !== "object") {
     snap.nocRequestBaselines = {};
   }
@@ -896,10 +1050,20 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
       archive: {},
       partyUsers: {},
       partyRooms: {},
+      partyMessages: {},
     };
   }
   const tsNow = Date.now();
-  for (const key of ["profiles", "nocRequests", "feedback", "redemptions", "archive", "partyUsers", "partyRooms"] as const) {
+  for (const key of [
+    "profiles",
+    "nocRequests",
+    "feedback",
+    "redemptions",
+    "archive",
+    "partyUsers",
+    "partyRooms",
+    "partyMessages",
+  ] as const) {
     if (!snap.deletedTombstones[key] || typeof snap.deletedTombstones[key] !== "object") {
       snap.deletedTombstones[key] = {};
     }
@@ -977,6 +1141,8 @@ function markAdminDeletionTombstone(
     if (snap.partyRoomBaselines) {
       delete snap.partyRoomBaselines[cleanId];
     }
+  } else if (table === "partyMessages") {
+    snap.partyMessageIds = (snap.partyMessageIds || []).filter((x) => x !== cleanId);
   }
 }
 
@@ -1022,6 +1188,7 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
   snap.archiveIds = (slotData.dailyTop3Archive || []).map((a) => a.archiveId);
   snap.partyUserIds = partyData.users.map((u) => u.partyId);
   snap.partyRoomIds = partyData.rooms.map((r) => r.roomId);
+  snap.partyMessageIds = (partyData.directMessages || []).map((m) => m.id);
 
   snap.nocRequestBaselines = {};
   for (const r of db.nocRequests) {
@@ -1061,6 +1228,12 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       globalCommentMutedUntilIso: u.globalCommentMutedUntilIso || "",
       globalMuteReason: u.globalMuteReason || "",
       blacklistCsv: (u.blacklist || []).join(", "),
+      followersCsv: (u.followers || []).join(", "),
+      followingCsv: (u.following || []).join(", "),
+      liveMinutesTotal: Math.max(0, Math.round(u.liveMinutesTotal || 0)),
+      equippedFrameId: u.equippedFrameId || "",
+      equippedEntryBadgeId: u.equippedEntryBadgeId || "",
+      privacyAccepted: Boolean(u.privacyAccepted),
     };
   }
   snap.partyRoomBaselines = {};
@@ -1082,6 +1255,7 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       archive: {},
       partyUsers: {},
       partyRooms: {},
+      partyMessages: {},
     };
   }
 
@@ -1922,13 +2096,96 @@ function applyPulledSheetState(
     });
   }
 
-  // 8. PartyUsers — Two-way Live Party Room profiles, Country, XP/Level, Bans, Comment Mutes & Blacklist
+  // 8. PartyUsers — Two-way Live Party Room profiles, Country, XP/Level, Follow Lists, Baggage, Bans, Comment Mutes & Blacklist
   let partyChangedFromSheet = false;
+  const pulledSettingsObj =
+    pulled.settings && typeof pulled.settings === "object"
+      ? (pulled.settings as Record<string, unknown>)
+      : {};
+
+  // Decode PortalSettings chunk backups (ensures social graph & DMs hydrate even if Code.gs wasn't redeployed yet!)
+  const socialBackupByPartyKey = new Map<string, Record<string, unknown>>();
+  try {
+    const socialJson = readChunkedSetting(pulledSettingsObj, "PARTY_SOCIAL_CHUNK");
+    if (socialJson) {
+      const parsedSocial = JSON.parse(socialJson) as Record<string, Record<string, unknown>>;
+      for (const [pid, entry] of Object.entries(parsedSocial)) {
+        if (pid && entry && typeof entry === "object") {
+          socialBackupByPartyKey.set(normalizePoppoIdKey(pid), entry);
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed social chunk backup
+  }
+
+  const dmBackupRecords: PartyDirectMessage[] = [];
+  try {
+    const dmJson = readChunkedSetting(pulledSettingsObj, "PARTY_DM_CHUNK");
+    if (dmJson) {
+      const parsedDm = JSON.parse(dmJson) as Array<Record<string, unknown>>;
+      if (Array.isArray(parsedDm)) {
+        for (const row of parsedDm) {
+          const id = String(row.i || row.id || "").trim();
+          const conversationId = String(row.c || row.conversationId || "").trim();
+          const fromPartyId = String(row.f || row.fromPartyId || "").trim();
+          const toPartyId = String(row.t || row.toPartyId || "").trim();
+          const text = String(row.x ?? row.text ?? "");
+          const createdAtIso = String(row.d || row.createdAtIso || "").trim();
+          const read = row.r === 1 || row.read === true;
+          if (id && conversationId && fromPartyId && toPartyId) {
+            dmBackupRecords.push({
+              id,
+              conversationId,
+              fromPartyId,
+              toPartyId,
+              text,
+              createdAtIso: createdAtIso || new Date().toISOString(),
+              read,
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed DM chunk backup
+  }
+
+  try {
+    const rawDelIds = String(pulledSettingsObj.PARTY_DELETED_DM_IDS || "").trim();
+    if (rawDelIds.startsWith("[")) {
+      const parsedDel = JSON.parse(rawDelIds) as unknown[];
+      if (Array.isArray(parsedDel)) {
+        for (const idVal of parsedDel) {
+          const cleanDelId = String(idVal || "").trim();
+          if (cleanDelId) {
+            markAdminDeletionTombstone(db, "partyMessages", cleanDelId);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed deleted DM list
+  }
+
   if (Array.isArray(pulled.partyUsers)) {
     const partyData = getPartySlice(db);
     const baselines = snap.partyUserBaselines || {};
     const nowIso = new Date().toISOString();
     const pulledPartyKeys = new Set<string>();
+    const parseIdList = (raw: unknown): string[] => {
+      if (Array.isArray(raw)) {
+        return Array.from(new Set(raw.map((x) => String(x || "").trim()).filter(Boolean)));
+      }
+      return Array.from(
+        new Set(
+          String(raw || "")
+            .split(/[,\s]+/)
+            .map((x) => x.trim())
+            .filter(Boolean)
+        )
+      );
+    };
 
     for (const rawUser of pulled.partyUsers as Array<Record<string, unknown>>) {
       const partyId = String(rawUser.partyId || "").trim().slice(0, 24);
@@ -1950,6 +2207,7 @@ function applyPulledSheetState(
         (u) => normalizePoppoIdKey(u.partyId) === partyKey
       );
 
+      const backup = socialBackupByPartyKey.get(partyKey);
       const sheetNameRaw = String(rawUser.name ?? "").trim();
       const rawGender = String(rawUser.gender || "male").trim().toLowerCase();
       const sheetGender: PartyGender =
@@ -1960,20 +2218,69 @@ function applyPulledSheetState(
       const sheetBioRaw = String(rawUser.bio ?? "").trim().slice(0, 160);
       const sheetXpRaw = Number(rawUser.xp);
       const sheetWatchMins = Math.max(0, Math.round(Number(rawUser.watchMinutesTotal || 0) || 0));
+      const sheetLiveMins = Math.max(
+        0,
+        Math.round(
+          Number(
+            rawUser.liveMinutesTotal !== undefined
+              ? rawUser.liveMinutesTotal
+              : (backup?.lm ?? 0)
+          ) || 0
+        )
+      );
       const sheetShares = Math.max(0, Math.round(Number(rawUser.sharesCount || 0) || 0));
+      const sheetDailyShareKey = String(
+        rawUser.dailyShareDateKey !== undefined
+          ? rawUser.dailyShareDateKey
+          : (backup?.dsk ?? "")
+      )
+        .trim()
+        .slice(0, 16);
+      const sheetDailyShareCount = Math.max(
+        0,
+        Math.round(
+          Number(
+            rawUser.dailyShareCount !== undefined
+              ? rawUser.dailyShareCount
+              : (backup?.dsc ?? 0)
+          ) || 0
+        )
+      );
+      const sheetFrameId = sanitizePartyFrameId(
+        rawUser.equippedFrameId !== undefined ? rawUser.equippedFrameId : backup?.fr
+      );
+      const sheetEntryBadgeId = String(
+        rawUser.equippedEntryBadgeId !== undefined
+          ? rawUser.equippedEntryBadgeId
+          : (backup?.bg ?? "")
+      )
+        .trim()
+        .slice(0, 48);
+      const sheetPrivacyAccepted =
+        rawUser.privacyAccepted !== undefined
+          ? Boolean(rawUser.privacyAccepted)
+          : Boolean(backup?.pa === 1);
       const sheetBanRaw = String(rawUser.bannedUntilIso ?? "").trim();
       const sheetBanReasonRaw = String(rawUser.banReason ?? "").trim().slice(0, 160);
       const sheetMuteRaw = String(rawUser.globalCommentMutedUntilIso ?? "").trim();
       const sheetMuteReasonRaw = String(rawUser.globalMuteReason ?? "").trim().slice(0, 160);
-      const sheetBlacklistArr: string[] = Array.isArray(rawUser.blacklist)
-        ? (rawUser.blacklist as unknown[])
-            .map((x) => String(x || "").trim())
-            .filter(Boolean)
-        : String(rawUser.blacklist || "")
-            .split(/[,\s]+/)
-            .map((x) => x.trim())
-            .filter(Boolean);
+      const sheetBlacklistArr = parseIdList(rawUser.blacklist);
       const sheetBlacklistCsv = sheetBlacklistArr.join(", ");
+
+      // Use direct PartyUsers Sheet columns if Code.gs provides them; otherwise fall back to PortalSettings chunk backup
+      const hasDirectFollowCols =
+        rawUser.followers !== undefined || rawUser.following !== undefined;
+      const sheetFollowersArr = hasDirectFollowCols
+        ? parseIdList(rawUser.followers)
+        : parseIdList(backup?.fl);
+      const sheetFollowingArr = hasDirectFollowCols
+        ? parseIdList(rawUser.following)
+        : parseIdList(backup?.fg);
+      const sheetFollowersCsv = sheetFollowersArr.join(", ");
+      const sheetFollowingCsv = sheetFollowingArr.join(", ");
+      const backupNotifications = Array.isArray(backup?.nt)
+        ? (backup!.nt as PartyNotification[]).slice(0, 40)
+        : [];
 
       // Explicit deletion command from Google Sheet
       if (/^DELETE_USER$/i.test(sheetNameRaw)) {
@@ -2004,13 +2311,22 @@ function applyPulledSheetState(
           xp: xpVal,
           level: calculatePartyLevel(xpVal).level,
           watchMinutesTotal: sheetWatchMins,
+          liveMinutesTotal: sheetLiveMins,
           sharesCount: sheetShares,
+          ...(sheetDailyShareKey ? { dailyShareDateKey: sheetDailyShareKey } : {}),
+          ...(sheetDailyShareCount > 0 ? { dailyShareCount: sheetDailyShareCount } : {}),
+          ...(sheetFrameId ? { equippedFrameId: sheetFrameId } : {}),
+          ...(sheetEntryBadgeId ? { equippedEntryBadgeId: sheetEntryBadgeId } : {}),
+          privacyAccepted: sheetPrivacyAccepted,
           profileCompleted: Boolean(rawUser.profileCompleted),
           bannedUntilIso: parseSheetRestrictionCell(sheetBanRaw, ""),
           banReason: sheetBanReasonRaw,
           globalCommentMutedUntilIso: parseSheetRestrictionCell(sheetMuteRaw, ""),
           globalMuteReason: sheetMuteReasonRaw,
           blacklist: sheetBlacklistArr,
+          followers: sheetFollowersArr,
+          following: sheetFollowingArr,
+          notifications: backupNotifications,
           createdAtIso: String(rawUser.createdAtIso || "").trim() || nowIso,
           updatedAtIso: String(rawUser.updatedAtIso || "").trim() || nowIso,
           sheetSynced: true,
@@ -2038,8 +2354,30 @@ function applyPulledSheetState(
         existing.watchMinutesTotal = sheetWatchMins;
         userChanged = true;
       }
+      if (sheetLiveMins > (existing.liveMinutesTotal || 0)) {
+        existing.liveMinutesTotal = sheetLiveMins;
+        userChanged = true;
+      }
       if (sheetShares > (existing.sharesCount || 0)) {
         existing.sharesCount = sheetShares;
+        userChanged = true;
+      }
+      if (sheetDailyShareKey && sheetDailyShareKey === existing.dailyShareDateKey) {
+        if (sheetDailyShareCount > (existing.dailyShareCount || 0)) {
+          existing.dailyShareCount = sheetDailyShareCount;
+          userChanged = true;
+        }
+      } else if (sheetDailyShareKey && (!existing.dailyShareDateKey || sheetDailyShareKey > existing.dailyShareDateKey)) {
+        existing.dailyShareDateKey = sheetDailyShareKey;
+        existing.dailyShareCount = sheetDailyShareCount;
+        userChanged = true;
+      }
+      if (sheetPrivacyAccepted && !existing.privacyAccepted) {
+        existing.privacyAccepted = true;
+        userChanged = true;
+      }
+      if ((!existing.notifications || existing.notifications.length === 0) && backupNotifications.length > 0) {
+        existing.notifications = backupNotifications;
         userChanged = true;
       }
 
@@ -2047,6 +2385,8 @@ function applyPulledSheetState(
       // even when the user is actively earning watch XP or Admin did not touch Updated At ISO.
       const localDpLabel = encodePartyDpForSheet(existing.dp);
       const localBlacklistCsv = (existing.blacklist || []).join(", ");
+      const localFollowersCsv = (existing.followers || []).join(", ");
+      const localFollowingCsv = (existing.following || []).join(", ");
       const baseLevel = base
         ? (typeof base.level === "number" ? base.level : calculatePartyLevel(base.xp).level)
         : calculatePartyLevel(existing.xp).level;
@@ -2126,6 +2466,30 @@ function applyPulledSheetState(
           existing.bio = sheetBioRaw;
           userChanged = true;
         }
+      }
+
+      // Baggage (equippedFrameId & equippedEntryBadgeId) 3-way merge
+      const baseFrameId = base?.equippedFrameId || "";
+      if (
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && (sheetFrameId || "") !== baseFrameId && (!hasPendingLocalSync || (existing.equippedFrameId || "") === baseFrameId))) &&
+        (sheetFrameId || "") !== (existing.equippedFrameId || "")
+      ) {
+        if (sheetFrameId) existing.equippedFrameId = sheetFrameId;
+        else delete existing.equippedFrameId;
+        userChanged = true;
+      }
+      const baseBadgeId = base?.equippedEntryBadgeId || "";
+      if (
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && sheetEntryBadgeId !== baseBadgeId && (!hasPendingLocalSync || (existing.equippedEntryBadgeId || "") === baseBadgeId))) &&
+        sheetEntryBadgeId !== (existing.equippedEntryBadgeId || "")
+      ) {
+        if (sheetEntryBadgeId) existing.equippedEntryBadgeId = sheetEntryBadgeId;
+        else delete existing.equippedEntryBadgeId;
+        userChanged = true;
       }
 
       // XP & direct Level column edits: support editing EITHER XP or Level directly in Google Sheets!
@@ -2247,11 +2611,56 @@ function applyPulledSheetState(
         }
       }
 
+      // Followers & Following lists two-way restore + 3-way merge
+      const baseFollowersCsv = base?.followersCsv ?? "";
+      if (
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && base.followersCsv !== undefined && sheetFollowersCsv !== baseFollowersCsv && (!hasPendingLocalSync || localFollowersCsv === baseFollowersCsv))) &&
+        sheetFollowersCsv !== localFollowersCsv
+      ) {
+        if (sheetFollowersArr.length > 0 || (base && base.followersCsv !== undefined)) {
+          existing.followers = sheetFollowersArr;
+          userChanged = true;
+        }
+      }
+      const baseFollowingCsv = base?.followingCsv ?? "";
+      if (
+        ((isInitialSheetHydration && !base) ||
+          (sheetIsNewer && !hasPendingLocalSync) ||
+          (base && base.followingCsv !== undefined && sheetFollowingCsv !== baseFollowingCsv && (!hasPendingLocalSync || localFollowingCsv === baseFollowingCsv))) &&
+        sheetFollowingCsv !== localFollowingCsv
+      ) {
+        if (sheetFollowingArr.length > 0 || (base && base.followingCsv !== undefined)) {
+          existing.following = sheetFollowingArr;
+          userChanged = true;
+        }
+      }
+
       if (userChanged) {
         existing.level = calculatePartyLevel(existing.xp).level;
         existing.updatedAtIso = nowIso;
         changes++;
         partyChangedFromSheet = true;
+      }
+    }
+
+    // Reconcile follow graph symmetry on initial hydration if one side existed without the mirror edge
+    if (isInitialSheetHydration) {
+      const userByLower = new Map<string, PartyUserProfile>();
+      for (const u of partyData.users) {
+        userByLower.set(normalizePoppoIdKey(u.partyId), u);
+      }
+      for (const u of partyData.users) {
+        for (const targetId of u.following || []) {
+          const target = userByLower.get(normalizePoppoIdKey(targetId));
+          if (target && !isTombstoned(snap, "partyUsers", target.partyId)) {
+            const followers = Array.isArray(target.followers) ? target.followers : [];
+            if (!followers.some((fid) => normalizePoppoIdKey(fid) === normalizePoppoIdKey(u.partyId))) {
+              target.followers = [...followers, u.partyId];
+            }
+          }
+        }
       }
     }
 
@@ -2382,6 +2791,79 @@ function applyPulledSheetState(
     }
   }
 
+  // 10. PartyMessages (PM Inbox) — restore & merge from PartyMessages tab or PortalSettings chunk backup
+  const pulledPmSource: Array<Record<string, unknown>> | null = Array.isArray(pulled.partyMessages)
+    ? (pulled.partyMessages as Array<Record<string, unknown>>)
+    : dmBackupRecords.length > 0 || readChunkedSetting(pulledSettingsObj, "PARTY_DM_CHUNK") !== null
+      ? (dmBackupRecords as unknown as Array<Record<string, unknown>>)
+      : null;
+
+  if (pulledPmSource) {
+    const partyData = getPartySlice(db);
+    if (!Array.isArray(partyData.directMessages)) {
+      partyData.directMessages = [];
+    }
+    const existingById = new Map<string, PartyDirectMessage>();
+    for (const m of partyData.directMessages) {
+      existingById.set(m.id, m);
+    }
+    const pulledMsgIds = new Set<string>();
+    const previouslySyncedMsgIds = new Set(snap.partyMessageIds || []);
+
+    for (const rawMsg of pulledPmSource) {
+      const id = String(rawMsg.id || "").trim();
+      const conversationId = String(rawMsg.conversationId || "").trim();
+      const fromPartyId = String(rawMsg.fromPartyId || "").trim();
+      const toPartyId = String(rawMsg.toPartyId || "").trim();
+      const text = String(rawMsg.text || "");
+      const createdAtIso = String(rawMsg.createdAtIso || "").trim() || new Date().toISOString();
+      const read = Boolean(rawMsg.read);
+      if (!id || !conversationId || !fromPartyId || !toPartyId) continue;
+      if (isTombstoned(snap, "partyMessages", id)) continue;
+      pulledMsgIds.add(id);
+
+      const existing = existingById.get(id);
+      if (!existing) {
+        const added: PartyDirectMessage = {
+          id,
+          conversationId,
+          fromPartyId,
+          toPartyId,
+          text,
+          createdAtIso,
+          read,
+        };
+        partyData.directMessages.push(added);
+        existingById.set(id, added);
+        changes++;
+      } else if (read && !existing.read) {
+        existing.read = true;
+        changes++;
+      }
+    }
+
+    if (snap.initialized) {
+      const beforeDmLen = partyData.directMessages.length;
+      partyData.directMessages = partyData.directMessages.filter((m) => {
+        if (isTombstoned(snap, "partyMessages", m.id)) return false;
+        if (pulledMsgIds.has(m.id)) return true;
+        if (previouslySyncedMsgIds.has(m.id)) {
+          markAdminDeletionTombstone(db, "partyMessages", m.id);
+          return false;
+        }
+        return true;
+      });
+      if (partyData.directMessages.length !== beforeDmLen) {
+        changes += beforeDmLen - partyData.directMessages.length;
+      }
+    }
+
+    partyData.directMessages.sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso));
+    if (partyData.directMessages.length > 2500) {
+      partyData.directMessages = partyData.directMessages.slice(-2500);
+    }
+  }
+
   if (partyChangedFromSheet && reconcilePartyAfterSheetPullRef) {
     reconcilePartyAfterSheetPullRef(db);
   }
@@ -2460,6 +2942,8 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
         partyRooms: partyDataForPush.rooms.map((rm) =>
           serializePartyRoomForSheet(rm, partyDataForPush.users)
         ),
+        partyMessages: partyDataForPush.directMessages || [],
+        deletedPartyMessageIds: Object.keys(snapForPush.deletedTombstones.partyMessages || {}),
       });
 
       if (!pushRes.ok) {
@@ -2552,6 +3036,8 @@ async function runBidirectionalSheetSync(): Promise<{
         partyRooms: partyDataForSync.rooms.map((rm) =>
           serializePartyRoomForSheet(rm, partyDataForSync.users)
         ),
+        partyMessages: partyDataForSync.directMessages || [],
+        deletedPartyMessageIds: Object.keys(snapForSyncPush.deletedTombstones.partyMessages || {}),
       });
 
       if (!pushRes.ok) {
@@ -3359,16 +3845,39 @@ async function startServer(): Promise<void> {
   // Ensure initial DB exists on startup
   ensureDatabase();
 
+  let initialSheetHydrationPromise: Promise<void> | null = null;
+  async function ensureInitialSheetHydrated(): Promise<void> {
+    const db = ensureDatabase();
+    if (ensureSheetSyncSnapshot(db).initialized) return;
+    if (!getEffectiveSheetWebhookUrl(db)) return;
+    if (!initialSheetHydrationPromise) {
+      initialSheetHydrationPromise = runBidirectionalSheetSync()
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          initialSheetHydrationPromise = null;
+        });
+    }
+    await initialSheetHydrationPromise;
+  }
+
+  function markPartyMessageDeletedTombstone(db: StoredPortalDatabase, messageId: string): void {
+    markAdminDeletionTombstone(db, "partyMessages", messageId);
+  }
+
   // Register Live Party Room REST API + Real-Time WebSockets & Free WebRTC Signaling
   const partyRuntime = registerPartyRoomServer({
     app,
     httpServer,
     sessionSecret: PLAYER_SESSION_SECRET,
+    legacySessionSecret: LEGACY_PLAYER_SESSION_SECRET,
     ensureDatabase,
     saveDatabase,
     requireAdminAuth,
     buildAdminDashboardData,
     pushFullStateToSheetNow,
+    ensureInitialSheetHydrated,
+    markPartyMessageDeletedTombstone,
   });
   getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
   reconcilePartyAfterSheetPullRef = partyRuntime.reconcileLiveStateAfterSheetPull;
@@ -6635,13 +7144,8 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`TEAM UDAN Live Creator Studio running on http://0.0.0.0:${PORT}`);
 
-    // Start 24/7 Server-Side 20-Second Bidirectional Google Sheet Sync Loop (fast initial hydration)
-    setTimeout(() => {
-      const bootDb = ensureDatabase();
-      if (getEffectiveSheetWebhookUrl(bootDb)) {
-        void runBidirectionalSheetSync();
-      }
-    }, 800);
+    // Start 24/7 Server-Side 20-Second Bidirectional Google Sheet Sync Loop (immediate cold-start hydration)
+    void ensureInitialSheetHydrated();
 
     setInterval(() => {
       const tickDb = ensureDatabase();

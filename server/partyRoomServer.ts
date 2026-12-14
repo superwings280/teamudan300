@@ -43,11 +43,14 @@ interface PartyServerDeps {
   app: Express;
   httpServer: http.Server;
   sessionSecret: string;
+  legacySessionSecret?: string;
   ensureDatabase: () => StoredPortalDatabase;
   saveDatabase: (db: StoredPortalDatabase) => void;
   requireAdminAuth: (req: Request, res: Response, next: NextFunction) => void;
   buildAdminDashboardData: (db: StoredPortalDatabase) => AdminDashboardData;
   pushFullStateToSheetNow?: (db: StoredPortalDatabase) => Promise<unknown>;
+  ensureInitialSheetHydrated?: () => Promise<void>;
+  markPartyMessageDeletedTombstone?: (db: StoredPortalDatabase, messageId: string) => void;
 }
 
 const PARTY_COOKIE_NAME = "udan_party_session";
@@ -318,11 +321,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     app,
     httpServer,
     sessionSecret,
+    legacySessionSecret,
     ensureDatabase,
     saveDatabase,
     requireAdminAuth,
     buildAdminDashboardData,
     pushFullStateToSheetNow,
+    ensureInitialSheetHydrated,
+    markPartyMessageDeletedTombstone,
   } = deps;
 
   const liveRooms = new Map<string, LiveRoomRuntime>();
@@ -427,7 +433,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return { token: `${encoded}.${sig}`, sid };
   }
 
-  function verifyPartySessionToken(token: string): { sid: string; partyId: string } | null {
+  function verifyPartySessionToken(
+    token: string
+  ): { sid: string; partyId: string; isLegacySecret?: boolean } | null {
     const trimmed = String(token || "").trim();
     const dotIdx = trimmed.indexOf(".");
     if (dotIdx <= 0) return null;
@@ -435,9 +443,19 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const sig = trimmed.slice(dotIdx + 1);
     if (!encoded || sig.length !== 64) return null;
     const expected = crypto.createHmac("sha256", sessionSecret).update(encoded).digest("hex");
-    const a = Buffer.from(sig, "utf8");
-    const b = Buffer.from(expected, "utf8");
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const sigBuf = Buffer.from(sig, "utf8");
+    const primaryBuf = Buffer.from(expected, "utf8");
+    let matchedPrimary = sigBuf.length === primaryBuf.length && crypto.timingSafeEqual(sigBuf, primaryBuf);
+    let matchedLegacy = false;
+    if (!matchedPrimary && legacySessionSecret) {
+      const expectedLegacy = crypto
+        .createHmac("sha256", legacySessionSecret)
+        .update(encoded)
+        .digest("hex");
+      const legacyBuf = Buffer.from(expectedLegacy, "utf8");
+      matchedLegacy = sigBuf.length === legacyBuf.length && crypto.timingSafeEqual(sigBuf, legacyBuf);
+    }
+    if (!matchedPrimary && !matchedLegacy) return null;
     try {
       const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
         sid?: string;
@@ -448,7 +466,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return null;
       }
       if (revokedPartySessionIds.has(parsed.sid)) return null;
-      return { sid: parsed.sid, partyId: parsed.partyId };
+      return { sid: parsed.sid, partyId: parsed.partyId, isLegacySecret: matchedLegacy };
     } catch {
       return null;
     }
@@ -475,7 +493,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   function resolvePartyAuth(
     req: Request,
     db: StoredPortalDatabase
-  ): { user: PartyUserProfile; sid: string; token: string } | null {
+  ): { user: PartyUserProfile; sid: string; token: string; isLegacySecret?: boolean } | null {
     let token = extractBearer(req);
     if (!token) {
       const cookies = parseCookies(req.headers.cookie);
@@ -491,7 +509,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       (u) => u.partyId.toLowerCase() === verified.partyId.toLowerCase()
     );
     if (!user) return null;
-    return { user, sid: verified.sid, token };
+    return { user, sid: verified.sid, token, isLegacySecret: verified.isLegacySecret };
   }
 
   function isBlacklistedEitherWay(
@@ -1025,6 +1043,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
 
       const verified = await verifyFirebaseGoogleIdToken(idToken);
+      if (ensureInitialSheetHydrated) {
+        await ensureInitialSheetHydrated();
+      }
       const db = ensureDatabase();
       const partyData = getPartySlice(db);
 
@@ -1111,9 +1132,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
   });
 
-  app.get("/api/party/me", (req, res) => {
-    const db = ensureDatabase();
-    const auth = resolvePartyAuth(req, db);
+  app.get("/api/party/me", async (req, res) => {
+    let db = ensureDatabase();
+    let auth = resolvePartyAuth(req, db);
+    if (!auth && ensureInitialSheetHydrated && !db.sheetSyncSnapshot?.initialized) {
+      await ensureInitialSheetHydrated();
+      db = ensureDatabase();
+      auth = resolvePartyAuth(req, db);
+    }
     if (!auth) {
       res.json({
         success: true,
@@ -1122,6 +1148,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         blacklistedUsers: [],
       });
       return;
+    }
+    // Seamlessly upgrade legacy-secret tokens to the permanent deterministic secret so updates never log users out
+    let sessionTokenOut = auth.token;
+    if (auth.isLegacySecret) {
+      const upgraded = signPartySessionToken(auth.user.partyId);
+      sessionTokenOut = upgraded.token;
+      setPartyCookie(req, res, sessionTokenOut);
     }
     const partyData = getPartySlice(db);
     auth.user.level = calculatePartyLevel(auth.user.xp).level;
@@ -1132,7 +1165,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     res.json({
       success: true,
-      sessionToken: auth.token,
+      sessionToken: sessionTokenOut,
       profile: auth.user,
       rooms: listVisibleRoomsForUser(db, auth.user),
       blacklistedUsers,
@@ -1293,7 +1326,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     user.level = myLevel;
     user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
     saveDatabase(db);
+    schedulePartySheetPush(false);
 
     const currentRoom = findLiveRoomOfUser(user.partyId);
     if (currentRoom) {
@@ -1529,7 +1564,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const nowIso = new Date().toISOString();
     actor.updatedAtIso = nowIso;
     target.updatedAtIso = nowIso;
+    actor.sheetSynced = false;
+    target.sheetSynced = false;
     saveDatabase(db);
+    schedulePartySheetPush(false);
 
     const targetFollowsActor =
       Array.isArray(target.following) && target.following.includes(actor.partyId);
@@ -1593,7 +1631,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
     }
     auth.user.notifications = list;
+    auth.user.sheetSynced = false;
     saveDatabase(db);
+    schedulePartySheetPush(false);
     res.json({
       success: true,
       notifications: list.slice(0, 40),
@@ -1613,7 +1653,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const list = Array.isArray(auth.user.notifications) ? auth.user.notifications : [];
     const nextList = singleId ? list.filter((item) => item.id !== singleId) : [];
     auth.user.notifications = nextList;
+    auth.user.sheetSynced = false;
     saveDatabase(db);
+    schedulePartySheetPush(false);
     res.json({
       success: true,
       notifications: nextList.slice(0, 40),
@@ -1742,6 +1784,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     if (changed) {
       saveDatabase(db);
+      schedulePartySheetPush(false);
     }
 
     res.json({
@@ -1816,6 +1859,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       partyData.directMessages = partyData.directMessages.slice(-2500);
     }
     saveDatabase(db);
+    schedulePartySheetPush(false);
 
     const senderCard = buildPublicUserCard(actor, target);
     const targetCard = buildPublicUserCard(target, actor);
@@ -1854,14 +1898,113 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
     const partyData = getPartySlice(db);
     const convId = buildDmConversationId(auth.user.partyId, partnerPid);
-    partyData.directMessages = (partyData.directMessages || []).filter(
-      (m) => m.conversationId !== convId
-    );
+    const removedIds: string[] = [];
+    partyData.directMessages = (partyData.directMessages || []).filter((m) => {
+      if (m.conversationId === convId) {
+        removedIds.push(m.id);
+        return false;
+      }
+      return true;
+    });
+    if (markPartyMessageDeletedTombstone) {
+      for (const id of removedIds) {
+        markPartyMessageDeletedTombstone(db, id);
+      }
+    }
     saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    const actorUnread = countUnreadDmsForUser(partyData, auth.user.partyId);
+    const partnerUnread = countUnreadDmsForUser(partyData, partnerPid);
+    sendToPartyUser(auth.user.partyId, {
+      type: "dm_cleared",
+      conversationId: convId,
+      partnerPartyId: partnerPid,
+      totalUnread: actorUnread,
+    });
+    sendToPartyUser(partnerPid, {
+      type: "dm_cleared",
+      conversationId: convId,
+      partnerPartyId: auth.user.partyId,
+      totalUnread: partnerUnread,
+    });
+
     res.json({
       success: true,
-      totalUnread: countUnreadDmsForUser(partyData, auth.user.partyId),
+      totalUnread: actorUnread,
       message: "Private chat cleared.",
+    });
+  });
+
+  app.post("/api/party/dm/delete-message", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const body = (req.body || {}) as { messageId?: string; partnerPartyId?: string };
+    const messageId = String(body.messageId || "").trim();
+    if (!messageId) {
+      res.status(400).json({ success: false, message: "Message ID is required." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const allMsgs = partyData.directMessages || [];
+    const meLower = auth.user.partyId.toLowerCase();
+    const targetMsg = allMsgs.find(
+      (m) =>
+        m.id === messageId &&
+        (m.fromPartyId.toLowerCase() === meLower || m.toPartyId.toLowerCase() === meLower)
+    );
+    if (!targetMsg) {
+      res.status(404).json({ success: false, message: "Message not found." });
+      return;
+    }
+
+    partyData.directMessages = allMsgs.filter((m) => m.id !== messageId);
+    if (markPartyMessageDeletedTombstone) {
+      markPartyMessageDeletedTombstone(db, messageId);
+    }
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    const remainingInConv = partyData.directMessages.filter(
+      (m) => m.conversationId === targetMsg.conversationId
+    );
+    const nextLastMessage =
+      remainingInConv.length > 0 ? remainingInConv[remainingInConv.length - 1] : null;
+    const otherPartyId =
+      targetMsg.fromPartyId.toLowerCase() === meLower
+        ? targetMsg.toPartyId
+        : targetMsg.fromPartyId;
+    const actorUnread = countUnreadDmsForUser(partyData, auth.user.partyId);
+    const partnerUnread = countUnreadDmsForUser(partyData, otherPartyId);
+
+    sendToPartyUser(auth.user.partyId, {
+      type: "dm_message_deleted",
+      messageId,
+      conversationId: targetMsg.conversationId,
+      partnerPartyId: otherPartyId,
+      nextLastMessage,
+      totalUnread: actorUnread,
+    });
+    sendToPartyUser(otherPartyId, {
+      type: "dm_message_deleted",
+      messageId,
+      conversationId: targetMsg.conversationId,
+      partnerPartyId: auth.user.partyId,
+      nextLastMessage,
+      totalUnread: partnerUnread,
+    });
+
+    res.json({
+      success: true,
+      messageId,
+      conversationId: targetMsg.conversationId,
+      nextLastMessage,
+      totalUnread: actorUnread,
+      message: "Message deleted.",
     });
   });
 
@@ -2505,7 +2648,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
     }
 
-    ws.on("message", (raw) => {
+    ws.on("message", async (raw) => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(raw)) as Record<string, unknown>;
@@ -2513,8 +2656,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return;
       }
       const type = String(msg.type || "");
-      const db = ensureDatabase();
-      const partyData = getPartySlice(db);
+      let db = ensureDatabase();
+      let partyData = getPartySlice(db);
 
       if (type === "ping") {
         sendWs(ws, { type: "pong" });
@@ -2528,9 +2671,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           sendWs(ws, { type: "auth_error", message: "Session expired. Please sign in with Google." });
           return;
         }
-        const user = partyData.users.find(
+        let user = partyData.users.find(
           (u) => u.partyId.toLowerCase() === verified.partyId.toLowerCase()
         );
+        if (!user && ensureInitialSheetHydrated && !db.sheetSyncSnapshot?.initialized) {
+          await ensureInitialSheetHydrated();
+          db = ensureDatabase();
+          partyData = getPartySlice(db);
+          user = partyData.users.find(
+            (u) => u.partyId.toLowerCase() === verified.partyId.toLowerCase()
+          );
+        }
         if (!user) {
           sendWs(ws, { type: "auth_error", message: "User profile not found." });
           return;

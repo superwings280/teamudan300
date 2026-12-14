@@ -195,6 +195,7 @@ export interface SheetSyncTombstones {
   archive?: Record<string, number>;
   partyUsers?: Record<string, number>;
   partyRooms?: Record<string, number>;
+  partyMessages?: Record<string, number>;
 }
 
 export interface SheetPartyUserSyncBaseline {
@@ -211,6 +212,12 @@ export interface SheetPartyUserSyncBaseline {
   globalCommentMutedUntilIso: string;
   globalMuteReason: string;
   blacklistCsv: string;
+  followersCsv?: string;
+  followingCsv?: string;
+  liveMinutesTotal?: number;
+  equippedFrameId?: string;
+  equippedEntryBadgeId?: string;
+  privacyAccepted?: boolean;
 }
 
 export interface SheetPartyRoomSyncBaseline {
@@ -233,6 +240,7 @@ export interface SheetSyncSnapshot {
   archiveIds: string[];
   partyUserIds?: string[];
   partyRoomIds?: string[];
+  partyMessageIds?: string[];
   nocRequestBaselines: Record<
     string,
     { status: string; admin_note: string; certificate_no: string }

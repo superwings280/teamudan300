@@ -348,6 +348,28 @@ export async function clearPartyDmConversation(
   );
 }
 
+export async function deletePartyDmMessage(
+  messageId: string,
+  partnerPartyId?: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  messageId: string;
+  conversationId: string;
+  nextLastMessage: PartyDirectMessage | null;
+  totalUnread: number;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/dm/delete-message",
+    {
+      method: "POST",
+      body: JSON.stringify({ messageId, partnerPartyId }),
+    },
+    token
+  );
+}
+
 export async function claimPartyWatchXp(
   roomId: string,
   token?: string

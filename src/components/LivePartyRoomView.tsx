@@ -70,6 +70,7 @@ import {
 import { compressDpImageFile } from "../lib/dpImage";
 import {
   FirebaseUnauthorizedDomainError,
+  getSavedFirebaseIdToken,
   signInWithGooglePopup,
   signOutFirebaseGoogle,
 } from "../lib/firebase";
@@ -82,6 +83,7 @@ import {
   clearPartyNotifications,
   closePartyRoomApi,
   createPartyRoom,
+  deletePartyDmMessage,
   equipPartyBaggage,
   fetchPartyConnections,
   fetchPartyDmMessages,
@@ -327,6 +329,7 @@ export function LivePartyRoomView({
   const activeRoomIdRef = useRef<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const autoJoinedInitialRef = useRef(false);
+  const manualLogoutRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
@@ -428,6 +431,7 @@ export function LivePartyRoomView({
   const [dmMessages, setDmMessages] = useState<PartyDirectMessage[]>([]);
   const [dmLoadingMessages, setDmLoadingMessages] = useState(false);
   const [dmSending, setDmSending] = useState(false);
+  const [deletingDmId, setDeletingDmId] = useState<string | null>(null);
 
   const [pinPromptRoom, setPinPromptRoom] = useState<{ roomId: string; title: string } | null>(null);
   const [pinInput, setPinInput] = useState("");
@@ -759,13 +763,14 @@ export function LivePartyRoomView({
     }
   }, []);
 
-  // Load saved session & active rooms on mount
+  // Load saved session & active rooms on mount (with silent Firebase auto-restore across deployments)
   const loadLobbyState = useCallback(async () => {
     try {
       const res = await fetchPartyMe(tokenRef.current || undefined);
       setRooms(res.rooms || []);
       setBlacklistedUsers(res.blacklistedUsers || []);
       if (res.profile) {
+        manualLogoutRef.current = false;
         setProfile(res.profile);
         if (res.sessionToken) updateToken(res.sessionToken);
         syncProfileForm(res.profile);
@@ -775,6 +780,31 @@ export function LivePartyRoomView({
         void refreshNotifications();
         void refreshDmThreads();
       } else {
+        if (!manualLogoutRef.current) {
+          const fbIdToken = await getSavedFirebaseIdToken(false);
+          if (fbIdToken) {
+            try {
+              const restored = await authPartyWithGoogle(fbIdToken, true);
+              if (restored.profile) {
+                updateToken(restored.sessionToken);
+                setProfile(restored.profile);
+                setRooms(restored.rooms || []);
+                syncProfileForm(restored.profile);
+                if (
+                  !restored.profile.profileCompleted &&
+                  !isTimeRestrictionActive(restored.profile.bannedUntilIso)
+                ) {
+                  setShowProfileModal(true);
+                }
+                void refreshNotifications();
+                void refreshDmThreads();
+                return;
+              }
+            } catch {
+              // Fall through to signed-out state if silent Google token restore fails
+            }
+          }
+        }
         setProfile(null);
         setNotifications([]);
         setUnreadNotifCount(0);
@@ -865,6 +895,11 @@ export function LivePartyRoomView({
               ws.send(JSON.stringify(item));
             }
           }
+          return;
+        }
+
+        if (type === "auth_error") {
+          void loadLobbyStateRef.current();
           return;
         }
 
@@ -1083,6 +1118,55 @@ export function LivePartyRoomView({
           return;
         }
 
+        if (type === "dm_message_deleted") {
+          const messageId = String(msg.messageId || "");
+          const partnerPartyId = String(msg.partnerPartyId || "").toLowerCase();
+          const conversationId = String(msg.conversationId || "");
+          const nextLastMessage =
+            (msg.nextLastMessage as PartyDirectMessage | null | undefined) ?? null;
+          if (messageId) {
+            setDmMessages((prev) => prev.filter((x) => x.id !== messageId));
+          }
+          setDmThreads((prev) => {
+            if (!nextLastMessage) {
+              return prev.filter(
+                (t) =>
+                  t.conversationId !== conversationId &&
+                  t.partner.partyId.toLowerCase() !== partnerPartyId
+              );
+            }
+            return prev.map((t) =>
+              t.conversationId === conversationId ||
+              t.partner.partyId.toLowerCase() === partnerPartyId
+                ? { ...t, lastMessage: nextLastMessage }
+                : t
+            );
+          });
+          if (typeof msg.totalUnread === "number") {
+            setDmTotalUnread(msg.totalUnread);
+          }
+          return;
+        }
+
+        if (type === "dm_cleared") {
+          const partnerPartyId = String(msg.partnerPartyId || "").toLowerCase();
+          const conversationId = String(msg.conversationId || "");
+          if (dmActivePartnerRef.current?.partyId.toLowerCase() === partnerPartyId) {
+            setDmMessages([]);
+          }
+          setDmThreads((prev) =>
+            prev.filter(
+              (t) =>
+                t.conversationId !== conversationId &&
+                t.partner.partyId.toLowerCase() !== partnerPartyId
+            )
+          );
+          if (typeof msg.totalUnread === "number") {
+            setDmTotalUnread(msg.totalUnread);
+          }
+          return;
+        }
+
         if (type === "seat_invite_received") {
           const invite = msg.invite as PartySeatInvite | undefined;
           if (invite) {
@@ -1275,6 +1359,7 @@ export function LivePartyRoomView({
       onToast("Please accept the Privacy Policy, Terms & Copyright before continuing.");
       return;
     }
+    manualLogoutRef.current = false;
     setSigningIn(true);
     setAuthDomainError(null);
     try {
@@ -1320,6 +1405,7 @@ export function LivePartyRoomView({
   };
 
   const handleLogout = async () => {
+    manualLogoutRef.current = true;
     setInRoomSlotMode("closed");
     setSeatReactions({});
     if (activeRoom) {
@@ -1344,6 +1430,10 @@ export function LivePartyRoomView({
     setBlacklistedUsers([]);
     setNotifications([]);
     setUnreadNotifCount(0);
+    setDmThreads([]);
+    setDmMessages([]);
+    setDmActivePartner(null);
+    setDmTotalUnread(0);
     onToast("Signed out of Live Party Room.");
   };
 
@@ -2005,7 +2095,9 @@ export function LivePartyRoomView({
   const handleClearPm = useCallback(async (partnerPartyId: string) => {
     try {
       const res = await clearPartyDmConversation(partnerPartyId, tokenRef.current || undefined);
-      setDmMessages([]);
+      if (dmActivePartnerRef.current?.partyId.toLowerCase() === partnerPartyId.toLowerCase()) {
+        setDmMessages([]);
+      }
       setDmTotalUnread(res.totalUnread || 0);
       setDmThreads((prev) =>
         prev.filter((t) => t.partner.partyId.toLowerCase() !== partnerPartyId.toLowerCase())
@@ -2015,6 +2107,43 @@ export function LivePartyRoomView({
       onToastRef.current(err instanceof Error ? err.message : "Could not clear chat");
     }
   }, []);
+
+  const handleDeleteSinglePm = useCallback(
+    async (messageId: string, partnerPartyId: string) => {
+      if (deletingDmId) return;
+      setDeletingDmId(messageId);
+      try {
+        const res = await deletePartyDmMessage(
+          messageId,
+          partnerPartyId,
+          tokenRef.current || undefined
+        );
+        setDmMessages((prev) => prev.filter((m) => m.id !== messageId));
+        setDmTotalUnread(res.totalUnread || 0);
+        setDmThreads((prev) => {
+          if (!res.nextLastMessage) {
+            return prev.filter(
+              (t) =>
+                t.conversationId !== res.conversationId &&
+                t.partner.partyId.toLowerCase() !== partnerPartyId.toLowerCase()
+            );
+          }
+          return prev.map((t) =>
+            t.conversationId === res.conversationId ||
+            t.partner.partyId.toLowerCase() === partnerPartyId.toLowerCase()
+              ? { ...t, lastMessage: res.nextLastMessage! }
+              : t
+          );
+        });
+        onToastRef.current("Message deleted.");
+      } catch (err) {
+        onToastRef.current(err instanceof Error ? err.message : "Could not delete message");
+      } finally {
+        setDeletingDmId(null);
+      }
+    },
+    [deletingDmId]
+  );
 
   const unseatedViewers = useMemo(() => {
     if (!activeRoom) return [];
@@ -7104,10 +7233,12 @@ export function LivePartyRoomView({
             messages={dmMessages}
             loadingMessages={dmLoadingMessages}
             sending={dmSending}
+            deletingMessageId={deletingDmId}
             onSelectPartner={(pid) => void handleOpenPmWithUser(pid)}
             onBackToInbox={() => setDmActivePartner(null)}
             onSendMessage={handleSendPm}
             onClearConversation={(pid) => void handleClearPm(pid)}
+            onDeleteMessage={(msgId, partnerPid) => void handleDeleteSinglePm(msgId, partnerPid)}
             onInspectUser={(pid) => {
               setShowPmModal(false);
               void handleInspectUser(pid);

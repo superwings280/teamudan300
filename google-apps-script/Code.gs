@@ -45,6 +45,7 @@ var SLOT_REDEMPTIONS_SHEET_NAME = "SlotRedemptions";
 var FEEDBACK_SHEET_NAME = "CreatorFeedback";
 var PARTY_USERS_SHEET_NAME = "PartyUsers";
 var PARTY_ROOMS_SHEET_NAME = "PartyRooms";
+var PARTY_MESSAGES_SHEET_NAME = "PartyMessages";
 
 var SETTINGS_HEADERS = ["Key", "Value", "Updated At ISO"];
 
@@ -166,7 +167,15 @@ var PARTY_USERS_HEADERS = [
   "Mute Reason",
   "Blacklist IDs",
   "Created At ISO",
-  "Updated At ISO"
+  "Updated At ISO",
+  "Followers IDs",
+  "Following IDs",
+  "Live Mins",
+  "Daily Share Key",
+  "Daily Share Count",
+  "Equipped Frame",
+  "Equipped Badge",
+  "Privacy Accepted"
 ];
 
 var PARTY_ROOMS_HEADERS = [
@@ -183,6 +192,16 @@ var PARTY_ROOMS_HEADERS = [
   "Updated At ISO"
 ];
 
+var PARTY_MESSAGES_HEADERS = [
+  "Message ID",
+  "Conversation ID",
+  "From Party ID",
+  "To Party ID",
+  "Text",
+  "Created At ISO",
+  "Read"
+];
+
 function setupAllTeamUdanSheets() {
   var s0 = getOrCreateSettingsSheet_();
   var s1 = getOrCreateNocPolicySheet_();
@@ -194,6 +213,7 @@ function setupAllTeamUdanSheets() {
   var s7 = getOrCreateFeedbackSheet_();
   var s8 = getOrCreatePartyUsersSheet_();
   var s9 = getOrCreatePartyRoomsSheet_();
+  var s10 = getOrCreatePartyMessagesSheet_();
   return {
     success: true,
     sheets: [
@@ -206,7 +226,8 @@ function setupAllTeamUdanSheets() {
       s6.getName(),
       s7.getName(),
       s8.getName(),
-      s9.getName()
+      s9.getName(),
+      s10.getName()
     ]
   };
 }
@@ -315,6 +336,18 @@ function getOrCreatePartyRoomsSheet_() {
       .setFontWeight("bold")
       .setBackground("#F3E8FF")
       .setFontColor("#581C87");
+  }
+  return sheet;
+}
+
+function getOrCreatePartyMessagesSheet_() {
+  var sheet = getOrCreateSheet_(PARTY_MESSAGES_SHEET_NAME, PARTY_MESSAGES_HEADERS, "#FCE7F3", "#831843");
+  if (sheet.getLastRow() >= 1 && sheet.getLastColumn() < PARTY_MESSAGES_HEADERS.length) {
+    sheet.getRange(1, 1, 1, PARTY_MESSAGES_HEADERS.length)
+      .setValues([PARTY_MESSAGES_HEADERS])
+      .setFontWeight("bold")
+      .setBackground("#FCE7F3")
+      .setFontColor("#831843");
   }
   return sheet;
 }
@@ -574,7 +607,7 @@ function readFullState_() {
     });
   }
 
-  // 9. PartyUsers (Live Party Room Google accounts, unique Team Party ID, moderation & XP)
+  // 9. PartyUsers (Live Party Room Google accounts, unique Team Party ID, moderation, social follow graph & baggage)
   var puRows = getOrCreatePartyUsersSheet_().getDataRange().getValues();
   var partyUsers = [];
   for (var pu = 1; pu < puRows.length; pu++) {
@@ -584,6 +617,14 @@ function readFullState_() {
     var rawBl = String(pru[19] || "").trim();
     var blArr = rawBl
       ? rawBl.split(/[,\s]+/).map(function (x) { return String(x || "").trim(); }).filter(function (x) { return x.length > 0; })
+      : [];
+    var rawFollowers = String(pru[22] || "").trim();
+    var followersArr = rawFollowers
+      ? rawFollowers.split(/[,\s]+/).map(function (x) { return String(x || "").trim(); }).filter(function (x) { return x.length > 0; })
+      : [];
+    var rawFollowing = String(pru[23] || "").trim();
+    var followingArr = rawFollowing
+      ? rawFollowing.split(/[,\s]+/).map(function (x) { return String(x || "").trim(); }).filter(function (x) { return x.length > 0; })
       : [];
     partyUsers.push({
       partyId: String(pru[0] || "").trim(),
@@ -606,7 +647,15 @@ function readFullState_() {
       globalMuteReason: String(pru[18] || "").trim(),
       blacklist: blArr,
       createdAtIso: pru[20] instanceof Date ? pru[20].toISOString() : String(pru[20] || "").trim(),
-      updatedAtIso: pru[21] instanceof Date ? pru[21].toISOString() : String(pru[21] || "").trim()
+      updatedAtIso: pru[21] instanceof Date ? pru[21].toISOString() : String(pru[21] || "").trim(),
+      followers: followersArr,
+      following: followingArr,
+      liveMinutesTotal: Number(pru[24] || 0),
+      dailyShareDateKey: normalizeIstDateCell_(pru[25], ""),
+      dailyShareCount: Number(pru[26] || 0),
+      equippedFrameId: String(pru[27] || "").trim(),
+      equippedEntryBadgeId: String(pru[28] || "").trim(),
+      privacyAccepted: String(pru[29] || "NO").toUpperCase() === "YES"
     });
   }
 
@@ -638,6 +687,23 @@ function readFullState_() {
     });
   }
 
+  // 11. PartyMessages (Persistent Direct Private Messages / Inbox)
+  var pmRows = getOrCreatePartyMessagesSheet_().getDataRange().getValues();
+  var partyMessages = [];
+  for (var pmi = 1; pmi < pmRows.length; pmi++) {
+    var pmr = pmRows[pmi];
+    if (!pmr[0]) continue;
+    partyMessages.push({
+      id: String(pmr[0] || "").trim(),
+      conversationId: String(pmr[1] || "").trim(),
+      fromPartyId: String(pmr[2] || "").trim(),
+      toPartyId: String(pmr[3] || "").trim(),
+      text: String(pmr[4] || ""),
+      createdAtIso: pmr[5] instanceof Date ? pmr[5].toISOString() : String(pmr[5] || "").trim(),
+      read: String(pmr[6] || "NO").toUpperCase() === "YES"
+    });
+  }
+
   return {
     success: true,
     istDayKey: todayIst,
@@ -651,7 +717,8 @@ function readFullState_() {
     redemptions: redemptions,
     feedback: feedback,
     partyUsers: partyUsers,
-    partyRooms: partyRooms
+    partyRooms: partyRooms,
+    partyMessages: partyMessages
   };
 }
 
@@ -1002,6 +1069,8 @@ function doPost(e) {
           var uDp = String(u.dp || "");
           if (uDp.indexOf("data:image/") === 0 && uDp.length > 45000) uDp = "Custom Uploaded DP";
           var blStr = Array.isArray(u.blacklist) ? u.blacklist.join(", ") : String(u.blacklist || "");
+          var flwStr = Array.isArray(u.followers) ? u.followers.join(", ") : String(u.followers || "");
+          var flgStr = Array.isArray(u.following) ? u.following.join(", ") : String(u.following || "");
           puWriteRows.push([
             safeSheetCell_(uId),
             safeSheetCell_(u.googleUid || ""),
@@ -1024,7 +1093,15 @@ function doPost(e) {
             safeSheetCell_(u.globalMuteReason || ""),
             safeSheetCell_(blStr),
             safeSheetCell_(u.createdAtIso || ""),
-            safeSheetCell_(u.updatedAtIso || "")
+            safeSheetCell_(u.updatedAtIso || ""),
+            safeSheetCell_(flwStr),
+            safeSheetCell_(flgStr),
+            Number(u.liveMinutesTotal || 0),
+            safeSheetCell_(u.dailyShareDateKey || ""),
+            Number(u.dailyShareCount || 0),
+            safeSheetCell_(u.equippedFrameId || ""),
+            safeSheetCell_(u.equippedEntryBadgeId || ""),
+            u.privacyAccepted ? "YES" : "NO"
           ]);
         }
         // Preserve any permanent Sheet PartyUser missing from a stale instance push unless explicitly deleted
@@ -1055,10 +1132,18 @@ function doPost(e) {
             safeSheetCell_(origU[18] || ""),
             safeSheetCell_(origU[19] || ""),
             safeSheetCell_(origU[20] instanceof Date ? origU[20].toISOString() : String(origU[20] || "")),
-            safeSheetCell_(origU[21] instanceof Date ? origU[21].toISOString() : String(origU[21] || ""))
+            safeSheetCell_(origU[21] instanceof Date ? origU[21].toISOString() : String(origU[21] || "")),
+            safeSheetCell_(origU[22] || ""),
+            safeSheetCell_(origU[23] || ""),
+            Number(origU[24] || 0),
+            safeSheetCell_(normalizeIstDateCell_(origU[25], "")),
+            Number(origU[26] || 0),
+            safeSheetCell_(origU[27] || ""),
+            safeSheetCell_(origU[28] || ""),
+            safeSheetCell_(origU[29] || "NO")
           ]);
         }
-        replaceSheetRows_(puSheetSync, PARTY_USERS_HEADERS, puWriteRows, [1, 2, 6, 16, 18, 21, 22]);
+        replaceSheetRows_(puSheetSync, PARTY_USERS_HEADERS, puWriteRows, [1, 2, 6, 16, 18, 21, 22, 26]);
       }
 
       // 10. PartyRooms
@@ -1087,6 +1172,54 @@ function doPost(e) {
           ]);
         }
         replaceSheetRows_(getOrCreatePartyRoomsSheet_(), PARTY_ROOMS_HEADERS, prmWriteRows, [1, 4]);
+      }
+
+      // 11. PartyMessages (merge-safe PM Inbox unless explicitly deleted)
+      if (Array.isArray(payload.partyMessages)) {
+        var pmSheetSync = getOrCreatePartyMessagesSheet_();
+        var existingPmData = pmSheetSync.getDataRange().getValues();
+        var deletedPmMap = {};
+        if (Array.isArray(payload.deletedPartyMessageIds)) {
+          for (var dmi = 0; dmi < payload.deletedPartyMessageIds.length; dmi++) {
+            var dmk = String(payload.deletedPartyMessageIds[dmi] || "").trim();
+            if (dmk) deletedPmMap[dmk] = true;
+          }
+        }
+        var seenPmIds = {};
+        var pmWriteRows = [];
+        for (var pmiIdx = 0; pmiIdx < payload.partyMessages.length; pmiIdx++) {
+          var pmObj = payload.partyMessages[pmiIdx];
+          var pmId = String(pmObj.id || "").trim();
+          if (!pmId || deletedPmMap[pmId]) continue;
+          seenPmIds[pmId] = true;
+          pmWriteRows.push([
+            safeSheetCell_(pmId),
+            safeSheetCell_(pmObj.conversationId || ""),
+            safeSheetCell_(pmObj.fromPartyId || ""),
+            safeSheetCell_(pmObj.toPartyId || ""),
+            safeSheetCell_(pmObj.text || ""),
+            safeSheetCell_(pmObj.createdAtIso || nowIso),
+            pmObj.read ? "YES" : "NO"
+          ]);
+        }
+        for (var epm = 1; epm < existingPmData.length; epm++) {
+          var exPm = existingPmData[epm];
+          var exPmId = String(exPm[0] || "").trim();
+          if (!exPmId || seenPmIds[exPmId] || deletedPmMap[exPmId]) continue;
+          pmWriteRows.push([
+            safeSheetCell_(exPmId),
+            safeSheetCell_(exPm[1] || ""),
+            safeSheetCell_(exPm[2] || ""),
+            safeSheetCell_(exPm[3] || ""),
+            safeSheetCell_(exPm[4] || ""),
+            safeSheetCell_(exPm[5] instanceof Date ? exPm[5].toISOString() : String(exPm[5] || "")),
+            safeSheetCell_(exPm[6] || "NO")
+          ]);
+        }
+        if (pmWriteRows.length > 2500) {
+          pmWriteRows = pmWriteRows.slice(pmWriteRows.length - 2500);
+        }
+        replaceSheetRows_(pmSheetSync, PARTY_MESSAGES_HEADERS, pmWriteRows, [1, 2, 3, 4, 6]);
       }
 
       return jsonOut_({
@@ -1349,6 +1482,7 @@ function doPost(e) {
       else if (targetTable === "archive") delSheet = getOrCreateSlotDailyTop3Sheet_();
       else if (targetTable === "partyUsers") delSheet = getOrCreatePartyUsersSheet_();
       else if (targetTable === "partyRooms") delSheet = getOrCreatePartyRoomsSheet_();
+      else if (targetTable === "partyMessages") delSheet = getOrCreatePartyMessagesSheet_();
 
       if (!delSheet) return jsonOut_({ success: false, message: "Unsupported delete table" });
 
