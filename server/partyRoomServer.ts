@@ -55,6 +55,7 @@ interface PartyServerDeps {
   broadcastPortalUpdate?: (db: StoredPortalDatabase) => void;
   ensureInitialSheetHydrated?: () => Promise<void>;
   markPartyMessageDeletedTombstone?: (db: StoredPortalDatabase, messageId: string) => void;
+  isPartyMessageTombstoned?: (db: StoredPortalDatabase, messageId: string) => boolean;
   markSystemMessageDeletedTombstone?: (db: StoredPortalDatabase, sysId: string) => void;
   markReportDeletedTombstone?: (db: StoredPortalDatabase, reportId: string) => void;
   markPartyRoomClosedState?: (
@@ -404,6 +405,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     broadcastPortalUpdate,
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
+    isPartyMessageTombstoned,
     markSystemMessageDeletedTombstone,
     markReportDeletedTombstone,
     markPartyRoomClosedState,
@@ -2055,12 +2057,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const convId = buildDmConversationId(me.partyId, partner.partyId);
     const meLower = me.partyId.toLowerCase();
     let changed = false;
+    const readMessageIds: string[] = [];
     const messages = (partyData.directMessages || [])
       .filter((m) => m.conversationId === convId)
       .map((m) => {
         if (m.toPartyId.toLowerCase() === meLower && !m.read) {
           m.read = true;
           changed = true;
+          readMessageIds.push(m.id);
         }
         return m;
       })
@@ -2069,6 +2073,20 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (changed) {
       saveDatabase(db);
       schedulePartySheetPush(false);
+      sendToPartyUser(partner.partyId, {
+        type: "dm_messages_read",
+        conversationId: convId,
+        readerPartyId: me.partyId,
+        partnerPartyId: partner.partyId,
+        messageIds: readMessageIds,
+      });
+      sendToPartyUser(me.partyId, {
+        type: "dm_messages_read",
+        conversationId: convId,
+        readerPartyId: me.partyId,
+        partnerPartyId: partner.partyId,
+        messageIds: readMessageIds,
+      });
     }
 
     res.json({
@@ -2076,6 +2094,117 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       conversationId: convId,
       partner: buildPublicUserCard(partner, me),
       messages,
+      readMessageIds,
+      totalUnread: countUnreadDmsForUser(partyData, me.partyId),
+    });
+  });
+
+  app.post("/api/party/dm/read/:partnerPartyId", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const me = auth.user;
+    const partnerPid = String(req.params.partnerPartyId || "").trim().toLowerCase();
+    const partyData = getPartySlice(db);
+    const partner = partyData.users.find((u) => u.partyId.toLowerCase() === partnerPid);
+    if (!partner) {
+      res.status(404).json({ success: false, message: "User not found." });
+      return;
+    }
+    const convId = buildDmConversationId(me.partyId, partner.partyId);
+    const meLower = me.partyId.toLowerCase();
+    const readMessageIds: string[] = [];
+    for (const m of partyData.directMessages || []) {
+      if (m.conversationId === convId && m.toPartyId.toLowerCase() === meLower && !m.read) {
+        m.read = true;
+        readMessageIds.push(m.id);
+      }
+    }
+    if (readMessageIds.length > 0) {
+      saveDatabase(db);
+      schedulePartySheetPush(false);
+      sendToPartyUser(partner.partyId, {
+        type: "dm_messages_read",
+        conversationId: convId,
+        readerPartyId: me.partyId,
+        partnerPartyId: partner.partyId,
+        messageIds: readMessageIds,
+      });
+    }
+    res.json({
+      success: true,
+      readMessageIds,
+      totalUnread: countUnreadDmsForUser(partyData, me.partyId),
+    });
+  });
+
+  app.post("/api/party/dm/sync", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const me = auth.user;
+    const meLower = me.partyId.toLowerCase();
+    const partyData = getPartySlice(db);
+    partyData.directMessages = partyData.directMessages || [];
+    const existingById = new Map<string, PartyDirectMessage>();
+    for (const m of partyData.directMessages) {
+      existingById.set(m.id, m);
+    }
+
+    const incoming = Array.isArray((req.body as { messages?: unknown[] })?.messages)
+      ? ((req.body as { messages: Array<Record<string, unknown>> }).messages)
+      : [];
+    let changed = false;
+    for (const raw of incoming.slice(-200)) {
+      const id = String(raw.id || "").trim().slice(0, 64);
+      const fromPartyId = String(raw.fromPartyId || "").trim().slice(0, 24);
+      const toPartyId = String(raw.toPartyId || "").trim().slice(0, 24);
+      const text = String(raw.text || "").trim().slice(0, 500);
+      const createdAtIso = String(raw.createdAtIso || "").trim() || new Date().toISOString();
+      const read = Boolean(raw.read);
+      if (!id || !fromPartyId || !toPartyId || !text) continue;
+      if (fromPartyId.toLowerCase() !== meLower && toPartyId.toLowerCase() !== meLower) continue;
+      if (isPartyMessageTombstoned?.(db, id)) continue;
+
+      const convId = buildDmConversationId(fromPartyId, toPartyId);
+      const existing = existingById.get(id);
+      if (!existing) {
+        const added: PartyDirectMessage = {
+          id,
+          conversationId: convId,
+          fromPartyId,
+          toPartyId,
+          text,
+          createdAtIso,
+          read,
+        };
+        partyData.directMessages.push(added);
+        existingById.set(id, added);
+        changed = true;
+      } else if (read && !existing.read) {
+        existing.read = true;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      partyData.directMessages.sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso));
+      if (partyData.directMessages.length > 2500) {
+        partyData.directMessages = partyData.directMessages.slice(-2500);
+      }
+      saveDatabase(db);
+      schedulePartySheetPush(false);
+    }
+
+    res.json({
+      success: true,
+      changed,
       totalUnread: countUnreadDmsForUser(partyData, me.partyId),
     });
   });
@@ -2571,6 +2700,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           : `Public Party Room (${permanentRoomId}) is live!`,
       });
       return;
+    }
+
+    // Also clear any stale inactive stored record's old createdAtIso on fresh open so Sheet timestamp diff stays clean
+    const staleStored = partyData.rooms.find((r) => r.roomId === permanentRoomId);
+    if (staleStored && !staleStored.isActive) {
+      staleStored.createdAtIso = nowIso;
     }
 
     const runtime: LiveRoomRuntime = {

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowLeft,
+  Check,
+  CheckCheck,
   MessageCircle,
   Send,
   Trash2,
@@ -256,9 +258,23 @@ export function PartyPmModal({
                             </span>
                           </div>
                           <div className="mt-1 flex items-center justify-between gap-2">
-                            <p className="truncate text-xs text-[#E6D4C2]/80">
-                              {isMineLast ? "You: " : ""}
-                              {thread.lastMessage.text}
+                            <p className="flex min-w-0 items-center gap-1 truncate text-xs text-[#E6D4C2]/80">
+                              {isMineLast &&
+                                (thread.lastMessage.read ? (
+                                  <CheckCheck
+                                    className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                                    aria-label="Seen"
+                                  />
+                                ) : (
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 text-[#E6D4C2]/60"
+                                    aria-label="Sent"
+                                  />
+                                ))}
+                              <span className="truncate">
+                                {isMineLast ? "You: " : ""}
+                                {thread.lastMessage.text}
+                              </span>
                             </p>
                             {thread.unreadCount > 0 && (
                               <span className="font-mono-tabular inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-black text-white">
@@ -337,7 +353,7 @@ export function PartyPmModal({
                       >
                         <p>{m.text}</p>
                         <div
-                          className={`mt-1 flex items-center gap-2 ${
+                          className={`mt-1 flex items-center gap-1.5 ${
                             mine ? "justify-end" : "justify-between"
                           }`}
                         >
@@ -348,6 +364,22 @@ export function PartyPmModal({
                           >
                             {formatPmTime(m.createdAtIso)}
                           </span>
+                          {mine &&
+                            (m.read ? (
+                              <span
+                                title="Seen"
+                                className="inline-flex items-center text-emerald-400"
+                              >
+                                <CheckCheck className="h-3.5 w-3.5" aria-label="Seen" />
+                              </span>
+                            ) : (
+                              <span
+                                title="Sent"
+                                className="inline-flex items-center text-rose-100/70"
+                              >
+                                <Check className="h-3.5 w-3.5" aria-label="Sent" />
+                              </span>
+                            ))}
                           <button
                             type="button"
                             disabled={isDeleting}

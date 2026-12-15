@@ -100,14 +100,19 @@ import {
   searchPartyUsers,
   sendPartyDmMessage,
   submitPartyReport,
+  syncPartyDmsWithServer,
   syncPartyFollowsWithServer,
   togglePartyBlacklist,
   togglePartyFollow,
   updatePartyProfile,
 } from "../lib/partyApi";
 import {
+  clearFirestoreDmConversation,
+  deleteFirestoreDm,
+  loadFirestoreDmsForMe,
   loadFirestoreFollowState,
   lookupPartyUserInFirestoreById,
+  markFirestoreDmsRead,
   saveFollowEdgeToFirestore,
   syncPartyDmToFirestore,
   syncPartyUserToFirestore,
@@ -478,6 +483,7 @@ export function LivePartyRoomView({
 
   const [pinPromptRoom, setPinPromptRoom] = useState<{ roomId: string; title: string } | null>(null);
   const [pinInput, setPinInput] = useState("");
+  const activeRoomPinRef = useRef<{ roomId: string; pin: string } | null>(null);
   const [inspectedUser, setInspectedUser] = useState<PartyPublicUserCard | null>(null);
   const [inspectedSeat, setInspectedSeat] = useState<PartySeatState | null>(null);
   const [connectionsModal, setConnectionsModal] = useState<{
@@ -829,31 +835,37 @@ export function LivePartyRoomView({
       firestoreSyncedPartyIdRef.current = prof.partyId;
       try {
         const fsState = await loadFirestoreFollowState();
-        if (fsState.followingIds.length === 0 && fsState.followerIds.length === 0) {
-          return;
+        if (fsState.followingIds.length > 0 || fsState.followerIds.length > 0) {
+          const curFollowing = new Set((prof.following || []).map((id) => id.toLowerCase()));
+          const curFollowers = new Set((prof.followers || []).map((id) => id.toLowerCase()));
+          const hasMissing =
+            fsState.followingIds.some((id) => !curFollowing.has(id.toLowerCase())) ||
+            fsState.followerIds.some((id) => !curFollowers.has(id.toLowerCase()));
+          if (hasMissing && tokenRef.current) {
+            const synced = await syncPartyFollowsWithServer(
+              {
+                followingIds: fsState.followingIds,
+                followerIds: fsState.followerIds,
+              },
+              tokenRef.current
+            );
+            if (synced?.profile) {
+              setProfile(synced.profile);
+            }
+          }
         }
-        const curFollowing = new Set((prof.following || []).map((id) => id.toLowerCase()));
-        const curFollowers = new Set((prof.followers || []).map((id) => id.toLowerCase()));
-        const hasMissing =
-          fsState.followingIds.some((id) => !curFollowing.has(id.toLowerCase())) ||
-          fsState.followerIds.some((id) => !curFollowers.has(id.toLowerCase()));
-        if (hasMissing && tokenRef.current) {
-          const synced = await syncPartyFollowsWithServer(
-            {
-              followingIds: fsState.followingIds,
-              followerIds: fsState.followerIds,
-            },
-            tokenRef.current
-          );
-          if (synced?.profile) {
-            setProfile(synced.profile);
+        const fsDms = await loadFirestoreDmsForMe().catch(() => [] as PartyDirectMessage[]);
+        if (fsDms.length > 0 && tokenRef.current) {
+          const dmSyncRes = await syncPartyDmsWithServer(fsDms, tokenRef.current).catch(() => null);
+          if (dmSyncRes?.changed) {
+            void refreshDmThreads();
           }
         }
       } catch (err) {
         console.warn("[PartyFirestore] Follow reconciliation skipped:", err);
       }
     },
-    []
+    [refreshDmThreads]
   );
 
   // Load saved session & active rooms on mount (with silent Firebase auto-restore across deployments)
@@ -1005,9 +1017,20 @@ export function LivePartyRoomView({
 
         if (type === "auth_ok") {
           wsAuthedRef.current = true;
-          // Auto-rejoin current active room cleanly on reconnect
+          // Auto-rejoin current active room cleanly on reconnect (retaining PIN if locked)
           if (activeRoomIdRef.current && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "join_room", roomId: activeRoomIdRef.current }));
+            const savedPin =
+              activeRoomPinRef.current &&
+              activeRoomPinRef.current.roomId === activeRoomIdRef.current
+                ? activeRoomPinRef.current.pin
+                : "";
+            ws.send(
+              JSON.stringify({
+                type: "join_room",
+                roomId: activeRoomIdRef.current,
+                ...(savedPin ? { pin: savedPin } : {}),
+              })
+            );
           }
           // Flush queued actions
           const queued = pendingWsQueueRef.current.splice(0);
@@ -1220,10 +1243,11 @@ export function LivePartyRoomView({
               setDmMessages((prev) =>
                 prev.some((x) => x.id === dm.id) ? prev : [...prev, { ...dm, read: true }]
               );
-              // Mark read on server right away
+              // Mark read on server & Firestore right away so sender gets green double tick immediately
               void fetchPartyDmMessages(sender.partyId, tokenRef.current || undefined)
                 .then((r) => setDmTotalUnread(r.totalUnread || 0))
                 .catch(() => {});
+              void markFirestoreDmsRead([dm.id]).catch(() => {});
             } else {
               if (typeof msg.totalUnread === "number") {
                 setDmTotalUnread(msg.totalUnread);
@@ -1243,12 +1267,44 @@ export function LivePartyRoomView({
               const nextThread: PartyDmThreadSummary = {
                 conversationId: dm.conversationId,
                 partner: sender,
-                lastMessage: dm,
+                lastMessage: viewingSamePartner ? { ...dm, read: true } : dm,
                 unreadCount: viewingSamePartner ? 0 : (existing?.unreadCount || 0) + 1,
               };
               return [nextThread, ...filtered];
             });
           }
+          return;
+        }
+
+        if (type === "dm_messages_read") {
+          const conversationId = String(msg.conversationId || "");
+          const readerPartyId = String(msg.readerPartyId || "").toLowerCase();
+          const idsSet = new Set(
+            Array.isArray(msg.messageIds)
+              ? (msg.messageIds as unknown[]).map((id) => String(id || ""))
+              : []
+          );
+          setDmMessages((prev) =>
+            prev.map((m) => {
+              const matchesId = idsSet.has(m.id);
+              const matchesConv =
+                conversationId &&
+                m.conversationId === conversationId &&
+                m.toPartyId.toLowerCase() === readerPartyId;
+              return matchesId || matchesConv ? { ...m, read: true } : m;
+            })
+          );
+          setDmThreads((prev) =>
+            prev.map((t) => {
+              if (
+                t.conversationId === conversationId &&
+                t.lastMessage.toPartyId.toLowerCase() === readerPartyId
+              ) {
+                return { ...t, lastMessage: { ...t.lastMessage, read: true } };
+              }
+              return t;
+            })
+          );
           return;
         }
 
@@ -1367,6 +1423,7 @@ export function LivePartyRoomView({
         }
 
         if (type === "room_closed" || type === "kicked") {
+          activeRoomPinRef.current = null;
           stopVoiceRef.current();
           setInRoomSlotMode("closed");
           setSeatReactions({});
@@ -1796,14 +1853,17 @@ export function LivePartyRoomView({
     if (browserNotifPerm === "default") {
       void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
     }
+    const cleanPin = pinInput.trim();
+    activeRoomPinRef.current = { roomId: pinPromptRoom.roomId, pin: cleanPin };
     sendWsMessage({
       type: "join_room",
       roomId: pinPromptRoom.roomId,
-      pin: pinInput.trim(),
+      pin: cleanPin,
     });
   };
 
   const handleLeaveRoom = () => {
+    activeRoomPinRef.current = null;
     sendWsMessage({ type: "leave_room", roomId: activeRoom?.roomId });
     stopVoice();
     setInRoomSlotMode("closed");
@@ -1827,6 +1887,7 @@ export function LivePartyRoomView({
   const handleEndRoom = async () => {
     if (!activeRoom || closingRoom) return;
     const targetRoomId = activeRoom.roomId;
+    activeRoomPinRef.current = null;
     setClosingRoom(true);
     setShowRoomMenu(false);
     setInRoomSlotMode("closed");
@@ -2486,7 +2547,19 @@ export function LivePartyRoomView({
     setDmActivePartner(null);
     setDmLoadingThreads(true);
     try {
-      const res = await fetchPartyDmThreads(tokenRef.current || undefined);
+      const [res, fsDms] = await Promise.all([
+        fetchPartyDmThreads(tokenRef.current || undefined),
+        loadFirestoreDmsForMe().catch(() => [] as PartyDirectMessage[]),
+      ]);
+      if (fsDms.length > 0 && tokenRef.current) {
+        const syncRes = await syncPartyDmsWithServer(fsDms, tokenRef.current).catch(() => null);
+        if (syncRes?.changed) {
+          const refreshed = await fetchPartyDmThreads(tokenRef.current || undefined);
+          setDmThreads(refreshed.threads || []);
+          setDmTotalUnread(refreshed.totalUnread || 0);
+          return;
+        }
+      }
       setDmThreads(res.threads || []);
       setDmTotalUnread(res.totalUnread || 0);
     } catch (err) {
@@ -2509,9 +2582,54 @@ export function LivePartyRoomView({
       }
       setDmLoadingMessages(true);
       try {
-        const res = await fetchPartyDmMessages(partnerPartyId, tokenRef.current || undefined);
+        const [res, fsDms] = await Promise.all([
+          fetchPartyDmMessages(partnerPartyId, tokenRef.current || undefined),
+          loadFirestoreDmsForMe().catch(() => [] as PartyDirectMessage[]),
+        ]);
+        const serverMsgs = res.messages || [];
+        const convId = res.conversationId;
+        const fsConvMsgs = fsDms.filter((m) => m.conversationId === convId);
+        const mergedById = new Map<string, PartyDirectMessage>();
+        for (const m of serverMsgs) {
+          mergedById.set(m.id, m);
+        }
+        const extraFromFs: PartyDirectMessage[] = [];
+        for (const fm of fsConvMsgs) {
+          const ex = mergedById.get(fm.id);
+          if (!ex) {
+            extraFromFs.push(fm);
+            mergedById.set(fm.id, fm);
+          } else if (fm.read && !ex.read) {
+            ex.read = true;
+          }
+        }
+        if (extraFromFs.length > 0 && tokenRef.current) {
+          void syncPartyDmsWithServer(extraFromFs, tokenRef.current).catch(() => {});
+        }
+        const meLower = profile.partyId.toLowerCase();
+        const unreadForMeInFs = fsConvMsgs
+          .filter((m) => m.toPartyId.toLowerCase() === meLower && !m.read)
+          .map((m) => m.id);
+        const allIncomingReadIds = Array.from(
+          new Set([
+            ...unreadForMeInFs,
+            ...serverMsgs
+              .filter((m) => m.toPartyId.toLowerCase() === meLower)
+              .map((m) => m.id),
+          ])
+        );
+        if (allIncomingReadIds.length > 0) {
+          void markFirestoreDmsRead(allIncomingReadIds).catch(() => {});
+        }
+        const finalMessages = Array.from(mergedById.values())
+          .map((m) =>
+            m.toPartyId.toLowerCase() === meLower ? { ...m, read: true } : m
+          )
+          .sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso))
+          .slice(-120);
+
         setDmActivePartner(res.partner);
-        setDmMessages(res.messages || []);
+        setDmMessages(finalMessages);
         setDmTotalUnread(res.totalUnread || 0);
         setDmThreads((prev) =>
           prev.map((t) =>
@@ -2568,21 +2686,33 @@ export function LivePartyRoomView({
     []
   );
 
-  const handleClearPm = useCallback(async (partnerPartyId: string) => {
-    try {
-      const res = await clearPartyDmConversation(partnerPartyId, tokenRef.current || undefined);
-      if (dmActivePartnerRef.current?.partyId.toLowerCase() === partnerPartyId.toLowerCase()) {
-        setDmMessages([]);
+  const handleClearPm = useCallback(
+    async (partnerPartyId: string) => {
+      try {
+        const res = await clearPartyDmConversation(partnerPartyId, tokenRef.current || undefined);
+        if (profile?.partyId) {
+          const convId = [
+            profile.partyId.trim().toUpperCase(),
+            partnerPartyId.trim().toUpperCase(),
+          ]
+            .sort()
+            .join("::");
+          void clearFirestoreDmConversation(convId).catch(() => {});
+        }
+        if (dmActivePartnerRef.current?.partyId.toLowerCase() === partnerPartyId.toLowerCase()) {
+          setDmMessages([]);
+        }
+        setDmTotalUnread(res.totalUnread || 0);
+        setDmThreads((prev) =>
+          prev.filter((t) => t.partner.partyId.toLowerCase() !== partnerPartyId.toLowerCase())
+        );
+        onToastRef.current("Private chat cleared.");
+      } catch (err) {
+        onToastRef.current(err instanceof Error ? err.message : "Could not clear chat");
       }
-      setDmTotalUnread(res.totalUnread || 0);
-      setDmThreads((prev) =>
-        prev.filter((t) => t.partner.partyId.toLowerCase() !== partnerPartyId.toLowerCase())
-      );
-      onToastRef.current("Private chat cleared.");
-    } catch (err) {
-      onToastRef.current(err instanceof Error ? err.message : "Could not clear chat");
-    }
-  }, []);
+    },
+    [profile?.partyId]
+  );
 
   const handleDeleteSinglePm = useCallback(
     async (messageId: string, partnerPartyId: string) => {
@@ -2594,6 +2724,7 @@ export function LivePartyRoomView({
           partnerPartyId,
           tokenRef.current || undefined
         );
+        void deleteFirestoreDm(messageId).catch(() => {});
         setDmMessages((prev) => prev.filter((m) => m.id !== messageId));
         setDmTotalUnread(res.totalUnread || 0);
         setDmThreads((prev) => {

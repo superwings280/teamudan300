@@ -393,6 +393,39 @@ export async function deletePartyDmMessage(
   );
 }
 
+export async function markPartyDmRead(
+  partnerPartyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  readMessageIds: string[];
+  totalUnread: number;
+}> {
+  return partyRequest(
+    `/api/party/dm/read/${encodeURIComponent(partnerPartyId)}`,
+    { method: "POST" },
+    token
+  );
+}
+
+export async function syncPartyDmsWithServer(
+  messages: PartyDirectMessage[],
+  token?: string
+): Promise<{
+  success: boolean;
+  changed: boolean;
+  totalUnread: number;
+}> {
+  return partyRequest(
+    "/api/party/dm/sync",
+    {
+      method: "POST",
+      body: JSON.stringify({ messages }),
+    },
+    token
+  );
+}
+
 export async function claimPartyWatchXp(
   roomId: string,
   token?: string

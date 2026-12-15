@@ -632,3 +632,146 @@ export async function syncPartyDmToFirestore(
     handleFirestoreError(err, OperationType.CREATE, dmPath);
   }
 }
+
+/**
+ * Loads all persisted 1-on-1 DMs sent or received by the signed-in user from Firestore.
+ */
+export async function loadFirestoreDmsForMe(): Promise<PartyDirectMessage[]> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return [];
+  const uid = authUser.uid;
+
+  const byId = new Map<string, PartyDirectMessage>();
+  const parseDoc = (d: { id: string; data: () => Record<string, unknown> }) => {
+    const raw = d.data() || {};
+    const id = clampStr(raw.id || d.id, 64);
+    const conversationId = clampStr(raw.conversationId, 64);
+    const fromPartyId = clampStr(raw.fromPartyId, 24);
+    const toPartyId = clampStr(raw.toPartyId, 24);
+    const text = clampStr(raw.text, 500);
+    if (!id || !conversationId || !fromPartyId || !toPartyId || !text) return;
+
+    const tsObj = raw.createdAt as { toDate?: () => Date } | undefined;
+    let createdAtIso = new Date().toISOString();
+    if (tsObj && typeof tsObj.toDate === "function") {
+      try {
+        createdAtIso = tsObj.toDate().toISOString();
+      } catch {
+        // Fallback to current timestamp if unresolved
+      }
+    }
+    const existing = byId.get(id);
+    const isRead = Boolean(raw.read);
+    if (!existing) {
+      byId.set(id, {
+        id,
+        conversationId,
+        fromPartyId,
+        toPartyId,
+        text,
+        createdAtIso,
+        read: isRead,
+      });
+    } else if (isRead && !existing.read) {
+      existing.read = true;
+    }
+  };
+
+  try {
+    const [sentSnap, recvSnap] = await Promise.all([
+      getDocs(
+        query(collection(firestoreDb, "party_dms"), where("fromUid", "==", uid), limit(200))
+      ),
+      getDocs(
+        query(collection(firestoreDb, "party_dms"), where("toUid", "==", uid), limit(200))
+      ),
+    ]);
+    for (const d of sentSnap.docs) parseDoc(d);
+    for (const d of recvSnap.docs) parseDoc(d);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, "party_dms");
+  }
+
+  return Array.from(byId.values()).sort((a, b) =>
+    a.createdAtIso.localeCompare(b.createdAtIso)
+  );
+}
+
+/**
+ * Marks received unread messages as `read: true` in Firestore so the sender sees double green ticks.
+ */
+export async function markFirestoreDmsRead(messageIds: string[]): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser || messageIds.length === 0) return;
+  const uid = authUser.uid;
+
+  for (const rawId of messageIds.slice(0, 60)) {
+    const msgId = clampStr(rawId, 64);
+    if (!msgId || !VALID_ID_RE.test(msgId)) continue;
+    const dmPath = `party_dms/${msgId}`;
+    const dmRef = doc(firestoreDb, "party_dms", msgId);
+    try {
+      const snap = await getDoc(dmRef);
+      if (!snap.exists()) continue;
+      const data = snap.data() || {};
+      if (data.toUid === uid && data.read !== true) {
+        await updateDoc(dmRef, { read: true });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, dmPath);
+    }
+  }
+}
+
+/**
+ * Deletes a single persisted DM document from Firestore when the user deletes it.
+ */
+export async function deleteFirestoreDm(messageId: string): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const msgId = clampStr(messageId, 64);
+  if (!msgId || !VALID_ID_RE.test(msgId)) return;
+  const dmPath = `party_dms/${msgId}`;
+  const dmRef = doc(firestoreDb, "party_dms", msgId);
+  try {
+    const snap = await getDoc(dmRef);
+    if (snap.exists()) {
+      await deleteDoc(dmRef);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, dmPath);
+  }
+}
+
+/**
+ * Deletes all Firestore DM documents belonging to a cleared conversation for the signed-in user.
+ */
+export async function clearFirestoreDmConversation(conversationId: string): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const uid = authUser.uid;
+  const cleanConv = clampStr(conversationId, 64);
+  if (!cleanConv) return;
+
+  try {
+    const [sentSnap, recvSnap] = await Promise.all([
+      getDocs(
+        query(collection(firestoreDb, "party_dms"), where("fromUid", "==", uid), limit(200))
+      ),
+      getDocs(
+        query(collection(firestoreDb, "party_dms"), where("toUid", "==", uid), limit(200))
+      ),
+    ]);
+    const refs = new Map<string, ReturnType<typeof doc>>();
+    for (const d of [...sentSnap.docs, ...recvSnap.docs]) {
+      if (clampStr(d.data()?.conversationId, 64) === cleanConv) {
+        refs.set(d.id, d.ref);
+      }
+    }
+    for (const ref of refs.values()) {
+      await deleteDoc(ref);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, "party_dms");
+  }
+}

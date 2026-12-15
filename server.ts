@@ -1456,10 +1456,16 @@ function applyPulledSheetState(
     if (rawClosedRooms.startsWith("{")) {
       const parsedClosed = JSON.parse(rawClosedRooms) as Record<string, unknown>;
       if (!snap.closedRoomTimestamps) snap.closedRoomTimestamps = {};
+      const partyRoomsList = getPartySlice(db).rooms;
       for (const [rid, ts] of Object.entries(parsedClosed)) {
         const cleanRid = String(rid || "").trim();
         const tsNum = Number(ts);
         if (cleanRid && Number.isFinite(tsNum) && tsNum > 0) {
+          const localRoom = partyRoomsList.find((r) => r.roomId === cleanRid);
+          const localCreatedMs = localRoom ? Date.parse(localRoom.createdAtIso || "") : NaN;
+          if (localRoom?.isActive && Number.isFinite(localCreatedMs) && localCreatedMs > tsNum) {
+            continue;
+          }
           snap.closedRoomTimestamps[cleanRid] = Math.max(
             snap.closedRoomTimestamps[cleanRid] || 0,
             tsNum
@@ -3012,29 +3018,59 @@ function applyPulledSheetState(
 
       const base = roomBaselines[roomId];
       const closedTs = snap.closedRoomTimestamps?.[roomId] || 0;
-      const sheetCreatedTs = Date.parse(String(rawRoom.createdAtIso || ""));
-      const closedAfterSheetRoom =
-        closedTs > 0 && (Number.isNaN(sheetCreatedTs) || closedTs >= sheetCreatedTs - 1000);
+      const localCreatedTs = Date.parse(existing.createdAtIso || "");
+      const lastSyncMs = Date.parse(snap.syncedAtIso || "");
+      const sheetUpdatedTs = Date.parse(String(rawRoom.updatedAtIso || ""));
+      const roomOpenedLocallyAfterSync =
+        Boolean(existing.isActive) &&
+        Number.isFinite(localCreatedTs) &&
+        (!Number.isFinite(lastSyncMs) || localCreatedTs >= lastSyncMs - 2000);
+      const sheetRowOlderThanLocalRoom =
+        Boolean(existing.isActive) &&
+        Number.isFinite(localCreatedTs) &&
+        Number.isFinite(sheetUpdatedTs) &&
+        sheetUpdatedTs < localCreatedTs - 1000;
+      const closedAfterLocalRoom =
+        closedTs > 0 &&
+        (Number.isNaN(localCreatedTs) || closedTs >= localCreatedTs);
 
       let rmChanged = false;
-      if (sheetTitle && (isInitialSheetHydration || (base && sheetTitle !== base.title)) && sheetTitle !== existing.title) {
+      if (
+        sheetTitle &&
+        !roomOpenedLocallyAfterSync &&
+        (isInitialSheetHydration || (base && sheetTitle !== base.title)) &&
+        sheetTitle !== existing.title
+      ) {
         existing.title = sheetTitle;
         rmChanged = true;
       }
-      if ((isInitialSheetHydration || (base && sheetNotice !== base.notice)) && sheetNotice !== existing.notice) {
+      if (
+        !roomOpenedLocallyAfterSync &&
+        (isInitialSheetHydration || (base && sheetNotice !== base.notice)) &&
+        sheetNotice !== existing.notice
+      ) {
         existing.notice = sheetNotice;
         rmChanged = true;
       }
-      if ((isInitialSheetHydration || (base && sheetTheme !== base.theme)) && sheetTheme !== existing.theme) {
+      if (
+        !roomOpenedLocallyAfterSync &&
+        (isInitialSheetHydration || (base && sheetTheme !== base.theme)) &&
+        sheetTheme !== existing.theme
+      ) {
         existing.theme = sheetTheme;
         rmChanged = true;
       }
-      if (closedAfterSheetRoom) {
+      if (closedAfterLocalRoom && !roomOpenedLocallyAfterSync) {
         if (existing.isActive) {
           existing.isActive = false;
           rmChanged = true;
         }
-      } else if ((isInitialSheetHydration || (base && sheetActive !== base.isActive)) && sheetActive !== existing.isActive) {
+      } else if (
+        !roomOpenedLocallyAfterSync &&
+        !sheetRowOlderThanLocalRoom &&
+        (isInitialSheetHydration || (base && sheetActive !== base.isActive)) &&
+        sheetActive !== existing.isActive
+      ) {
         existing.isActive = sheetActive;
         rmChanged = true;
       }
@@ -3053,9 +3089,18 @@ function applyPulledSheetState(
     }
 
     if (snap.initialized) {
+      const lastSyncMs = Date.parse(snap.syncedAtIso || "");
       const beforeRoomsLen = partyData.rooms.length;
       partyData.rooms = partyData.rooms.filter((rm) => {
         if (pulledRoomIds.has(rm.roomId)) return true;
+        const rmCreatedMs = Date.parse(rm.createdAtIso || "");
+        if (
+          rm.isActive &&
+          Number.isFinite(rmCreatedMs) &&
+          (!Number.isFinite(lastSyncMs) || rmCreatedMs >= lastSyncMs - 2000)
+        ) {
+          return true;
+        }
         if (previouslySyncedRoomIds.has(rm.roomId)) {
           markAdminDeletionTombstone(db, "partyRooms", rm.roomId);
           return false;
@@ -3070,7 +3115,8 @@ function applyPulledSheetState(
   }
 
   // 10. PartyMessages (PM Inbox) — restore & merge from PartyMessages tab or PortalSettings chunk backup
-  const pulledPmSource: Array<Record<string, unknown>> | null = Array.isArray(pulled.partyMessages)
+  const hasFullDmTab = Array.isArray(pulled.partyMessages);
+  const pulledPmSource: Array<Record<string, unknown>> | null = hasFullDmTab
     ? (pulled.partyMessages as Array<Record<string, unknown>>)
     : dmBackupRecords.length > 0 || readChunkedSetting(pulledSettingsObj, "PARTY_DM_CHUNK") !== null
       ? (dmBackupRecords as unknown as Array<Record<string, unknown>>)
@@ -3120,20 +3166,26 @@ function applyPulledSheetState(
       }
     }
 
-    if (snap.initialized) {
-      const beforeDmLen = partyData.directMessages.length;
-      partyData.directMessages = partyData.directMessages.filter((m) => {
-        if (isTombstoned(snap, "partyMessages", m.id)) return false;
-        if (pulledMsgIds.has(m.id)) return true;
-        if (previouslySyncedMsgIds.has(m.id)) {
-          markAdminDeletionTombstone(db, "partyMessages", m.id);
-          return false;
-        }
+    // Never auto-tombstone DMs from the 500-message PARTY_DM_CHUNK backup; only respect explicit tombstones
+    // or full Sheet tab row deletions for messages already known prior to the last sync.
+    const lastSyncMs = Date.parse(snap.syncedAtIso || "");
+    const beforeDmLen = partyData.directMessages.length;
+    partyData.directMessages = partyData.directMessages.filter((m) => {
+      if (isTombstoned(snap, "partyMessages", m.id)) return false;
+      if (!hasFullDmTab || !snap.initialized) return true;
+      if (pulledMsgIds.has(m.id)) return true;
+      const msgCreatedMs = Date.parse(m.createdAtIso || "");
+      if (Number.isFinite(msgCreatedMs) && (!Number.isFinite(lastSyncMs) || msgCreatedMs >= lastSyncMs - 60000)) {
         return true;
-      });
-      if (partyData.directMessages.length !== beforeDmLen) {
-        changes += beforeDmLen - partyData.directMessages.length;
       }
+      if (pulledMsgIds.size > 0 && previouslySyncedMsgIds.has(m.id)) {
+        markAdminDeletionTombstone(db, "partyMessages", m.id);
+        return false;
+      }
+      return true;
+    });
+    if (partyData.directMessages.length !== beforeDmLen) {
+      changes += beforeDmLen - partyData.directMessages.length;
     }
 
     partyData.directMessages.sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso));
@@ -4440,10 +4492,18 @@ async function startServer(): Promise<void> {
     };
   }
 
+  function isPartyMessageTombstoned(db: StoredPortalDatabase, messageId: string): boolean {
+    const snap = ensureSheetSyncSnapshot(db);
+    return isTombstoned(snap, "partyMessages", messageId);
+  }
+
   function clearPartyRoomClosedState(db: StoredPortalDatabase, roomId: string): void {
     const snap = ensureSheetSyncSnapshot(db);
     if (snap.closedRoomTimestamps) {
       delete snap.closedRoomTimestamps[roomId];
+    }
+    if (snap.partyRoomBaselines?.[roomId]) {
+      snap.partyRoomBaselines[roomId].isActive = false;
     }
   }
 
@@ -4461,6 +4521,7 @@ async function startServer(): Promise<void> {
     broadcastPortalUpdate,
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
+    isPartyMessageTombstoned,
     markSystemMessageDeletedTombstone,
     markReportDeletedTombstone,
     markPartyRoomClosedState,
