@@ -728,6 +728,25 @@ function readFullState_() {
     });
   }
 
+  // 12. AgencyApplications (Advance Agency Partner Applications)
+  var appRows = getOrCreateAgencyApplicationsSheet_().getDataRange().getValues();
+  var agencyApplications = [];
+  for (var api = 1; api < appRows.length; api++) {
+    var apr = appRows[api];
+    if (!apr[0]) continue;
+    agencyApplications.push({
+      application_id: String(apr[0] || "").trim(),
+      submitted_at: String(apr[1] || "").trim(),
+      agency_name: String(apr[2] || "").trim(),
+      whatsapp_number: String(apr[3] || "").trim(),
+      host_count: Number(apr[4] || 0),
+      recipient_email: String(apr[5] || "").trim(),
+      email_status: String(apr[6] || "PORTAL_ONLY").toUpperCase(),
+      status: String(apr[7] || "NEW").toUpperCase(),
+      admin_note: String(apr[8] || "").trim()
+    });
+  }
+
   return {
     success: true,
     istDayKey: todayIst,
@@ -742,7 +761,8 @@ function readFullState_() {
     feedback: feedback,
     partyUsers: partyUsers,
     partyRooms: partyRooms,
-    partyMessages: partyMessages
+    partyMessages: partyMessages,
+    agencyApplications: agencyApplications
   };
 }
 
@@ -835,11 +855,20 @@ function doPost(e) {
         replaceSheetRows_(getOrCreateNocPolicySheet_(), NOC_POLICY_HEADERS, npRows);
       }
 
-      // 3. NocRequests
+      // 3. NocRequests (honor deletedNocIds tombstones)
       if (Array.isArray(payload.nocRequests)) {
+        var deletedNocMap = {};
+        if (Array.isArray(payload.deletedNocIds)) {
+          for (var dni = 0; dni < payload.deletedNocIds.length; dni++) {
+            var dnk = String(payload.deletedNocIds[dni] || "").trim().toLowerCase();
+            if (dnk) deletedNocMap[dnk] = true;
+          }
+        }
         var nrRows = [];
         for (var nr = 0; nr < payload.nocRequests.length; nr++) {
           var req = payload.nocRequests[nr];
+          var nReqId = String(req.request_id || "").trim();
+          if (!nReqId || deletedNocMap[nReqId.toLowerCase()]) continue;
           nrRows.push([
             safeSheetCell_(req.request_id),
             safeSheetCell_(req.submitted_at),
@@ -1024,11 +1053,20 @@ function doPost(e) {
         replaceSheetRows_(archSheetSync, SLOT_DAILY_TOP3_HEADERS, archWriteRows, [2, 4, 6]);
       }
 
-      // 7. SlotRedemptions
+      // 7. SlotRedemptions (honor deletedRedemptionIds tombstones)
       if (Array.isArray(payload.redemptions)) {
+        var deletedRdmMap = {};
+        if (Array.isArray(payload.deletedRedemptionIds)) {
+          for (var dri = 0; dri < payload.deletedRedemptionIds.length; dri++) {
+            var drk = String(payload.deletedRedemptionIds[dri] || "").trim().toLowerCase();
+            if (drk) deletedRdmMap[drk] = true;
+          }
+        }
         var rdRows = [];
         for (var rdi = 0; rdi < payload.redemptions.length; rdi++) {
           var rdm = payload.redemptions[rdi];
+          var rdmIdStr = String(rdm.redemptionId || "").trim();
+          if (!rdmIdStr || deletedRdmMap[rdmIdStr.toLowerCase()]) continue;
           rdRows.push([
             safeSheetCell_(rdm.redemptionId),
             safeSheetCell_(rdm.requestedAt),
@@ -1044,11 +1082,20 @@ function doPost(e) {
         replaceSheetRows_(getOrCreateSlotRedemptionsSheet_(), SLOT_REDEMPTION_HEADERS, rdRows);
       }
 
-      // 8. CreatorFeedback
+      // 8. CreatorFeedback (honor deletedFeedbackIds tombstones)
       if (Array.isArray(payload.feedback)) {
+        var deletedFbMap = {};
+        if (Array.isArray(payload.deletedFeedbackIds)) {
+          for (var dfi = 0; dfi < payload.deletedFeedbackIds.length; dfi++) {
+            var dfk = String(payload.deletedFeedbackIds[dfi] || "").trim().toLowerCase();
+            if (dfk) deletedFbMap[dfk] = true;
+          }
+        }
         var fbRows = [];
         for (var fi = 0; fi < payload.feedback.length; fi++) {
           var fb = payload.feedback[fi];
+          var fbIdStr = String(fb.feedback_id || "").trim();
+          if (!fbIdStr || deletedFbMap[fbIdStr.toLowerCase()]) continue;
           fbRows.push([
             safeSheetCell_(fb.feedback_id),
             safeSheetCell_(fb.submitted_at),
@@ -1246,6 +1293,57 @@ function doPost(e) {
         replaceSheetRows_(pmSheetSync, PARTY_MESSAGES_HEADERS, pmWriteRows, [1, 2, 3, 4, 6]);
       }
 
+      // 12. AgencyApplications (merge-safe unless explicitly deleted)
+      if (Array.isArray(payload.agencyApplications)) {
+        var appSheetSync = getOrCreateAgencyApplicationsSheet_();
+        var existingAppData = appSheetSync.getDataRange().getValues();
+        var deletedAppMap = {};
+        if (Array.isArray(payload.deletedAgencyAppIds)) {
+          for (var dai2 = 0; dai2 < payload.deletedAgencyAppIds.length; dai2++) {
+            var dak2 = String(payload.deletedAgencyAppIds[dai2] || "").trim().toLowerCase();
+            if (dak2) deletedAppMap[dak2] = true;
+          }
+        }
+        var seenAppIds = {};
+        var appWriteRows = [];
+        for (var api2 = 0; api2 < payload.agencyApplications.length; api2++) {
+          var appObj = payload.agencyApplications[api2];
+          var appIdStr = String(appObj.application_id || "").trim();
+          var appKeyStr = appIdStr.toLowerCase();
+          if (!appKeyStr || deletedAppMap[appKeyStr]) continue;
+          seenAppIds[appKeyStr] = true;
+          appWriteRows.push([
+            safeSheetCell_(appIdStr),
+            safeSheetCell_(appObj.submitted_at || ""),
+            safeSheetCell_(appObj.agency_name || ""),
+            safeSheetCell_(appObj.whatsapp_number || ""),
+            Number(appObj.host_count || 0),
+            safeSheetCell_(appObj.recipient_email || ""),
+            safeSheetCell_(appObj.email_status || "PORTAL_ONLY"),
+            safeSheetCell_(appObj.status || "NEW"),
+            safeSheetCell_(appObj.admin_note || "")
+          ]);
+        }
+        for (var eap = 1; eap < existingAppData.length; eap++) {
+          var exApp = existingAppData[eap];
+          var exAppId = String(exApp[0] || "").trim();
+          var exAppKey = exAppId.toLowerCase();
+          if (!exAppKey || seenAppIds[exAppKey] || deletedAppMap[exAppKey]) continue;
+          appWriteRows.push([
+            safeSheetCell_(exAppId),
+            safeSheetCell_(exApp[1] || ""),
+            safeSheetCell_(exApp[2] || ""),
+            safeSheetCell_(exApp[3] || ""),
+            Number(exApp[4] || 0),
+            safeSheetCell_(exApp[5] || ""),
+            safeSheetCell_(exApp[6] || "PORTAL_ONLY"),
+            safeSheetCell_(exApp[7] || "NEW"),
+            safeSheetCell_(exApp[8] || "")
+          ]);
+        }
+        replaceSheetRows_(appSheetSync, AGENCY_APPLICATION_HEADERS, appWriteRows, [1, 4]);
+      }
+
       return jsonOut_({
         success: true,
         istDayKey: todayIst,
@@ -1315,41 +1413,11 @@ function doPost(e) {
       var appSheet = getOrCreateAgencyApplicationsSheet_();
       var appRec = payload.record || payload;
       var appId = safeSheetCell_(appRec.application_id || ("APP-" + Math.floor(100000 + Math.random() * 900000)));
-      var targetEmail = String(payload.recipientEmail || appRec.recipient_email || "superwings280@gmail.com").trim();
+      var targetEmail = String(payload.recipientEmail || appRec.recipient_email || "").trim();
       var agencyName = String(appRec.agency_name || "").trim();
       var whatsapp = String(appRec.whatsapp_number || "").trim();
       var hostCount = Number(appRec.host_count || 0);
       var submittedAt = String(appRec.submitted_at || new Date().toLocaleString());
-
-      var mailSent = false;
-      var mailError = "";
-      try {
-        MailApp.sendEmail({
-          to: targetEmail,
-          subject: "[TEAM UDAN] New Advance Agency Application: " + agencyName + " (" + appId + ")",
-          body:
-            "New Advance Agency Application Received (Special ID & Special Profile Priority)\n\n" +
-            "Application ID: " + appId + "\n" +
-            "Agency Name: " + agencyName + "\n" +
-            "WhatsApp Number: " + whatsapp + "\n" +
-            "Number Of Host: " + hostCount + "\n" +
-            "Submitted At: " + submittedAt + "\n",
-          htmlBody:
-            "<div style='font-family:Arial,sans-serif;max-width:560px;border:1px solid #e5d5bc;border-radius:12px;padding:20px;background:#fffdf9;'>" +
-            "<h2 style='margin:0 0 8px;color:#9f1239;'>New Advance Agency Application</h2>" +
-            "<p style='margin:0 0 16px;color:#57534e;font-size:13px;'>Advance Special ID &amp; Special Profile Request</p>" +
-            "<table style='width:100%;border-collapse:collapse;font-size:14px;'>" +
-            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>Application ID</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + appId + "</td></tr>" +
-            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>Agency Name</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + agencyName + "</td></tr>" +
-            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>WhatsApp Number</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + whatsapp + "</td></tr>" +
-            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>Number Of Host</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + hostCount + "</td></tr>" +
-            "<tr><td style='padding:8px;font-weight:bold;'>Submitted At</td><td style='padding:8px;'>" + submittedAt + "</td></tr>" +
-            "</table></div>"
-        });
-        mailSent = true;
-      } catch (mailErr) {
-        mailError = String(mailErr);
-      }
 
       var existingApps = appSheet.getDataRange().getValues();
       var alreadyExists = false;
@@ -1367,7 +1435,7 @@ function doPost(e) {
           safeSheetCell_(whatsapp),
           hostCount,
           safeSheetCell_(targetEmail),
-          safeSheetCell_(mailSent ? "SENT" : "QUEUED"),
+          safeSheetCell_(appRec.email_status || "PORTAL_ONLY"),
           safeSheetCell_(appRec.status || "NEW"),
           safeSheetCell_(appRec.admin_note || "")
         ]);
@@ -1377,8 +1445,7 @@ function doPost(e) {
         success: true,
         application_id: appId,
         sheetSaved: true,
-        mailSent: mailSent,
-        mailError: mailError
+        mailSent: false
       });
     }
 
@@ -1578,6 +1645,7 @@ function doPost(e) {
       else if (targetTable === "partyUsers") delSheet = getOrCreatePartyUsersSheet_();
       else if (targetTable === "partyRooms") delSheet = getOrCreatePartyRoomsSheet_();
       else if (targetTable === "partyMessages") delSheet = getOrCreatePartyMessagesSheet_();
+      else if (targetTable === "agencyApplications") delSheet = getOrCreateAgencyApplicationsSheet_();
 
       if (!delSheet) return jsonOut_({ success: false, message: "Unsupported delete table" });
 

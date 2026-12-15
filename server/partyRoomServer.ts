@@ -52,10 +52,17 @@ interface PartyServerDeps {
   requireAdminAuth: (req: Request, res: Response, next: NextFunction) => void;
   buildAdminDashboardData: (db: StoredPortalDatabase) => AdminDashboardData;
   pushFullStateToSheetNow?: (db: StoredPortalDatabase) => Promise<unknown>;
+  broadcastPortalUpdate?: (db: StoredPortalDatabase) => void;
   ensureInitialSheetHydrated?: () => Promise<void>;
   markPartyMessageDeletedTombstone?: (db: StoredPortalDatabase, messageId: string) => void;
   markSystemMessageDeletedTombstone?: (db: StoredPortalDatabase, sysId: string) => void;
   markReportDeletedTombstone?: (db: StoredPortalDatabase, reportId: string) => void;
+  markPartyRoomClosedState?: (
+    db: StoredPortalDatabase,
+    roomId: string,
+    meta?: { title: string; notice: string; theme: string; closedAtMs?: number }
+  ) => void;
+  clearPartyRoomClosedState?: (db: StoredPortalDatabase, roomId: string) => void;
 }
 
 const PARTY_COOKIE_NAME = "udan_party_session";
@@ -394,10 +401,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     requireAdminAuth,
     buildAdminDashboardData,
     pushFullStateToSheetNow,
+    broadcastPortalUpdate,
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
     markSystemMessageDeletedTombstone,
     markReportDeletedTombstone,
+    markPartyRoomClosedState,
+    clearPartyRoomClosedState,
   } = deps;
 
   const liveRooms = new Map<string, LiveRoomRuntime>();
@@ -955,18 +965,60 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   }
 
   function forceCloseRoom(roomId: string, reason: string): boolean {
-    const room = liveRooms.get(roomId);
-    if (!room) return false;
-    room.isActive = false;
-    broadcastToRoom(roomId, { type: "room_closed", roomId, reason });
-    for (const client of connectedClients) {
-      if (client.roomId === roomId) {
-        client.roomId = null;
-      }
-    }
+    const cleanId = String(roomId || "").trim();
+    if (!cleanId) return false;
+    const cleanLower = cleanId.toLowerCase();
+
     const db = ensureDatabase();
-    persistRoomMetadata(room, db);
-    liveRooms.delete(roomId);
+    const partyData = getPartySlice(db);
+
+    const matchedLiveEntries = Array.from(liveRooms.entries()).filter(
+      ([rid]) => rid.trim().toLowerCase() === cleanLower
+    );
+    const matchedStoredRooms = partyData.rooms.filter(
+      (r) => String(r.roomId || "").trim().toLowerCase() === cleanLower
+    );
+
+    if (matchedLiveEntries.length === 0 && matchedStoredRooms.length === 0) {
+      return false;
+    }
+
+    const canonicalId =
+      matchedLiveEntries[0]?.[1].roomId ||
+      matchedStoredRooms[0]?.roomId ||
+      cleanId;
+
+    let latestTitle = matchedStoredRooms[0]?.title || "";
+    let latestNotice = matchedStoredRooms[0]?.notice || "";
+    let latestTheme = matchedStoredRooms[0]?.theme || "vanijya-crown";
+
+    for (const [liveKey, live] of matchedLiveEntries) {
+      live.isActive = false;
+      latestTitle = live.title || latestTitle;
+      latestNotice = live.notice || latestNotice;
+      latestTheme = live.theme || latestTheme;
+      broadcastToRoom(liveKey, { type: "room_closed", roomId: live.roomId, reason });
+      for (const client of connectedClients) {
+        if (client.roomId && client.roomId.toLowerCase() === cleanLower) {
+          client.roomId = null;
+        }
+      }
+      persistRoomMetadata(live, db);
+      liveRooms.delete(liveKey);
+    }
+
+    for (const stored of matchedStoredRooms) {
+      stored.isActive = false;
+    }
+
+    markPartyRoomClosedState?.(db, canonicalId, {
+      title: latestTitle,
+      notice: latestNotice,
+      theme: latestTheme,
+      closedAtMs: Date.now(),
+    });
+    saveDatabase(db);
+    schedulePartySheetPush(false);
     broadcastRoomsUpdated(db);
     return true;
   }
@@ -2241,7 +2293,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
-  app.post("/api/party/rooms/:roomId/close", (req, res) => {
+  app.post("/api/party/rooms/:roomId/close", async (req, res) => {
     const db = ensureDatabase();
     const auth = resolvePartyAuth(req, db);
     if (!auth) {
@@ -2249,16 +2301,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
     const roomId = String(req.params.roomId || "").trim();
-    const room = liveRooms.get(roomId);
-    if (!room) {
-      // Also ensure stored record is marked closed if already evicted from memory
-      const partyData = getPartySlice(db);
-      const stored = partyData.rooms.find((r) => r.roomId === roomId && r.hostPartyId === auth.user.partyId);
-      if (stored && stored.isActive) {
-        stored.isActive = false;
-        saveDatabase(db);
-        schedulePartySheetPush(false);
-      }
+    const cleanLower = roomId.toLowerCase();
+    const partyData = getPartySlice(db);
+    const liveEntry = Array.from(liveRooms.entries()).find(
+      ([rid]) => rid.trim().toLowerCase() === cleanLower
+    );
+    const room = liveEntry?.[1];
+    const stored = partyData.rooms.find(
+      (r) => String(r.roomId || "").trim().toLowerCase() === cleanLower
+    );
+    const ownerPartyId = room?.hostPartyId || stored?.hostPartyId || "";
+    if (!room && !stored) {
       broadcastRoomsUpdated(db);
       res.json({
         success: true,
@@ -2267,14 +2320,19 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       });
       return;
     }
-    if (room.hostPartyId !== auth.user.partyId) {
+    if (ownerPartyId.toLowerCase() !== auth.user.partyId.toLowerCase()) {
       res.status(403).json({ success: false, message: "Only the Room Host can end this room." });
       return;
     }
-    forceCloseRoom(roomId, "Host ended the Live Party Room.");
+    forceCloseRoom(room?.roomId || stored?.roomId || roomId, "Host ended the Live Party Room.");
+    const freshDb = ensureDatabase();
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(freshDb);
+    }
+    broadcastPortalUpdate?.(freshDb);
     res.json({
       success: true,
-      rooms: listVisibleRoomsForUser(ensureDatabase(), auth.user),
+      rooms: listVisibleRoomsForUser(freshDb, auth.user),
       message: "Your Live Party Room has been closed.",
     });
   });
@@ -2356,6 +2414,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     const existingRoom = liveRooms.get(permanentRoomId) || null;
     const nowIso = new Date().toISOString();
+    clearPartyRoomClosedState?.(db, permanentRoomId);
     if (existingRoom && existingRoom.isActive) {
       existingRoom.title = title;
       existingRoom.notice = notice;
@@ -2367,6 +2426,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       broadcastRoomSnapshot(existingRoom);
       notifyFollowersHostWentLive(db, user, existingRoom);
       broadcastRoomsUpdated(db);
+      broadcastPortalUpdate?.(db);
 
       res.json({
         success: true,
@@ -2416,6 +2476,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     // Notify ALL followers in real time whenever Host opens a Live Party Room
     notifyFollowersHostWentLive(db, user, runtime);
     broadcastRoomsUpdated(db);
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -2728,6 +2789,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -2787,6 +2849,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -2874,6 +2937,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -2932,6 +2996,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -2973,6 +3038,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -3103,6 +3169,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -3133,6 +3200,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
     res.json({
       success: true,
       message: "Report deleted.",
@@ -3166,6 +3234,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (pushFullStateToSheetNow) {
       await pushFullStateToSheetNow(db);
     }
+    broadcastPortalUpdate?.(db);
 
     res.json({
       success: true,
@@ -3174,8 +3243,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
-  app.post("/api/admin/party/room/close", requireAdminAuth, (req, res) => {
-    const db = ensureDatabase();
+  app.post("/api/admin/party/room/close", requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as { roomId?: string; reason?: string };
     const roomId = String(body.roomId || "").trim();
     const closed = forceCloseRoom(
@@ -3186,10 +3254,15 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Active room not found." });
       return;
     }
+    const freshDb = ensureDatabase();
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(freshDb);
+    }
+    broadcastPortalUpdate?.(freshDb);
     res.json({
       success: true,
       message: `Party Room ${roomId} closed by Admin.`,
-      adminData: buildAdminDashboardData(db),
+      adminData: buildAdminDashboardData(freshDb),
     });
   });
 

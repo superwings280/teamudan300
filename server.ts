@@ -1006,10 +1006,39 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     : [];
   out.PARTY_DELETED_REPORT_IDS = deletedReportIds.length > 0 ? JSON.stringify(deletedReportIds) : "";
 
+  // Persistent deletion tombstones & closed-room timestamps in PortalSettings so deleted/closed items NEVER resurrect across restarts or concurrent pulls
+  const delRedemptionIds = snap?.deletedTombstones?.redemptions
+    ? Object.keys(snap.deletedTombstones.redemptions).slice(-250)
+    : [];
+  out.SLOT_DELETED_REDEMPTION_IDS =
+    delRedemptionIds.length > 0 ? JSON.stringify(delRedemptionIds) : "";
+
+  const delNocIds = snap?.deletedTombstones?.nocRequests
+    ? Object.keys(snap.deletedTombstones.nocRequests).slice(-250)
+    : [];
+  out.NOC_DELETED_IDS = delNocIds.length > 0 ? JSON.stringify(delNocIds) : "";
+
+  const delFbIds = snap?.deletedTombstones?.feedback
+    ? Object.keys(snap.deletedTombstones.feedback).slice(-250)
+    : [];
+  out.FB_DELETED_IDS = delFbIds.length > 0 ? JSON.stringify(delFbIds) : "";
+
+  const delAgencyIds = snap?.deletedTombstones?.agencyApplications
+    ? Object.keys(snap.deletedTombstones.agencyApplications).slice(-250)
+    : [];
+  out.AGENCY_DELETED_IDS = delAgencyIds.length > 0 ? JSON.stringify(delAgencyIds) : "";
+
+  const agencyApps = (Array.isArray(db.agencyApplications) ? db.agencyApplications : []).slice(0, 250);
+  writeChunkedSetting(out, "AGENCY_APPS_CHUNK", JSON.stringify(agencyApps));
+
+  const closedRoomsMap = snap?.closedRoomTimestamps || {};
+  out.PARTY_CLOSED_ROOMS =
+    Object.keys(closedRoomsMap).length > 0 ? JSON.stringify(closedRoomsMap) : "";
+
   return out;
 }
 
-const ADMIN_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
+const ADMIN_TOMBSTONE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
   return {
@@ -1023,6 +1052,7 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
     feedbackIds: [],
     redemptionIds: [],
     archiveIds: [],
+    agencyApplicationIds: [],
     partyUserIds: [],
     partyRoomIds: [],
     partyMessageIds: [],
@@ -1033,12 +1063,14 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
     redemptionBaselines: {},
     partyUserBaselines: {},
     partyRoomBaselines: {},
+    closedRoomTimestamps: {},
     deletedTombstones: {
       profiles: {},
       nocRequests: {},
       feedback: {},
       redemptions: {},
       archive: {},
+      agencyApplications: {},
       partyUsers: {},
       partyRooms: {},
       partyMessages: {},
@@ -1060,6 +1092,7 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   if (!Array.isArray(snap.feedbackIds)) snap.feedbackIds = [];
   if (!Array.isArray(snap.redemptionIds)) snap.redemptionIds = [];
   if (!Array.isArray(snap.archiveIds)) snap.archiveIds = [];
+  if (!Array.isArray(snap.agencyApplicationIds)) snap.agencyApplicationIds = [];
   if (!Array.isArray(snap.partyUserIds)) snap.partyUserIds = [];
   if (!Array.isArray(snap.partyRoomIds)) snap.partyRoomIds = [];
   if (!Array.isArray(snap.partyMessageIds)) snap.partyMessageIds = [];
@@ -1080,6 +1113,9 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   if (!snap.partyRoomBaselines || typeof snap.partyRoomBaselines !== "object") {
     snap.partyRoomBaselines = {};
   }
+  if (!snap.closedRoomTimestamps || typeof snap.closedRoomTimestamps !== "object") {
+    snap.closedRoomTimestamps = {};
+  }
   if (!snap.deletedTombstones || typeof snap.deletedTombstones !== "object") {
     snap.deletedTombstones = {
       profiles: {},
@@ -1087,6 +1123,7 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
       feedback: {},
       redemptions: {},
       archive: {},
+      agencyApplications: {},
       partyUsers: {},
       partyRooms: {},
       partyMessages: {},
@@ -1101,6 +1138,7 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
     "feedback",
     "redemptions",
     "archive",
+    "agencyApplications",
     "partyUsers",
     "partyRooms",
     "partyMessages",
@@ -1179,6 +1217,8 @@ function markAdminDeletionTombstone(
     delete snap.redemptionBaselines[cleanId];
   } else if (table === "archive") {
     snap.archiveIds = snap.archiveIds.filter((x) => x !== cleanId);
+  } else if (table === "agencyApplications") {
+    snap.agencyApplicationIds = (snap.agencyApplicationIds || []).filter((x) => x !== cleanId);
   } else if (table === "partyRooms") {
     snap.partyRoomIds = (snap.partyRoomIds || []).filter((x) => x !== cleanId);
     if (snap.partyRoomBaselines) {
@@ -1233,6 +1273,9 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
   snap.feedbackIds = db.feedback.map((f) => f.feedback_id);
   snap.redemptionIds = slotData.redemptions.map((r) => r.redemptionId);
   snap.archiveIds = (slotData.dailyTop3Archive || []).map((a) => a.archiveId);
+  snap.agencyApplicationIds = (Array.isArray(db.agencyApplications) ? db.agencyApplications : []).map(
+    (a) => a.application_id
+  );
   snap.partyUserIds = partyData.users.map((u) => u.partyId);
   snap.partyRoomIds = partyData.rooms.map((r) => r.roomId);
   snap.partyMessageIds = (partyData.directMessages || []).map((m) => m.id);
@@ -1304,6 +1347,7 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       feedback: {},
       redemptions: {},
       archive: {},
+      agencyApplications: {},
       partyUsers: {},
       partyRooms: {},
       partyMessages: {},
@@ -1380,6 +1424,53 @@ function applyPulledSheetState(
     }
   }
 
+  const pulledSettingsObj =
+    pulled.settings && typeof pulled.settings === "object"
+      ? (pulled.settings as Record<string, unknown>)
+      : {};
+
+  // Pre-hydrate durable Admin deletion tombstones & closed-room timestamps BEFORE merging any entity lists
+  const hydrateDeletionBucket = (settingKey: string, table: keyof SheetSyncTombstones) => {
+    try {
+      const raw = String(pulledSettingsObj[settingKey] || "").trim().replace(/^'+/, "");
+      if (raw.startsWith("[")) {
+        const parsed = JSON.parse(raw) as unknown[];
+        if (Array.isArray(parsed)) {
+          for (const idVal of parsed) {
+            const cleanId = String(idVal || "").trim().replace(/^'+/, "");
+            if (cleanId) markAdminDeletionTombstone(db, table, cleanId);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed tombstone list
+    }
+  };
+  hydrateDeletionBucket("SLOT_DELETED_REDEMPTION_IDS", "redemptions");
+  hydrateDeletionBucket("NOC_DELETED_IDS", "nocRequests");
+  hydrateDeletionBucket("FB_DELETED_IDS", "feedback");
+  hydrateDeletionBucket("AGENCY_DELETED_IDS", "agencyApplications");
+
+  try {
+    const rawClosedRooms = String(pulledSettingsObj.PARTY_CLOSED_ROOMS || "").trim().replace(/^'+/, "");
+    if (rawClosedRooms.startsWith("{")) {
+      const parsedClosed = JSON.parse(rawClosedRooms) as Record<string, unknown>;
+      if (!snap.closedRoomTimestamps) snap.closedRoomTimestamps = {};
+      for (const [rid, ts] of Object.entries(parsedClosed)) {
+        const cleanRid = String(rid || "").trim();
+        const tsNum = Number(ts);
+        if (cleanRid && Number.isFinite(tsNum) && tsNum > 0) {
+          snap.closedRoomTimestamps[cleanRid] = Math.max(
+            snap.closedRoomTimestamps[cleanRid] || 0,
+            tsNum
+          );
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed closed room timestamps
+  }
+
   // 2. NocPolicy tiers edited in Sheet (only apply if changed vs last-synced snapshot and not dirty locally)
   if (!pendingLocalNocPolicyDirty && Array.isArray(pulled.nocPolicy) && pulled.nocPolicy.length > 0) {
     const incomingPolicy = (pulled.nocPolicy as Array<Record<string, unknown>>)
@@ -1407,7 +1498,7 @@ function applyPulledSheetState(
     const previouslySyncedNocIds = new Set(snap.nocRequestIds);
 
     for (const rawReq of pulled.nocRequests as Array<Record<string, unknown>>) {
-      const reqId = String(rawReq.request_id || "").trim();
+      const reqId = String(rawReq.request_id || "").trim().replace(/^'+/, "");
       if (!reqId) continue;
       if (isTombstoned(snap, "nocRequests", reqId)) continue;
       pulledNocIds.add(reqId);
@@ -1512,7 +1603,7 @@ function applyPulledSheetState(
     const previouslySyncedRedeemIds = new Set(snap.redemptionIds);
 
     for (const rawRd of pulled.redemptions as Array<Record<string, unknown>>) {
-      const rdId = String(rawRd.redemptionId || "").trim();
+      const rdId = String(rawRd.redemptionId || "").trim().replace(/^'+/, "");
       if (!rdId) continue;
       if (isTombstoned(snap, "redemptions", rdId)) continue;
       pulledRedeemIds.add(rdId);
@@ -1523,13 +1614,13 @@ function applyPulledSheetState(
       const nextStatus = statusRaw as SlotRedemptionStatus;
 
       if (!existing) {
-        const poppoId = String(rawRd.poppoId || "").trim();
+        const poppoId = String(rawRd.poppoId || "").trim().replace(/^'+/, "");
         if (!poppoId) continue;
         slotData.redemptions.unshift({
           redemptionId: rdId,
           poppoId,
           playerName: String(rawRd.playerName || `Player ${poppoId}`).trim(),
-          targetPoppoId: String(rawRd.targetPoppoId || poppoId).trim(),
+          targetPoppoId: String(rawRd.targetPoppoId || poppoId).trim().replace(/^'+/, ""),
           coins: Math.max(0, Math.round(Number(rawRd.coins || 0) || 0)),
           status: nextStatus,
           requestedAt: String(rawRd.requestedAt || formatDateTime(new Date())).trim(),
@@ -1576,6 +1667,7 @@ function applyPulledSheetState(
 
     const beforeRedeemLen = slotData.redemptions.length;
     slotData.redemptions = slotData.redemptions.filter((rd) => {
+      if (isTombstoned(snap, "redemptions", rd.redemptionId)) return false;
       if (pulledRedeemIds.has(rd.redemptionId)) return true;
       if (rd.sheetSynced === false) return true;
       if (isInitialSheetHydration) return false;
@@ -2151,10 +2243,6 @@ function applyPulledSheetState(
 
   // 8. PartyUsers — Two-way Live Party Room profiles, Country, XP/Level, Follow Lists, Baggage, Bans, Comment Mutes & Blacklist
   let partyChangedFromSheet = false;
-  const pulledSettingsObj =
-    pulled.settings && typeof pulled.settings === "object"
-      ? (pulled.settings as Record<string, unknown>)
-      : {};
 
   // Decode PortalSettings chunk backups (ensures social graph & DMs hydrate even if Code.gs wasn't redeployed yet!)
   const socialBackupByPartyKey = new Map<string, Record<string, unknown>>();
@@ -2877,6 +2965,11 @@ function applyPulledSheetState(
       }
 
       const base = roomBaselines[roomId];
+      const closedTs = snap.closedRoomTimestamps?.[roomId] || 0;
+      const sheetCreatedTs = Date.parse(String(rawRoom.createdAtIso || ""));
+      const closedAfterSheetRoom =
+        closedTs > 0 && (Number.isNaN(sheetCreatedTs) || closedTs >= sheetCreatedTs - 1000);
+
       let rmChanged = false;
       if (sheetTitle && (isInitialSheetHydration || (base && sheetTitle !== base.title)) && sheetTitle !== existing.title) {
         existing.title = sheetTitle;
@@ -2890,7 +2983,12 @@ function applyPulledSheetState(
         existing.theme = sheetTheme;
         rmChanged = true;
       }
-      if ((isInitialSheetHydration || (base && sheetActive !== base.isActive)) && sheetActive !== existing.isActive) {
+      if (closedAfterSheetRoom) {
+        if (existing.isActive) {
+          existing.isActive = false;
+          rmChanged = true;
+        }
+      } else if ((isInitialSheetHydration || (base && sheetActive !== base.isActive)) && sheetActive !== existing.isActive) {
         existing.isActive = sheetActive;
         rmChanged = true;
       }
@@ -3152,6 +3250,92 @@ function applyPulledSheetState(
     }
   }
 
+  // 13. AgencyApplications — Two-way sync from Sheet tab OR AGENCY_APPS_CHUNK backup
+  let agencyAppsBackup: Array<Record<string, unknown>> | null = null;
+  if (Array.isArray(pulled.agencyApplications)) {
+    agencyAppsBackup = pulled.agencyApplications as Array<Record<string, unknown>>;
+  } else {
+    const agencyChunkRaw = readChunkedSetting(pulledSettingsObj, "AGENCY_APPS_CHUNK");
+    if (agencyChunkRaw !== null) {
+      try {
+        const parsedApps = agencyChunkRaw ? (JSON.parse(agencyChunkRaw) as unknown) : [];
+        if (Array.isArray(parsedApps)) {
+          agencyAppsBackup = parsedApps as Array<Record<string, unknown>>;
+        }
+      } catch {
+        // Ignore malformed agency apps chunk
+      }
+    }
+  }
+  if (agencyAppsBackup) {
+    if (!Array.isArray(db.agencyApplications)) db.agencyApplications = [];
+    const pulledAppIds = new Set<string>();
+    const prevAppIds = new Set(snap.agencyApplicationIds || []);
+
+    for (const rawApp of agencyAppsBackup) {
+      const appId = String(rawApp.application_id || "").trim().replace(/^'+/, "");
+      if (!appId) continue;
+      if (isTombstoned(snap, "agencyApplications", appId)) continue;
+      pulledAppIds.add(appId);
+
+      const rawStatus = String(rawApp.status || "NEW").toUpperCase();
+      const nextStatus: AgencyApplicationStatus = (
+        rawStatus === "CONTACTED" || rawStatus === "APPROVED" ? rawStatus : "NEW"
+      ) as AgencyApplicationStatus;
+      const existing = db.agencyApplications.find((a) => a.application_id === appId);
+
+      if (!existing) {
+        const agencyName = String(rawApp.agency_name || "").trim();
+        const whatsapp = String(rawApp.whatsapp_number || "").trim();
+        if (!agencyName) continue;
+        db.agencyApplications.push({
+          application_id: appId,
+          submitted_at: String(rawApp.submitted_at || formatDateTime(new Date())).trim(),
+          created_at_iso: String(rawApp.created_at_iso || "").trim() || new Date().toISOString(),
+          agency_name: agencyName.slice(0, 120),
+          whatsapp_number: whatsapp.slice(0, 40),
+          host_count: Math.max(1, Math.round(Number(rawApp.host_count || 1) || 1)),
+          recipient_email: String(rawApp.recipient_email || "").trim(),
+          email_status: (["PORTAL_ONLY", "QUEUED", "SENT", "PENDING_ACTIVATION"].includes(
+            String(rawApp.email_status || "").toUpperCase()
+          )
+            ? String(rawApp.email_status).toUpperCase()
+            : "PORTAL_ONLY") as AgencyApplicationRecord["email_status"],
+          email_provider: String(rawApp.email_provider || "").trim(),
+          email_note: String(rawApp.email_note || "").trim(),
+          sheet_synced: true,
+          status: nextStatus,
+          admin_note: String(rawApp.admin_note || "").trim(),
+        });
+        changes++;
+      } else if (existing.status === "NEW" && nextStatus !== "NEW") {
+        existing.status = nextStatus;
+        if (rawApp.admin_note) existing.admin_note = String(rawApp.admin_note).trim();
+        changes++;
+      }
+    }
+
+    if (snap.initialized) {
+      const beforeAppLen = db.agencyApplications.length;
+      db.agencyApplications = db.agencyApplications.filter((a) => {
+        if (isTombstoned(snap, "agencyApplications", a.application_id)) return false;
+        if (pulledAppIds.has(a.application_id)) return true;
+        if (prevAppIds.has(a.application_id)) {
+          markAdminDeletionTombstone(db, "agencyApplications", a.application_id);
+          return false;
+        }
+        return true;
+      });
+      if (db.agencyApplications.length !== beforeAppLen) {
+        changes += beforeAppLen - db.agencyApplications.length;
+      }
+    }
+
+    db.agencyApplications.sort((a, b) =>
+      String(b.created_at_iso || "").localeCompare(String(a.created_at_iso || ""))
+    );
+  }
+
   if (partyChangedFromSheet && reconcilePartyAfterSheetPullRef) {
     reconcilePartyAfterSheetPullRef(db);
   }
@@ -3218,13 +3402,18 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
         settings: buildExportablePortalSettings(db),
         nocPolicy: db.nocPolicy,
         nocRequests: db.nocRequests,
+        deletedNocIds: Object.keys(snapForPush.deletedTombstones.nocRequests || {}),
         profiles: slotData.profiles.map(serializeSlotProfileForSheet),
         deletedProfileIds: Object.keys(snapForPush.deletedTombstones.profiles || {}),
         rankingHistory: slotData.rankingHistory,
         dailyTop3Archive: slotData.dailyTop3Archive || [],
         deletedArchiveIds: Object.keys(snapForPush.deletedTombstones.archive || {}),
         redemptions: slotData.redemptions,
+        deletedRedemptionIds: Object.keys(snapForPush.deletedTombstones.redemptions || {}),
         feedback: db.feedback,
+        deletedFeedbackIds: Object.keys(snapForPush.deletedTombstones.feedback || {}),
+        agencyApplications: Array.isArray(db.agencyApplications) ? db.agencyApplications : [],
+        deletedAgencyAppIds: Object.keys(snapForPush.deletedTombstones.agencyApplications || {}),
         partyUsers: partyDataForPush.users.map(serializePartyUserForSheet),
         deletedPartyUserIds: Object.keys(snapForPush.deletedTombstones.partyUsers || {}),
         partyRooms: partyDataForPush.rooms.map((rm) =>
@@ -3312,13 +3501,18 @@ async function runBidirectionalSheetSync(): Promise<{
         settings: buildExportablePortalSettings(db),
         nocPolicy: db.nocPolicy,
         nocRequests: db.nocRequests,
+        deletedNocIds: Object.keys(snapForSyncPush.deletedTombstones.nocRequests || {}),
         profiles: slotData.profiles.map(serializeSlotProfileForSheet),
         deletedProfileIds: Object.keys(snapForSyncPush.deletedTombstones.profiles || {}),
         rankingHistory: slotData.rankingHistory,
         dailyTop3Archive: slotData.dailyTop3Archive || [],
         deletedArchiveIds: Object.keys(snapForSyncPush.deletedTombstones.archive || {}),
         redemptions: slotData.redemptions,
+        deletedRedemptionIds: Object.keys(snapForSyncPush.deletedTombstones.redemptions || {}),
         feedback: db.feedback,
+        deletedFeedbackIds: Object.keys(snapForSyncPush.deletedTombstones.feedback || {}),
+        agencyApplications: Array.isArray(db.agencyApplications) ? db.agencyApplications : [],
+        deletedAgencyAppIds: Object.keys(snapForSyncPush.deletedTombstones.agencyApplications || {}),
         partyUsers: partyDataForSync.users.map(serializePartyUserForSheet),
         deletedPartyUserIds: Object.keys(snapForSyncPush.deletedTombstones.partyUsers || {}),
         partyRooms: partyDataForSync.rooms.map((rm) =>
@@ -4165,6 +4359,34 @@ async function startServer(): Promise<void> {
     markAdminDeletionTombstone(db, "partyReports", reportId);
   }
 
+  function markPartyRoomClosedState(
+    db: StoredPortalDatabase,
+    roomId: string,
+    meta?: { title: string; notice: string; theme: string; closedAtMs?: number }
+  ): void {
+    const snap = ensureSheetSyncSnapshot(db);
+    if (!snap.closedRoomTimestamps) snap.closedRoomTimestamps = {};
+    snap.closedRoomTimestamps[roomId] = Math.max(
+      snap.closedRoomTimestamps[roomId] || 0,
+      meta?.closedAtMs || Date.now()
+    );
+    if (!snap.partyRoomBaselines) snap.partyRoomBaselines = {};
+    const prev = snap.partyRoomBaselines[roomId];
+    snap.partyRoomBaselines[roomId] = {
+      title: meta?.title || prev?.title || "",
+      notice: meta?.notice || prev?.notice || "",
+      theme: meta?.theme || prev?.theme || "vanijya-crown",
+      isActive: false,
+    };
+  }
+
+  function clearPartyRoomClosedState(db: StoredPortalDatabase, roomId: string): void {
+    const snap = ensureSheetSyncSnapshot(db);
+    if (snap.closedRoomTimestamps) {
+      delete snap.closedRoomTimestamps[roomId];
+    }
+  }
+
   // Register Live Party Room REST API + Real-Time WebSockets & Free WebRTC Signaling
   const partyRuntime = registerPartyRoomServer({
     app,
@@ -4176,10 +4398,13 @@ async function startServer(): Promise<void> {
     requireAdminAuth,
     buildAdminDashboardData,
     pushFullStateToSheetNow,
+    broadcastPortalUpdate,
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
     markSystemMessageDeletedTombstone,
     markReportDeletedTombstone,
+    markPartyRoomClosedState,
+    clearPartyRoomClosedState,
   });
   getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
   reconcilePartyAfterSheetPullRef = partyRuntime.reconcileLiveStateAfterSheetPull;
@@ -4281,16 +4506,20 @@ async function startServer(): Promise<void> {
     db.feedback.unshift(record);
     saveDatabase(db);
 
-    // Forward immediately to configured Google Sheet Code.gs endpoint if set
-    const webhookUrl = String(db.config.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    // Forward immediately to configured Google Sheet Code.gs endpoint inside sync queue
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      const result = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "submitFeedback",
-        record,
-      });
-      record.sheet_synced = result.ok;
-      record.sheet_sync_error = result.ok ? "" : result.error || "Sync pending";
-      saveDatabase(db);
+      const result = await enqueueSheetSync(() =>
+        forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "submitFeedback",
+          record,
+        })
+      );
+      if (!isTombstoned(ensureSheetSyncSnapshot(db), "feedback", record.feedback_id)) {
+        record.sheet_synced = result.ok;
+        record.sheet_sync_error = result.ok ? "" : result.error || "Sync pending";
+        saveDatabase(db);
+      }
     }
 
     res.json({
@@ -4302,8 +4531,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // ADVANCE AGENCY PARTNER APPLICATION (+ DIRECT MAIL TO superwings280@gmail.com)
-  const AGENCY_APPLICATION_RECIPIENT_EMAIL = "superwings280@gmail.com";
+  // ADVANCE AGENCY PARTNER APPLICATION (Portal Admin Inbox & Google Sheet sync, no email)
   const ALLOWED_AGENCY_APP_STATUSES = new Set<AgencyApplicationStatus>([
     "NEW",
     "CONTACTED",
@@ -4352,10 +4580,10 @@ async function startServer(): Promise<void> {
       agency_name: agencyName,
       whatsapp_number: whatsappNumber,
       host_count: hostCount,
-      recipient_email: AGENCY_APPLICATION_RECIPIENT_EMAIL,
-      email_status: "QUEUED",
-      email_provider: "",
-      email_note: "",
+      recipient_email: "",
+      email_status: "PORTAL_ONLY",
+      email_provider: "portal",
+      email_note: "Direct Admin Inbox & Sheet",
       sheet_synced: false,
       status: "NEW",
       admin_note: "",
@@ -4367,132 +4595,32 @@ async function startServer(): Promise<void> {
     db.agencyApplications.unshift(record);
     saveDatabase(db);
 
-    const subject = `[TEAM UDAN] Advance Agency Application: ${record.agency_name} (${record.application_id})`;
-    const plainBody = [
-      "New Advance Agency Application (Special ID & Special Profile Priority)",
-      `Application ID: ${record.application_id}`,
-      `Agency Name: ${record.agency_name}`,
-      `WhatsApp Number: ${record.whatsapp_number}`,
-      `Number Of Host: ${record.host_count}`,
-      `Submitted At: ${record.submitted_at}`,
-    ].join("\n");
-
-    let mailSent = false;
-
-    // 1. Try Resend API if configured in environment secrets
-    const resendKey = String(process.env.RESEND_API_KEY || "").trim();
-    if (resendKey) {
-      try {
-        const resendRes = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${resendKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            from:
-              String(process.env.RESEND_FROM_EMAIL || "").trim() ||
-              "Team Udan Portal <onboarding@resend.dev>",
-            to: [AGENCY_APPLICATION_RECIPIENT_EMAIL],
-            subject,
-            text: plainBody,
-          }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (resendRes.ok) {
-          mailSent = true;
-          record.email_status = "SENT";
-          record.email_provider = "resend";
-        }
-      } catch {
-        // Continue to next transport
-      }
-    }
-
-    // 2. Forward to Google Apps Script (MailApp.sendEmail + AgencyApplications sheet tab)
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
-      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "submitAgencyApplication",
-        recipientEmail: AGENCY_APPLICATION_RECIPIENT_EMAIL,
-        record,
-      });
+      const sheetRes = await enqueueSheetSync(() =>
+        forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "submitAgencyApplication",
+          skipEmail: true,
+          record,
+        })
+      );
       if (sheetRes.ok) {
         record.sheet_synced = true;
-        if (!mailSent && sheetRes.data?.mailSent === true) {
-          mailSent = true;
-          record.email_status = "SENT";
-          record.email_provider = "google-apps-script";
-        }
-      }
-    }
-
-    // 3. Fallback direct mail relay via FormSubmit AJAX endpoint if not yet sent
-    if (!mailSent) {
-      try {
-        const originUrl =
-          String(process.env.APP_URL || "").trim() ||
-          String(req.headers.origin || "").trim() ||
-          "https://teamudan.app";
-        const fsRes = await fetch(
-          `https://formsubmit.co/ajax/${encodeURIComponent(AGENCY_APPLICATION_RECIPIENT_EMAIL)}`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-              Origin: originUrl,
-              Referer: `${originUrl.replace(/\/+$/, "")}/`,
-            },
-            body: JSON.stringify({
-              _subject: subject,
-              _template: "table",
-              _captcha: "false",
-              Application_ID: record.application_id,
-              Agency_Name: record.agency_name,
-              WhatsApp_Number: record.whatsapp_number,
-              Number_Of_Host: String(record.host_count),
-              Benefits: "Advance Special Agency ID & Special Profile",
-              Submitted_At: record.submitted_at,
-            }),
-            signal: AbortSignal.timeout(8000),
-          }
-        );
-        const fsJson = (await fsRes.json().catch(() => ({}))) as {
-          success?: boolean | string;
-          message?: string;
-        };
-        const fsMsg = String(fsJson.message || "");
-        if (fsRes.ok && (fsJson.success === true || fsJson.success === "true")) {
-          mailSent = true;
-          record.email_status = "SENT";
-          record.email_provider = "formsubmit";
-        } else if (fsMsg.toLowerCase().includes("confirm") || fsMsg.toLowerCase().includes("activat")) {
-          record.email_status = "PENDING_ACTIVATION";
-          record.email_provider = "formsubmit";
-          record.email_note = fsMsg;
-        } else if (fsMsg) {
-          record.email_note = fsMsg;
-        }
-      } catch {
-        // Keep QUEUED status safely; Admin Portal & Sheet preserve application
       }
     }
 
     saveDatabase(db);
+    void pushFullStateToSheetNow(db);
     broadcastPortalUpdate(db);
 
     res.json({
       success: true,
       record,
-      message:
-        record.email_status === "SENT"
-          ? `Application ${record.application_id} submitted & emailed directly to ${AGENCY_APPLICATION_RECIPIENT_EMAIL}!`
-          : `Application ${record.application_id} saved! Forwarded for delivery to ${AGENCY_APPLICATION_RECIPIENT_EMAIL}.`,
+      message: `Application ${record.application_id} submitted successfully! Saved in Admin Portal.`,
     });
   });
 
-  app.post("/api/admin/agency-apply/update", requireAdminAuth, (req, res) => {
+  app.post("/api/admin/agency-apply/update", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const body = (req.body || {}) as {
       application_id?: string;
@@ -4516,6 +4644,7 @@ async function startServer(): Promise<void> {
     target.status = status;
     target.admin_note = adminNote;
     saveDatabase(db);
+    await pushFullStateToSheetNow(db);
     broadcastPortalUpdate(db);
 
     res.json({
@@ -4525,7 +4654,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.delete("/api/admin/agency-apply/:applicationId", requireAdminAuth, (req, res) => {
+  app.delete("/api/admin/agency-apply/:applicationId", requireAdminAuth, async (req, res) => {
     const db = ensureDatabase();
     const appId = String(req.params.applicationId || "").trim();
     const list = Array.isArray(db.agencyApplications) ? db.agencyApplications : [];
@@ -4535,12 +4664,14 @@ async function startServer(): Promise<void> {
       return;
     }
     db.agencyApplications = nextList;
+    markAdminDeletionTombstone(db, "agencyApplications", appId);
     saveDatabase(db);
+    await pushFullStateToSheetNow(db);
     broadcastPortalUpdate(db);
 
     res.json({
       success: true,
-      message: `Application ${appId} removed from Admin inbox.`,
+      message: `Application ${appId} removed permanently from Admin & Google Sheet.`,
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -4590,10 +4721,12 @@ async function startServer(): Promise<void> {
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertNocRequest",
-        request: record,
-      });
+      void enqueueSheetSync(() =>
+        forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertNocRequest",
+          request: record,
+        })
+      );
     }
 
     res.json({
@@ -6027,11 +6160,13 @@ async function startServer(): Promise<void> {
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "submitSlotRedemption",
-        redemption: record,
-      }).then((sheetRes) => {
-        if (sheetRes.ok) {
+      void enqueueSheetSync(() =>
+        forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "submitSlotRedemption",
+          redemption: record,
+        })
+      ).then((sheetRes) => {
+        if (sheetRes.ok && !isTombstoned(ensureSheetSyncSnapshot(db), "redemptions", record.redemptionId)) {
           record.sheetSynced = true;
           saveDatabase(db);
         }
@@ -6092,10 +6227,12 @@ async function startServer(): Promise<void> {
 
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
-      void forwardToGoogleSheetWebhook(webhookUrl, {
-        action: "upsertSlotProfile",
-        profile: serializeSlotProfileForSheet(profile),
-      }).then((sheetRes) => {
+      void enqueueSheetSync(() =>
+        forwardToGoogleSheetWebhook(webhookUrl, {
+          action: "upsertSlotProfile",
+          profile: serializeSlotProfileForSheet(profile),
+        })
+      ).then((sheetRes) => {
         if (sheetRes.ok) {
           profile.sheetSynced = true;
           saveDatabase(db);
@@ -6236,23 +6373,39 @@ async function startServer(): Promise<void> {
     const db = ensureDatabase();
     const slotData = getSlotSlice(db);
     const redemptionId = String(req.params.redemptionId || "").trim();
-    const prevLen = slotData.redemptions.length;
-    slotData.redemptions = slotData.redemptions.filter((r) => r.redemptionId !== redemptionId);
-
-    if (slotData.redemptions.length === prevLen) {
+    const target = slotData.redemptions.find(
+      (r) => r.redemptionId.trim().toLowerCase() === redemptionId.toLowerCase()
+    );
+    if (!target) {
       res.status(404).json({ success: false, message: "Redemption request not found." });
       return;
     }
 
-    markAdminDeletionTombstone(db, "redemptions", redemptionId);
+    const exactId = target.redemptionId;
+    slotData.redemptions = slotData.redemptions.filter((r) => r.redemptionId !== exactId);
+    markAdminDeletionTombstone(db, "redemptions", exactId);
     saveDatabase(db);
+    broadcastPortalUpdate(db);
+
     const syncRes = await pushFullStateToSheetNow(db);
+    if (!syncRes.ok) {
+      const webhookUrl = getEffectiveSheetWebhookUrl(db);
+      if (webhookUrl) {
+        void enqueueSheetSync(() =>
+          forwardToGoogleSheetWebhook(webhookUrl, {
+            action: "deleteSheetRecord",
+            table: "redemptions",
+            id: exactId,
+          })
+        );
+      }
+    }
 
     res.json({
       success: true,
       message: syncRes.ok
-        ? `Redemption ${redemptionId} deleted permanently from Admin & Google Sheet.`
-        : `Redemption ${redemptionId} deleted (Sheet sync queued).`,
+        ? `Redemption ${exactId} deleted permanently from Admin & Google Sheet.`
+        : `Redemption ${exactId} deleted permanently (Sheet sync queued).`,
       adminData: buildAdminDashboardData(db),
     });
   });

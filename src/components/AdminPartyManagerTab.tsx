@@ -198,7 +198,7 @@ export function AdminPartyManagerTab({
           [partyId]: { ...getCustomDraft(prev, partyId), open: false },
         }));
       }
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update suspension");
@@ -229,7 +229,7 @@ export function AdminPartyManagerTab({
           [partyId]: { ...getCustomDraft(prev, partyId), open: false },
         }));
       }
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update mic ban");
@@ -260,7 +260,7 @@ export function AdminPartyManagerTab({
           [partyId]: { ...getCustomDraft(prev, partyId), open: false },
         }));
       }
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update comment mute");
@@ -283,7 +283,7 @@ export function AdminPartyManagerTab({
         priority: sysPriority,
       });
       setSysMessage("");
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to send system message");
@@ -296,7 +296,7 @@ export function AdminPartyManagerTab({
     setBusyId(`sysmsg:del:${id}`);
     try {
       const res = await adminDeletePartySystemMessage(token, id);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to delete system message");
@@ -329,7 +329,7 @@ export function AdminPartyManagerTab({
         customDays,
         reason: draft.reason.trim() || defaultReason,
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to apply moderation action");
@@ -342,7 +342,7 @@ export function AdminPartyManagerTab({
     setBusyId(`report:del:${reportId}`);
     try {
       const res = await adminDeletePartyReport(token, reportId);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to delete report");
@@ -359,7 +359,7 @@ export function AdminPartyManagerTab({
         partyId,
         country: nextCountry,
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update country");
@@ -372,7 +372,7 @@ export function AdminPartyManagerTab({
     setBusyId(`room:${roomId}`);
     try {
       const res = await adminClosePartyRoom(token, { roomId });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to close room");
@@ -396,7 +396,7 @@ export function AdminPartyManagerTab({
     setSyncingSheet(true);
     try {
       const res = await triggerAdminSheetSyncNow(token);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message || "2-Way Google Sheet sync complete!");
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Sheet sync failed.");

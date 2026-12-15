@@ -138,9 +138,11 @@ import type {
   PartySystemMessage,
   PartyUserProfile,
 } from "../types/party";
+import type { LanguageCode } from "../types/portal";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
 import { PartyLevelRulesModal } from "./PartyLevelRulesModal";
+import { PartyLobbySlideBanner } from "./PartyLobbySlideBanner";
 import { PartyMusicDeckModal } from "./PartyMusicDeckModal";
 import { PartyPmModal } from "./PartyPmModal";
 import {
@@ -156,6 +158,7 @@ interface LivePartyRoomViewProps {
   balanceRefreshVersion?: number;
   initialRoomId?: string;
   initialRefPartyId?: string;
+  lang?: LanguageCode;
   onClose: () => void;
   onToast: (message: string) => void;
 }
@@ -325,6 +328,7 @@ export function LivePartyRoomView({
   balanceRefreshVersion = 0,
   initialRoomId = "",
   initialRefPartyId = "",
+  lang = "en",
   onClose,
   onToast,
 }: LivePartyRoomViewProps) {
@@ -4228,6 +4232,15 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
+                  {/* Party Homepage Slide Banner Carousel (Advance Agency + Feature Suggestions) */}
+                  <PartyLobbySlideBanner
+                    lang={lang}
+                    agencyName={agencyName}
+                    userPartyId={profile.partyId}
+                    userName={profile.name}
+                    onToast={onToast}
+                  />
+
                   {rooms.length === 0 ? (
                     <div className="rounded-3xl border border-[#D4B48C] bg-white/92 px-6 py-12 text-center shadow-sm">
                       <Crown className="mx-auto h-10 w-10 text-[#C8923E]" />
@@ -4666,6 +4679,15 @@ export function LivePartyRoomView({
                       </div>
                     );
                   })()}
+
+                  {/* Party Slide Banner Carousel right beside User ID Search */}
+                  <PartyLobbySlideBanner
+                    lang={lang}
+                    agencyName={agencyName}
+                    userPartyId={profile.partyId}
+                    userName={profile.name}
+                    onToast={onToast}
+                  />
 
                   {/* Global Team Party ID / Name Search with Compact Dropdowns */}
                   <div className="rounded-2xl border border-[#D4B48C] bg-white/95 p-4 text-[#240F19] shadow-sm">

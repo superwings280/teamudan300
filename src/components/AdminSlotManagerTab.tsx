@@ -330,7 +330,7 @@ export function AdminSlotManagerTab({
         creditsPerConversionUnit: String(savedCfg.creditsPerConversionUnit),
       });
       setIsCfgDirty(false);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Failed to save slot economy settings");
@@ -352,7 +352,7 @@ export function AdminSlotManagerTab({
         status,
         adminNote,
       });
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Could not update redemption status");
@@ -365,7 +365,7 @@ export function AdminSlotManagerTab({
     setBusyRedeemId(redemptionId);
     try {
       const res = await deleteAdminSlotRedemption(token, redemptionId);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       setConfirmDeleteRedeemId(null);
       onToast(res.message);
     } catch (error) {
@@ -379,7 +379,7 @@ export function AdminSlotManagerTab({
     setAwarding(true);
     try {
       const res = await awardAdminSlotLeaderboard(token);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Failed to award leaderboard prizes");
@@ -392,7 +392,7 @@ export function AdminSlotManagerTab({
     setPruning(true);
     try {
       const res = await pruneAdminSlotRankings(token);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Failed to prune ranking logs");
@@ -417,7 +417,7 @@ export function AdminSlotManagerTab({
     setBusyPlayerId(poppoId);
     try {
       const res = await adjustAdminSlotPlayer(token, { poppoId, ...payload });
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       const updatedProf = res.adminData.slotData.profiles.find((p) => p.poppoId === poppoId);
       if (updatedProf) {
         setPlayerDrafts((prev) => ({
@@ -490,7 +490,7 @@ export function AdminSlotManagerTab({
         password,
         credits,
       });
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       setNewPlayerPoppoId("");
       setNewPlayerName("");
       setNewPlayerPhone("");
@@ -509,7 +509,7 @@ export function AdminSlotManagerTab({
     setBusyPlayerId(poppoId);
     try {
       const res = await deleteAdminSlotPlayer(token, poppoId);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       setConfirmDeletePlayerId(null);
       if (expandedPlayerId === poppoId) {
         setExpandedPlayerId(null);
@@ -526,7 +526,7 @@ export function AdminSlotManagerTab({
     setSnapshottingArchive(true);
     try {
       const res = await snapshotAdminSlotTop3Archive(token);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Could not snapshot Daily Top 3 archive");
@@ -551,7 +551,7 @@ export function AdminSlotManagerTab({
           : await payAdminSlotArchiveWinner(token, {
               istDayKey: confirmPayTarget.istDayKey,
             });
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
       setConfirmPayTarget(null);
     } catch (error) {
@@ -571,7 +571,7 @@ export function AdminSlotManagerTab({
     setConnectingWebhook(true);
     try {
       const res = await connectAdminSheetWebhook(token, cleaned);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Could not connect Apps Script webhook");
@@ -584,7 +584,7 @@ export function AdminSlotManagerTab({
     setSyncingServerNow(true);
     try {
       const res = await triggerAdminSheetSyncNow(token);
-      onSyncAdminData(res.adminData);
+      onSyncAdminData(res.adminData, false);
       onToast(res.message);
     } catch (error) {
       onToast(error instanceof Error ? error.message : "Server 8-tab sync failed");

@@ -37,11 +37,9 @@ import {
 } from "lucide-react";
 import { AdminBackendJoinerModal } from "./components/AdminBackendJoinerModal";
 import { AdminDashboardModal } from "./components/AdminDashboardModal";
-import { AgencyAdvanceBanner } from "./components/AgencyAdvanceBanner";
 import { CertificateModal } from "./components/CertificateModal";
 import { CreatorFeedbackSection } from "./components/CreatorFeedbackSection";
 import { CreatorPortalHub, type CreatorHubMode } from "./components/CreatorPortalHub";
-import { FeatureSuggestionBanner } from "./components/FeatureSuggestionBanner";
 import { HeroBroadcastCarousel } from "./components/HeroBroadcastCarousel";
 import { HostTrainingCenterView } from "./components/HostTrainingCenterView";
 import { HubPreviewModal, type HubModalKind } from "./components/HubPreviewModal";
@@ -510,7 +508,7 @@ export default function App() {
         adminRefreshTimer = null;
         const latestToken = adminTokenRef.current;
         if (!latestToken || !adminPanelOpenRef.current) return;
-        fetchAdminDashboard(latestToken, false, true)
+        fetchAdminDashboard(latestToken, false, false)
           .then((res) => {
             if (res?.adminData) {
               setAdminData(res.adminData);
@@ -1130,7 +1128,7 @@ export default function App() {
       {/* MAIN PORTAL CONTENT */}
       <main className="relative z-10 mx-auto max-w-6xl px-5 pb-24 sm:px-6">
         {/* HERO BROADCAST STAGE */}
-        <section className="pt-6 sm:pt-9">
+        <section className="pt-7 sm:pt-9">
           <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
             {/* Hero Text Column with Subtle Floating Motion */}
             <motion.div
@@ -1493,19 +1491,6 @@ export default function App() {
             </button>
           </section>
         )}
-
-        {/* ADVANCE AGENCY PARTNER APPLICATION BANNER (INBUILT FORM + DIRECT MAIL) */}
-        <AgencyAdvanceBanner lang={lang} onToast={showToast} />
-
-        {/* USER FEATURE & TOOL SUGGESTION BANNER */}
-        <FeatureSuggestionBanner
-          lang={lang}
-          agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
-          onToast={showToast}
-          onJumpToFullFeedback={
-            cfg.SHOW_FEEDBACK !== "NO" ? () => smoothJumpToSection("#feedbackSection") : undefined
-          }
-        />
 
         {/* EXTRA CUSTOM ADMIN HUB LINKS (ONLY IF CONFIGURED; NO EXTRA GAME BANNER) */}
         {filteredHubButtons.length > 0 && (
@@ -2230,6 +2215,7 @@ export default function App() {
             balanceRefreshVersion={balanceRefreshVersion}
             initialRoomId={initialPartyRoomId}
             initialRefPartyId={initialPartyRefId}
+            lang={lang}
             onClose={() => {
               setPartyOpen(false);
               setInitialPartyRoomId("");

@@ -20,7 +20,6 @@ import {
   Layers,
   Link2,
   LogOut,
-  Mail,
   Megaphone,
   MessageSquare,
   Plus,
@@ -329,7 +328,7 @@ export function AdminDashboardModal({
         status,
         admin_note: noteDrafts[requestId] || "",
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -343,7 +342,7 @@ export function AdminDashboardModal({
     try {
       const res = await deleteNocRequestAdmin(token, requestId);
       setConfirmDeleteId(null);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -360,7 +359,7 @@ export function AdminDashboardModal({
         status,
         admin_note: fbNoteDrafts[feedbackId] || "",
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -374,7 +373,7 @@ export function AdminDashboardModal({
     try {
       const res = await deleteFeedbackAdmin(token, feedbackId);
       setConfirmDeleteFbId(null);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -394,7 +393,7 @@ export function AdminDashboardModal({
         status,
         admin_note: appNoteDrafts[applicationId] || "",
       });
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -408,7 +407,7 @@ export function AdminDashboardModal({
     try {
       const res = await deleteAgencyApplicationAdmin(token, applicationId);
       setConfirmDeleteAppId(null);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -421,7 +420,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await syncFeedbackSheetAdmin(token, sheetUrlDraft.trim());
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -467,7 +466,7 @@ export function AdminDashboardModal({
       } catch {
         // Ignore storage restrictions
       }
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast("Download, Support & Gallery links saved & live across portal");
     } catch (err) {
       handleApiError(err);
@@ -480,7 +479,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminSettings(token, settingsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -521,7 +520,7 @@ export function AdminDashboardModal({
         newPassword: newPassword.trim() || undefined,
       });
       onTokenChange(res.token);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -543,7 +542,7 @@ export function AdminDashboardModal({
     try {
       const res = await resetPortalDefaultsAdmin(token);
       setConfirmReset(false);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -556,7 +555,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminNocPolicy(token, policyDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -569,7 +568,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminNews(token, newsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -582,7 +581,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminButtons(token, buttonsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -595,7 +594,7 @@ export function AdminDashboardModal({
     setBusy(true);
     try {
       const res = await saveAdminFaqs(token, faqsDraft);
-      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
       onToast(res.message);
     } catch (err) {
       handleApiError(err);
@@ -1289,11 +1288,7 @@ export function AdminDashboardModal({
                       Advance Agency Applications
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      Applications submitted from the main page banner (target email:{" "}
-                      <span className="font-mono-tabular font-semibold">
-                        superwings280@gmail.com
-                      </span>
-                      ).
+                      Applications submitted from the Advance Agency Partner banner (saved directly in Admin Portal &amp; Google Sheet).
                     </p>
                   </div>
                   <div className="font-mono-tabular text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -1331,14 +1326,6 @@ export function AdminDashboardModal({
                                 Hosts:{" "}
                                 <strong className="font-mono-tabular text-slate-900 dark:text-slate-100">
                                   {app.host_count}
-                                </strong>
-                              </span>
-                              <span className="inline-flex items-center gap-1">
-                                <Mail className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-                                Mail:{" "}
-                                <strong className="font-mono-tabular">
-                                  {app.email_status}
-                                  {app.email_provider ? ` (${app.email_provider})` : ""}
                                 </strong>
                               </span>
                             </div>

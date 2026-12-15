@@ -75,7 +75,7 @@ export interface AgencyApplicationRecord {
   whatsapp_number: string;
   host_count: number;
   recipient_email: string;
-  email_status: "SENT" | "PENDING_ACTIVATION" | "QUEUED";
+  email_status: "SENT" | "PENDING_ACTIVATION" | "QUEUED" | "PORTAL_ONLY";
   email_provider?: string;
   email_note?: string;
   sheet_synced?: boolean;
@@ -212,6 +212,7 @@ export interface SheetSyncTombstones {
   feedback: Record<string, number>;
   redemptions: Record<string, number>;
   archive?: Record<string, number>;
+  agencyApplications?: Record<string, number>;
   partyUsers?: Record<string, number>;
   partyRooms?: Record<string, number>;
   partyMessages?: Record<string, number>;
@@ -261,6 +262,7 @@ export interface SheetSyncSnapshot {
   feedbackIds: string[];
   redemptionIds: string[];
   archiveIds: string[];
+  agencyApplicationIds?: string[];
   partyUserIds?: string[];
   partyRoomIds?: string[];
   partyMessageIds?: string[];
@@ -274,6 +276,7 @@ export interface SheetSyncSnapshot {
   redemptionBaselines: Record<string, { status: string; adminNote: string }>;
   partyUserBaselines?: Record<string, SheetPartyUserSyncBaseline>;
   partyRoomBaselines?: Record<string, SheetPartyRoomSyncBaseline>;
+  closedRoomTimestamps?: Record<string, number>;
   deletedTombstones: SheetSyncTombstones;
 }
 
