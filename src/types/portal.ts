@@ -65,6 +65,24 @@ export interface CreatorFeedbackRecord {
   sheet_sync_error?: string;
 }
 
+export type AgencyApplicationStatus = "NEW" | "CONTACTED" | "APPROVED";
+
+export interface AgencyApplicationRecord {
+  application_id: string;
+  submitted_at: string;
+  created_at_iso?: string;
+  agency_name: string;
+  whatsapp_number: string;
+  host_count: number;
+  recipient_email: string;
+  email_status: "SENT" | "PENDING_ACTIVATION" | "QUEUED";
+  email_provider?: string;
+  email_note?: string;
+  sheet_synced?: boolean;
+  status: AgencyApplicationStatus;
+  admin_note: string;
+}
+
 export interface NocPolicyTier {
   tier_id: string;
   level_range: string;
@@ -177,6 +195,7 @@ export interface AdminDashboardData {
   nocPolicy: NocPolicyTier[];
   nocRequests: NocRequestRecord[];
   feedback: CreatorFeedbackRecord[];
+  agencyApplications?: AgencyApplicationRecord[];
   news: NewsItem[];
   buttons: HubButtonItem[];
   faqs: FaqItem[];
@@ -196,6 +215,8 @@ export interface SheetSyncTombstones {
   partyUsers?: Record<string, number>;
   partyRooms?: Record<string, number>;
   partyMessages?: Record<string, number>;
+  partySystemMessages?: Record<string, number>;
+  partyReports?: Record<string, number>;
 }
 
 export interface SheetPartyUserSyncBaseline {
@@ -211,6 +232,8 @@ export interface SheetPartyUserSyncBaseline {
   banReason: string;
   globalCommentMutedUntilIso: string;
   globalMuteReason: string;
+  globalMicBannedUntilIso?: string;
+  globalMicBanReason?: string;
   blacklistCsv: string;
   followersCsv?: string;
   followingCsv?: string;
@@ -241,6 +264,8 @@ export interface SheetSyncSnapshot {
   partyUserIds?: string[];
   partyRoomIds?: string[];
   partyMessageIds?: string[];
+  partySystemMessageIds?: string[];
+  partyReportIds?: string[];
   nocRequestBaselines: Record<
     string,
     { status: string; admin_note: string; certificate_no: string }
@@ -257,6 +282,7 @@ export interface StoredPortalDatabase {
   nocPolicy: NocPolicyTier[];
   nocRequests: NocRequestRecord[];
   feedback: CreatorFeedbackRecord[];
+  agencyApplications?: AgencyApplicationRecord[];
   news: NewsItem[];
   buttons: HubButtonItem[];
   faqs: FaqItem[];

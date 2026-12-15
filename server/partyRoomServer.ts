@@ -26,6 +26,8 @@ import type {
   PartyNotification,
   PartyProfileFrameId,
   PartyPublicUserCard,
+  PartyReportPenaltyType,
+  PartyReportRecord,
   PartyRoomMap,
   PartyRoomMuteRecord,
   PartyRoomSeatedPreview,
@@ -34,6 +36,7 @@ import type {
   PartyRoomTheme,
   PartySeatInvite,
   PartySeatState,
+  PartySystemMessage,
   PartyUserProfile,
   StoredPartyRoomRecord,
 } from "../src/types/party.ts";
@@ -51,6 +54,8 @@ interface PartyServerDeps {
   pushFullStateToSheetNow?: (db: StoredPortalDatabase) => Promise<unknown>;
   ensureInitialSheetHydrated?: () => Promise<void>;
   markPartyMessageDeletedTombstone?: (db: StoredPortalDatabase, messageId: string) => void;
+  markSystemMessageDeletedTombstone?: (db: StoredPortalDatabase, sysId: string) => void;
+  markReportDeletedTombstone?: (db: StoredPortalDatabase, reportId: string) => void;
 }
 
 const PARTY_COOKIE_NAME = "udan_party_session";
@@ -216,6 +221,8 @@ export function createDefaultPartyData(): PartyDatabaseSlice {
     users: [],
     rooms: [],
     directMessages: [],
+    systemMessages: [],
+    reports: [],
   };
 }
 
@@ -235,7 +242,67 @@ export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
   if (!Array.isArray(db.partyData.directMessages)) {
     db.partyData.directMessages = [];
   }
+  if (!Array.isArray(db.partyData.systemMessages)) {
+    db.partyData.systemMessages = [];
+  }
+  if (!Array.isArray(db.partyData.reports)) {
+    db.partyData.reports = [];
+  }
   return db.partyData;
+}
+
+function resolveModerationDuration(
+  rawDuration: string,
+  customHours?: number,
+  customDays?: number
+): { ok: true; untilIso: string; label: string; isClear: boolean } | { ok: false; error: string } {
+  const dur = String(rawDuration || "").trim().toLowerCase();
+  if (dur === "unban" || dur === "unmute" || dur === "clear" || dur === "0") {
+    return { ok: true, untilIso: "", label: "Lifted", isClear: true };
+  }
+  if (dur === "permanent" || dur === "perm") {
+    return { ok: true, untilIso: "PERMANENT", label: "Permanent", isClear: false };
+  }
+  const fixedHoursMap: Record<string, { hours: number; label: string }> = {
+    "1h": { hours: 1, label: "1 Hour" },
+    "6h": { hours: 6, label: "6 Hours" },
+    "12h": { hours: 12, label: "12 Hours" },
+    "24h": { hours: 24, label: "24 Hours" },
+    "7d": { hours: 168, label: "7 Days" },
+    "10d": { hours: 240, label: "10 Days" },
+  };
+  if (fixedHoursMap[dur]) {
+    const spec = fixedHoursMap[dur];
+    return {
+      ok: true,
+      untilIso: new Date(Date.now() + spec.hours * 3600 * 1000).toISOString(),
+      label: spec.label,
+      isClear: false,
+    };
+  }
+  const hrsFromCustom =
+    Number(customHours || 0) > 0
+      ? Number(customHours)
+      : Number(customDays || 0) > 0
+        ? Number(customDays) * 24
+        : 0;
+  if (!Number.isFinite(hrsFromCustom) || hrsFromCustom <= 0 || hrsFromCustom > 87600) {
+    return {
+      ok: false,
+      error: "Provide a valid duration (24h, 7d, 10d, custom hours/days, or permanent).",
+    };
+  }
+  const roundedHrs = Math.max(1, Math.round(hrsFromCustom));
+  const label =
+    roundedHrs % 24 === 0 && roundedHrs >= 24
+      ? `${roundedHrs / 24} Day${roundedHrs / 24 === 1 ? "" : "s"}`
+      : `${roundedHrs} Hour${roundedHrs === 1 ? "" : "s"}`;
+  return {
+    ok: true,
+    untilIso: new Date(Date.now() + roundedHrs * 3600 * 1000).toISOString(),
+    label,
+    isClear: false,
+  };
 }
 
 function hashRoomPin(pin: string, salt = crypto.randomBytes(12).toString("hex")): string {
@@ -329,6 +396,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     pushFullStateToSheetNow,
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
+    markSystemMessageDeletedTombstone,
+    markReportDeletedTombstone,
   } = deps;
 
   const liveRooms = new Map<string, LiveRoomRuntime>();
@@ -567,6 +636,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
       isBanned: isTimeRestrictionActive(target.bannedUntilIso),
       isGlobalCommentMuted: isTimeRestrictionActive(target.globalCommentMutedUntilIso),
+      isGlobalMicBanned: isTimeRestrictionActive(target.globalMicBannedUntilIso),
       liveRoomId: liveRoom ? liveRoom.roomId : null,
       liveRoomTitle: liveRoom ? liveRoom.title : null,
       liveRoomLocked: liveRoom ? liveRoom.isLocked : false,
@@ -1002,6 +1072,31 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             forceCloseRoom(roomId, "Room closed because host account was suspended.");
           }
         }
+      } else if (isTimeRestrictionActive(u.globalMicBannedUntilIso)) {
+        for (const live of liveRooms.values()) {
+          if (!live.isActive) continue;
+          for (const s of live.seats) {
+            if (s.occupantPartyId === u.partyId) {
+              s.isMutedByHost = true;
+              s.isSelfMuted = true;
+              s.isSpeaking = false;
+            }
+          }
+        }
+      }
+      for (const client of connectedClients) {
+        if (client.partyId === u.partyId) {
+          sendWs(client.ws, { type: "user_moderation_updated", profile: u });
+        }
+      }
+    }
+
+    for (const client of connectedClients) {
+      if (client.partyId) {
+        sendWs(client.ws, {
+          type: "system_messages_sync",
+          systemMessages: partyData.systemMessages || [],
+        });
       }
     }
 
@@ -1120,6 +1215,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         sessionToken: token,
         profile: user,
         rooms: listVisibleRoomsForUser(db, user),
+        systemMessages: partyData.systemMessages || [],
         message: isNew
           ? `Welcome! Your unique Team Party ID is ${user.partyId}.`
           : `Welcome back, ${user.name}!`,
@@ -1169,6 +1265,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       profile: auth.user,
       rooms: listVisibleRoomsForUser(db, auth.user),
       blacklistedUsers,
+      systemMessages: partyData.systemMessages || [],
     });
   });
 
@@ -2008,6 +2105,142 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.get("/api/party/system-messages", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    res.json({
+      success: true,
+      systemMessages: partyData.systemMessages || [],
+    });
+  });
+
+  app.post("/api/party/report", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const actor = auth.user;
+    if (isTimeRestrictionActive(actor.bannedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        message: `Your account is suspended (${formatRemainingRestriction(actor.bannedUntilIso)}).`,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      reportType?: "account" | "comment";
+      targetPartyId?: string;
+      reason?: string;
+      details?: string;
+      evidenceMessageId?: string;
+      evidenceCommentText?: string;
+      evidenceCommentAtIso?: string;
+      evidenceRoomId?: string;
+      evidenceRoomTitle?: string;
+    };
+
+    const partyData = getPartySlice(db);
+    const targetPid = String(body.targetPartyId || "").trim();
+    const targetUser = partyData.users.find(
+      (u) => u.partyId.toLowerCase() === targetPid.toLowerCase()
+    );
+    if (!targetUser) {
+      res.status(404).json({ success: false, message: "Reported user account not found." });
+      return;
+    }
+    if (targetUser.partyId === actor.partyId) {
+      res.status(400).json({ success: false, message: "You cannot report your own account." });
+      return;
+    }
+
+    const reason = String(body.reason || "").trim().slice(0, 80);
+    if (reason.length < 3) {
+      res.status(400).json({ success: false, message: "Please select or enter a valid report reason." });
+      return;
+    }
+    const details = String(body.details || "").trim().slice(0, 400);
+    const reportType: "account" | "comment" = body.reportType === "comment" ? "comment" : "account";
+    const evidenceMessageId = String(body.evidenceMessageId || "").trim().slice(0, 64);
+    const evidenceCommentText = String(body.evidenceCommentText || "").trim().slice(0, 320);
+
+    if (reportType === "comment" && !evidenceCommentText) {
+      res.status(400).json({
+        success: false,
+        message: "Comment evidence text is missing for this comment report.",
+      });
+      return;
+    }
+
+    if (!Array.isArray(partyData.reports)) {
+      partyData.reports = [];
+    }
+
+    // Prevent duplicate spam report for same comment or rapid repeated report on same user within 30s
+    const duplicate = partyData.reports.find(
+      (r) =>
+        r.reporterPartyId === actor.partyId &&
+        r.targetPartyId === targetUser.partyId &&
+        r.status === "pending" &&
+        ((reportType === "comment" && evidenceMessageId && r.evidenceMessageId === evidenceMessageId) ||
+          Date.now() - Date.parse(r.createdAtIso) < 30_000)
+    );
+    if (duplicate) {
+      res.status(429).json({
+        success: false,
+        message: "You have already submitted this report. Admin is reviewing it.",
+      });
+      return;
+    }
+
+    const report: PartyReportRecord = {
+      id: `RPT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+      reportType,
+      reporterPartyId: actor.partyId,
+      reporterName: actor.name,
+      reporterDp: actor.dp,
+      targetPartyId: targetUser.partyId,
+      targetName: targetUser.name,
+      targetDp: targetUser.dp,
+      reason,
+      details,
+      ...(reportType === "comment"
+        ? {
+            evidenceMessageId: evidenceMessageId || undefined,
+            evidenceCommentText,
+            evidenceCommentAtIso: String(body.evidenceCommentAtIso || "").trim() || undefined,
+            evidenceRoomId: String(body.evidenceRoomId || "").trim() || undefined,
+            evidenceRoomTitle: String(body.evidenceRoomTitle || "").trim().slice(0, 60) || undefined,
+          }
+        : {}),
+      status: "pending",
+      createdAtIso: new Date().toISOString(),
+    };
+
+    partyData.reports.unshift(report);
+    if (partyData.reports.length > 500) {
+      partyData.reports = partyData.reports.slice(0, 500);
+    }
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    res.json({
+      success: true,
+      report,
+      message:
+        reportType === "comment"
+          ? `Comment report with evidence submitted against ${targetUser.name} (${targetUser.partyId}).`
+          : `Report submitted against ${targetUser.name} (${targetUser.partyId}).`,
+    });
+  });
+
   app.post("/api/party/rooms/:roomId/close", (req, res) => {
     const db = ensureDatabase();
     const auth = resolvePartyAuth(req, db);
@@ -2436,8 +2669,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const partyData = getPartySlice(db);
     const body = (req.body || {}) as {
       partyId?: string;
-      duration?: "unban" | "6h" | "12h" | "24h" | "7d" | "permanent" | string;
+      duration?: string;
       customHours?: number;
+      customDays?: number;
       reason?: string;
     };
     const pid = String(body.partyId || "").trim().toLowerCase();
@@ -2447,11 +2681,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
-    const duration = String(body.duration || "").toLowerCase();
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || ""),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok) {
+      res.status(400).json({ success: false, message: parsedDur.error });
+      return;
+    }
     const reason = String(body.reason || "").trim().slice(0, 160);
-    let label = "";
-
-    if (duration !== "unban" && duration !== "0" && reason.length < 3) {
+    if (!parsedDur.isClear && reason.length < 3) {
       res.status(400).json({
         success: false,
         message: "Ban reason is required (at least 3 characters).",
@@ -2459,27 +2699,15 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
-    if (duration === "unban" || duration === "0") {
+    let label = "";
+    if (parsedDur.isClear) {
       user.bannedUntilIso = "";
       user.banReason = "";
       label = `Suspension lifted for ${user.name} (${user.partyId}).`;
-    } else if (duration === "permanent") {
-      user.bannedUntilIso = "PERMANENT";
-      user.banReason = reason;
-      label = `${user.name} (${user.partyId}) suspended PERMANENTLY.`;
     } else {
-      let hours = Number(body.customHours || 0);
-      if (duration === "6h") hours = 6;
-      else if (duration === "12h") hours = 12;
-      else if (duration === "24h") hours = 24;
-      else if (duration === "7d") hours = 168;
-      if (!Number.isFinite(hours) || hours <= 0) {
-        res.status(400).json({ success: false, message: "Provide a valid suspension duration." });
-        return;
-      }
-      user.bannedUntilIso = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+      user.bannedUntilIso = parsedDur.untilIso;
       user.banReason = reason;
-      label = `${user.name} (${user.partyId}) suspended for ${hours}h.`;
+      label = `${user.name} (${user.partyId}) suspended for ${parsedDur.label}.`;
     }
 
     user.updatedAtIso = new Date().toISOString();
@@ -2493,6 +2721,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           forceCloseRoom(room.roomId, "Room closed because host account was suspended.");
         }
       }
+    } else {
+      sendToPartyUser(user.partyId, { type: "user_moderation_updated", profile: user });
     }
 
     if (pushFullStateToSheetNow) {
@@ -2511,7 +2741,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const partyData = getPartySlice(db);
     const body = (req.body || {}) as {
       partyId?: string;
-      duration?: "unmute" | "1h" | "6h" | "12h" | "24h" | "permanent";
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
       reason?: string;
     };
     const pid = String(body.partyId || "").trim().toLowerCase();
@@ -2521,29 +2753,120 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
-    const duration = String(body.duration || "").toLowerCase();
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || ""),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok) {
+      res.status(400).json({ success: false, message: parsedDur.error });
+      return;
+    }
     const reason = String(body.reason || "").trim().slice(0, 140);
     let label = "";
 
-    if (duration === "unmute") {
+    if (parsedDur.isClear) {
       user.globalCommentMutedUntilIso = "";
       user.globalMuteReason = "";
       label = `Comment mute removed for ${user.name}.`;
-    } else if (duration === "permanent") {
-      user.globalCommentMutedUntilIso = "PERMANENT";
-      user.globalMuteReason = reason || "Permanently muted from commenting by Admin.";
-      label = `${user.name} permanently muted from room comments.`;
     } else {
-      const hrsMap: Record<string, number> = { "1h": 1, "6h": 6, "12h": 12, "24h": 24 };
-      const hrs = hrsMap[duration] || 6;
-      user.globalCommentMutedUntilIso = new Date(Date.now() + hrs * 3600 * 1000).toISOString();
-      user.globalMuteReason = reason || `Muted from commenting for ${hrs} hours by Admin.`;
-      label = `${user.name} muted from room comments for ${hrs}h.`;
+      user.globalCommentMutedUntilIso = parsedDur.untilIso;
+      user.globalMuteReason =
+        reason || `Comment banned for ${parsedDur.label} by Admin.`;
+      label = `${user.name} comment banned for ${parsedDur.label}.`;
     }
 
     user.updatedAtIso = new Date().toISOString();
     user.sheetSynced = false;
     saveDatabase(db);
+
+    sendToPartyUser(user.partyId, { type: "user_moderation_updated", profile: user });
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) broadcastRoomSnapshot(activeRoom);
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+
+    res.json({
+      success: true,
+      message: label,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/user/mic-ban", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
+      reason?: string;
+    };
+    const pid = String(body.partyId || "").trim().toLowerCase();
+    const user = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || ""),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok) {
+      res.status(400).json({ success: false, message: parsedDur.error });
+      return;
+    }
+
+    const reason = String(body.reason || "").trim().slice(0, 160);
+    let label = "";
+
+    if (parsedDur.isClear) {
+      user.globalMicBannedUntilIso = "";
+      user.globalMicBanReason = "";
+      label = `Mic ban lifted for ${user.name}.`;
+      // Release host/admin forced mute on any occupied seat unless host explicitly muted them? Unbanning cleanly restores self-mute control
+      for (const room of liveRooms.values()) {
+        if (!room.isActive) continue;
+        for (const s of room.seats) {
+          if (s.occupantPartyId === user.partyId) {
+            s.isMutedByHost = false;
+          }
+        }
+      }
+    } else {
+      user.globalMicBannedUntilIso = parsedDur.untilIso;
+      user.globalMicBanReason =
+        reason || `Mic banned for ${parsedDur.label} by Admin.`;
+      label = `${user.name} mic banned for ${parsedDur.label}.`;
+      for (const room of liveRooms.values()) {
+        if (!room.isActive) continue;
+        for (const s of room.seats) {
+          if (s.occupantPartyId === user.partyId) {
+            s.isMutedByHost = true;
+            s.isSelfMuted = true;
+            s.isSpeaking = false;
+          }
+        }
+        broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: user.partyId });
+      }
+    }
+
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+
+    sendToPartyUser(user.partyId, { type: "user_moderation_updated", profile: user });
+    if (!parsedDur.isClear) {
+      sendToPartyUser(user.partyId, {
+        type: "error",
+        message: `Admin banned your mic (${parsedDur.label}): ${user.globalMicBanReason}`,
+      });
+    }
 
     const activeRoom = findLiveRoomOfUser(user.partyId);
     if (activeRoom) broadcastRoomSnapshot(activeRoom);
@@ -2555,6 +2878,264 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     res.json({
       success: true,
       message: label,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/system-message", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      title?: string;
+      message?: string;
+      priority?: "normal" | "important" | "urgent";
+    };
+    const title =
+      String(body.title || "").trim().slice(0, 80) || "TEAM PARTY System Message";
+    const message = String(body.message || "").trim().slice(0, 600);
+    if (message.length < 3) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a system message (at least 3 characters).",
+      });
+      return;
+    }
+    const priority: "normal" | "important" | "urgent" =
+      body.priority === "urgent" || body.priority === "important" ? body.priority : "normal";
+
+    const sysMsg: PartySystemMessage = {
+      id: `SYS-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+      title,
+      message,
+      priority,
+      createdAtIso: new Date().toISOString(),
+    };
+
+    if (!Array.isArray(partyData.systemMessages)) {
+      partyData.systemMessages = [];
+    }
+    partyData.systemMessages.unshift(sysMsg);
+    if (partyData.systemMessages.length > 100) {
+      partyData.systemMessages = partyData.systemMessages.slice(0, 100);
+    }
+    saveDatabase(db);
+
+    for (const client of connectedClients) {
+      if (client.partyId) {
+        sendWs(client.ws, {
+          type: "system_message_created",
+          systemMessage: sysMsg,
+        });
+      }
+    }
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+
+    res.json({
+      success: true,
+      systemMessage: sysMsg,
+      message: "System Message sent to all Party Users!",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/system-message/delete", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as { id?: string };
+    const sysId = String(body.id || "").trim();
+    if (!sysId) {
+      res.status(400).json({ success: false, message: "System message ID is required." });
+      return;
+    }
+    const before = (partyData.systemMessages || []).length;
+    partyData.systemMessages = (partyData.systemMessages || []).filter((s) => s.id !== sysId);
+    if (partyData.systemMessages.length === before) {
+      res.status(404).json({ success: false, message: "System message not found." });
+      return;
+    }
+    if (markSystemMessageDeletedTombstone) {
+      markSystemMessageDeletedTombstone(db, sysId);
+    }
+    saveDatabase(db);
+
+    for (const client of connectedClients) {
+      if (client.partyId) {
+        sendWs(client.ws, {
+          type: "system_message_deleted",
+          id: sysId,
+        });
+      }
+    }
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+
+    res.json({
+      success: true,
+      message: "System message deleted for all users.",
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/report/action", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      reportId?: string;
+      actionType?: PartyReportPenaltyType | "dismiss";
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
+      reason?: string;
+    };
+
+    const reportId = String(body.reportId || "").trim();
+    const report = (partyData.reports || []).find((r) => r.id === reportId);
+    if (!report) {
+      res.status(404).json({ success: false, message: "Report not found." });
+      return;
+    }
+
+    const actionType = String(body.actionType || "dismiss").trim().toLowerCase();
+    const reason = String(body.reason || "").trim().slice(0, 160) || report.reason;
+    const nowIso = new Date().toISOString();
+
+    if (actionType === "dismiss" || actionType === "none") {
+      report.status = "dismissed";
+      report.adminPenaltyType = "none";
+      report.adminActionNote = reason;
+      report.resolvedAtIso = nowIso;
+      saveDatabase(db);
+      if (pushFullStateToSheetNow) await pushFullStateToSheetNow(db);
+      res.json({
+        success: true,
+        message: "Report dismissed.",
+        adminData: buildAdminDashboardData(db),
+      });
+      return;
+    }
+
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || "24h"),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok || parsedDur.isClear) {
+      res.status(400).json({
+        success: false,
+        message: !parsedDur.ok ? parsedDur.error : "Select a valid ban duration.",
+      });
+      return;
+    }
+
+    const targetUser = partyData.users.find(
+      (u) => u.partyId.toLowerCase() === report.targetPartyId.toLowerCase()
+    );
+    if (!targetUser) {
+      res.status(404).json({ success: false, message: "Target user account not found." });
+      return;
+    }
+
+    let actionSummary = "";
+    if (actionType === "mic_ban") {
+      targetUser.globalMicBannedUntilIso = parsedDur.untilIso;
+      targetUser.globalMicBanReason = reason;
+      for (const room of liveRooms.values()) {
+        if (!room.isActive) continue;
+        for (const s of room.seats) {
+          if (s.occupantPartyId === targetUser.partyId) {
+            s.isMutedByHost = true;
+            s.isSelfMuted = true;
+            s.isSpeaking = false;
+          }
+        }
+        broadcastToRoom(room.roomId, { type: "webrtc_peer_left", partyId: targetUser.partyId });
+      }
+      sendToPartyUser(targetUser.partyId, {
+        type: "user_moderation_updated",
+        profile: targetUser,
+      });
+      sendToPartyUser(targetUser.partyId, {
+        type: "error",
+        message: `Admin banned your mic (${parsedDur.label}): ${reason}`,
+      });
+      const activeRoom = findLiveRoomOfUser(targetUser.partyId);
+      if (activeRoom) broadcastRoomSnapshot(activeRoom);
+      actionSummary = `Mic Ban (${parsedDur.label}) applied to ${targetUser.name}.`;
+    } else if (actionType === "comment_ban") {
+      targetUser.globalCommentMutedUntilIso = parsedDur.untilIso;
+      targetUser.globalMuteReason = reason;
+      sendToPartyUser(targetUser.partyId, {
+        type: "user_moderation_updated",
+        profile: targetUser,
+      });
+      const activeRoom = findLiveRoomOfUser(targetUser.partyId);
+      if (activeRoom) broadcastRoomSnapshot(activeRoom);
+      actionSummary = `Comment Ban (${parsedDur.label}) applied to ${targetUser.name}.`;
+    } else if (actionType === "account_suspend") {
+      targetUser.bannedUntilIso = parsedDur.untilIso;
+      targetUser.banReason = reason;
+      kickUserFromAllRooms(targetUser.partyId, reason);
+      for (const room of liveRooms.values()) {
+        if (room.hostPartyId === targetUser.partyId && room.isActive) {
+          forceCloseRoom(room.roomId, "Room closed because host account was suspended.");
+        }
+      }
+      actionSummary = `Account Suspended (${parsedDur.label}) for ${targetUser.name}.`;
+    } else {
+      res.status(400).json({ success: false, message: "Invalid moderation action type." });
+      return;
+    }
+
+    targetUser.updatedAtIso = nowIso;
+    targetUser.sheetSynced = false;
+    report.status = "action_taken";
+    report.adminPenaltyType = actionType as PartyReportPenaltyType;
+    report.adminPenaltyDurationLabel = parsedDur.label;
+    report.adminActionNote = reason;
+    report.resolvedAtIso = nowIso;
+    saveDatabase(db);
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+
+    res.json({
+      success: true,
+      message: actionSummary,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.post("/api/admin/party/report/delete", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as { reportId?: string };
+    const reportId = String(body.reportId || "").trim();
+    if (!reportId) {
+      res.status(400).json({ success: false, message: "Report ID is required." });
+      return;
+    }
+    const before = (partyData.reports || []).length;
+    partyData.reports = (partyData.reports || []).filter((r) => r.id !== reportId);
+    if (partyData.reports.length === before) {
+      res.status(404).json({ success: false, message: "Report not found." });
+      return;
+    }
+    if (markReportDeletedTombstone) {
+      markReportDeletedTombstone(db, reportId);
+    }
+    saveDatabase(db);
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+    res.json({
+      success: true,
+      message: "Report deleted.",
       adminData: buildAdminDashboardData(db),
     });
   });
@@ -2608,7 +3189,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     res.json({
       success: true,
       message: `Party Room ${roomId} closed by Admin.`,
-      adminData: buildAdminDashboardData(ensureDatabase()),
+      adminData: buildAdminDashboardData(db),
     });
   });
 
@@ -2852,10 +3433,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         // Keep chosenSeat.isLocked intact so invited speakers can sit on LOCKED seats
         // without opening the seat to uninvited users!
+        const actorMicBanned = isTimeRestrictionActive(actor.globalMicBannedUntilIso);
         chosenSeat.occupantPartyId = actor.partyId;
-        chosenSeat.isMutedByHost = false;
-        chosenSeat.isSelfMuted = Boolean(msg.muted);
+        chosenSeat.isMutedByHost = actorMicBanned;
+        chosenSeat.isSelfMuted = actorMicBanned ? true : Boolean(msg.muted);
         chosenSeat.isSpeaking = false;
+        if (actorMicBanned) {
+          sendWs(ws, {
+            type: "error",
+            message: `Your mic is banned by Admin (${formatRemainingRestriction(actor.globalMicBannedUntilIso)}).`,
+          });
+        }
 
         sendWs(ws, {
           type: "room_joined",
@@ -3218,10 +3806,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             s.isSelfMuted = true;
           }
         }
+        const actorMicBanned = isTimeRestrictionActive(actor.globalMicBannedUntilIso);
         targetSeat.occupantPartyId = actor.partyId;
-        targetSeat.isMutedByHost = false;
-        targetSeat.isSelfMuted = Boolean(msg.muted);
+        targetSeat.isMutedByHost = actorMicBanned;
+        targetSeat.isSelfMuted = actorMicBanned ? true : Boolean(msg.muted);
         targetSeat.isSpeaking = false;
+        if (actorMicBanned) {
+          sendWs(ws, {
+            type: "error",
+            message: `Your mic is banned by Admin (${formatRemainingRestriction(actor.globalMicBannedUntilIso)}).`,
+          });
+        }
         broadcastRoomSnapshot(room);
         broadcastRoomsUpdated(db);
         return;
@@ -3252,6 +3847,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           sendWs(ws, { type: "error", message: "Take a Crown Seat first to use your microphone." });
           return;
         }
+        if (!Boolean(msg.muted) && isTimeRestrictionActive(actor.globalMicBannedUntilIso)) {
+          sendWs(ws, {
+            type: "error",
+            message: `Your mic is banned by Admin (${formatRemainingRestriction(actor.globalMicBannedUntilIso)})${actor.globalMicBanReason ? ` — ${actor.globalMicBanReason}` : ""}.`,
+          });
+          return;
+        }
         if (seat.isMutedByHost) {
           sendWs(ws, { type: "error", message: "Your mic is muted by the Room Host or Admin." });
           return;
@@ -3265,7 +3867,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       if (type === "seat_speaking") {
         const seat = room.seats.find((s) => s.occupantPartyId === actor.partyId);
         if (!seat) return;
-        const speaking = Boolean(msg.speaking) && !seat.isSelfMuted && !seat.isMutedByHost;
+        const speaking =
+          Boolean(msg.speaking) &&
+          !seat.isSelfMuted &&
+          !seat.isMutedByHost &&
+          !isTimeRestrictionActive(actor.globalMicBannedUntilIso);
         if (seat.isSpeaking !== speaking) {
           seat.isSpeaking = speaking;
           broadcastToRoom(room.roomId, {
@@ -3471,6 +4077,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
       // Free Peer-to-Peer WebRTC Voice Signaling strictly scoped to participants in the same room
       if (type === "webrtc_offer" || type === "webrtc_answer" || type === "webrtc_ice") {
+        if (type === "webrtc_offer" && isTimeRestrictionActive(actor.globalMicBannedUntilIso)) {
+          return;
+        }
         const toPartyId = String(msg.toPartyId || "").trim();
         if (!toPartyId || toPartyId === actor.partyId) return;
         for (const peer of connectedClients) {

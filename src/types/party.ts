@@ -112,6 +112,8 @@ export interface PartyUserProfile {
   banReason: string;
   globalCommentMutedUntilIso: string; // "" | "PERMANENT" | ISO timestamp
   globalMuteReason: string;
+  globalMicBannedUntilIso?: string; // "" | "PERMANENT" | ISO timestamp
+  globalMicBanReason?: string;
   blacklist: string[]; // Array of partyIds blacklisted by this user
   followers?: string[]; // Array of partyIds following this user
   following?: string[]; // Array of partyIds this user follows
@@ -139,6 +141,7 @@ export interface PartyPublicUserCard {
   sharesCount: number;
   isBanned: boolean;
   isGlobalCommentMuted: boolean;
+  isGlobalMicBanned?: boolean;
   liveRoomId?: string | null;
   liveRoomTitle?: string | null;
   liveRoomLocked?: boolean;
@@ -225,9 +228,45 @@ export interface StoredPartyRoomRecord {
   isActive: boolean;
 }
 
+export interface PartySystemMessage {
+  id: string;
+  title: string;
+  message: string;
+  priority: "normal" | "important" | "urgent";
+  createdAtIso: string;
+}
+
+export type PartyReportPenaltyType = "none" | "mic_ban" | "comment_ban" | "account_suspend";
+
+export interface PartyReportRecord {
+  id: string;
+  reportType: "account" | "comment";
+  reporterPartyId: string;
+  reporterName: string;
+  reporterDp: string;
+  targetPartyId: string;
+  targetName: string;
+  targetDp: string;
+  reason: string;
+  details: string;
+  evidenceMessageId?: string;
+  evidenceCommentText?: string;
+  evidenceCommentAtIso?: string;
+  evidenceRoomId?: string;
+  evidenceRoomTitle?: string;
+  status: "pending" | "action_taken" | "dismissed";
+  adminPenaltyType?: PartyReportPenaltyType;
+  adminPenaltyDurationLabel?: string;
+  adminActionNote?: string;
+  resolvedAtIso?: string;
+  createdAtIso: string;
+}
+
 export interface PartyDatabaseSlice {
   nextIdSeq: number;
   users: PartyUserProfile[];
   rooms: StoredPartyRoomRecord[];
   directMessages?: PartyDirectMessage[];
+  systemMessages?: PartySystemMessage[];
+  reports?: PartyReportRecord[];
 }

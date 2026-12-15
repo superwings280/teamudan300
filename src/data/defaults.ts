@@ -285,6 +285,7 @@ export function createDefaultPortalDatabase(): StoredPortalDatabase {
         },
       ];
     })(),
+    agencyApplications: [],
     news: [
       {
         id: "news_1",

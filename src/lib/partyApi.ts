@@ -6,10 +6,13 @@ import type {
   PartyNotification,
   PartyProfileFrameId,
   PartyPublicUserCard,
+  PartyReportPenaltyType,
+  PartyReportRecord,
   PartyRoomMap,
   PartyRoomSnapshot,
   PartyRoomSummary,
   PartyRoomTheme,
+  PartySystemMessage,
   PartyUserProfile,
 } from "../types/party";
 import type { AdminDashboardData } from "../types/portal";
@@ -55,6 +58,7 @@ export async function authPartyWithGoogle(
   sessionToken: string;
   profile: PartyUserProfile;
   rooms: PartyRoomSummary[];
+  systemMessages?: PartySystemMessage[];
   message: string;
 }> {
   return partyRequest("/api/party/auth/google", {
@@ -69,6 +73,7 @@ export async function fetchPartyMe(token?: string): Promise<{
   profile: PartyUserProfile | null;
   rooms: PartyRoomSummary[];
   blacklistedUsers: PartyPublicUserCard[];
+  systemMessages?: PartySystemMessage[];
 }> {
   return partyRequest("/api/party/me", { method: "GET" }, token);
 }
@@ -432,14 +437,50 @@ export async function claimPartyReferralXp(
   );
 }
 
+export async function fetchPartySystemMessages(token?: string): Promise<{
+  success: boolean;
+  systemMessages: PartySystemMessage[];
+}> {
+  return partyRequest("/api/party/system-messages", { method: "GET" }, token);
+}
+
+export async function submitPartyReport(
+  payload: {
+    reportType: "account" | "comment";
+    targetPartyId: string;
+    reason: string;
+    details?: string;
+    evidenceMessageId?: string;
+    evidenceCommentText?: string;
+    evidenceCommentAtIso?: string;
+    evidenceRoomId?: string;
+    evidenceRoomTitle?: string;
+  },
+  token?: string
+): Promise<{
+  success: boolean;
+  report: PartyReportRecord;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/report",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
 /* ==================== ADMIN PARTY CONTROL API ==================== */
 
 export async function adminBanPartyUser(
   adminToken: string,
   payload: {
     partyId: string;
-    duration: "unban" | "6h" | "12h" | "24h" | "7d" | "permanent" | string;
+    duration: "unban" | "6h" | "12h" | "24h" | "7d" | "10d" | "custom" | "permanent" | string;
     customHours?: number;
+    customDays?: number;
     reason?: string;
   }
 ): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
@@ -457,7 +498,9 @@ export async function adminMutePartyUser(
   adminToken: string,
   payload: {
     partyId: string;
-    duration: "unmute" | "1h" | "6h" | "12h" | "24h" | "permanent";
+    duration: "unmute" | "1h" | "6h" | "12h" | "24h" | "7d" | "10d" | "custom" | "permanent" | string;
+    customHours?: number;
+    customDays?: number;
     reason?: string;
   }
 ): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
@@ -466,6 +509,98 @@ export async function adminMutePartyUser(
     {
       method: "POST",
       body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminMicBanPartyUser(
+  adminToken: string,
+  payload: {
+    partyId: string;
+    duration: "unban" | "1h" | "6h" | "12h" | "24h" | "7d" | "10d" | "custom" | "permanent" | string;
+    customHours?: number;
+    customDays?: number;
+    reason?: string;
+  }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/user/mic-ban",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminCreatePartySystemMessage(
+  adminToken: string,
+  payload: {
+    title?: string;
+    message: string;
+    priority?: "normal" | "important" | "urgent";
+  }
+): Promise<{
+  success: boolean;
+  systemMessage: PartySystemMessage;
+  message: string;
+  adminData: AdminDashboardData;
+}> {
+  return partyRequest(
+    "/api/admin/party/system-message",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminDeletePartySystemMessage(
+  adminToken: string,
+  id: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/system-message/delete",
+    {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    },
+    adminToken
+  );
+}
+
+export async function adminActOnPartyReport(
+  adminToken: string,
+  payload: {
+    reportId: string;
+    actionType: PartyReportPenaltyType | "dismiss";
+    duration?: string;
+    customHours?: number;
+    customDays?: number;
+    reason?: string;
+  }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/report/action",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+export async function adminDeletePartyReport(
+  adminToken: string,
+  reportId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/report/delete",
+    {
+      method: "POST",
+      body: JSON.stringify({ reportId }),
     },
     adminToken
   );

@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import {
   Award,
   BarChart3,
+  Building2,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   Layers,
   Link2,
   LogOut,
+  Mail,
   Megaphone,
   MessageSquare,
   Plus,
@@ -32,6 +34,7 @@ import {
   Trash2,
   Trophy,
   UploadCloud,
+  Users,
   X,
   XCircle,
 } from "lucide-react";
@@ -40,6 +43,7 @@ import { AdminPartyManagerTab } from "./AdminPartyManagerTab";
 import { AdminSlotManagerTab } from "./AdminSlotManagerTab";
 import { CreatorInsightsChart } from "./CreatorInsightsChart";
 import {
+  deleteAgencyApplicationAdmin,
   deleteFeedbackAdmin,
   deleteNocRequestAdmin,
   fetchAdminDashboard,
@@ -51,12 +55,14 @@ import {
   saveAdminSettings,
   syncFeedbackSheetAdmin,
   updateAdminCredentials,
+  updateAgencyApplicationAdmin,
   updateFeedbackAdmin,
   updateNocRequestAdmin,
 } from "../lib/api";
 import { classifyPortalLink } from "../lib/url";
 import type {
   AdminDashboardData,
+  AgencyApplicationStatus,
   CreatorFeedbackCategory,
   CreatorFeedbackStatus,
   FaqItem,
@@ -75,6 +81,7 @@ type AdminTab =
   | "party"
   | "insights"
   | "feedback"
+  | "applications"
   | "links"
   | "security"
   | "settings"
@@ -133,6 +140,8 @@ export function AdminDashboardModal({
   const [fbSearch, setFbSearch] = useState("");
   const [fbNoteDrafts, setFbNoteDrafts] = useState<Record<string, string>>({});
   const [confirmDeleteFbId, setConfirmDeleteFbId] = useState<string | null>(null);
+  const [appNoteDrafts, setAppNoteDrafts] = useState<Record<string, string>>({});
+  const [confirmDeleteAppId, setConfirmDeleteAppId] = useState<string | null>(null);
   const [sheetUrlDraft, setSheetUrlDraft] = useState("");
   const [showCodeGs, setShowCodeGs] = useState(false);
 
@@ -237,6 +246,11 @@ export function AdminDashboardModal({
 
   const newFeedbackCount = useMemo(
     () => (adminData?.feedback || []).filter((f) => f.status === "NEW").length,
+    [adminData]
+  );
+
+  const newAgencyAppCount = useMemo(
+    () => (adminData?.agencyApplications || []).filter((a) => a.status === "NEW").length,
     [adminData]
   );
 
@@ -360,6 +374,40 @@ export function AdminDashboardModal({
     try {
       const res = await deleteFeedbackAdmin(token, feedbackId);
       setConfirmDeleteFbId(null);
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onToast(res.message);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateAgencyApplication = async (
+    applicationId: string,
+    status: AgencyApplicationStatus
+  ) => {
+    setBusy(true);
+    try {
+      const res = await updateAgencyApplicationAdmin(token, {
+        application_id: applicationId,
+        status,
+        admin_note: appNoteDrafts[applicationId] || "",
+      });
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
+      onToast(res.message);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAgencyApplication = async (applicationId: string) => {
+    setBusy(true);
+    try {
+      const res = await deleteAgencyApplicationAdmin(token, applicationId);
+      setConfirmDeleteAppId(null);
       onAdminDataUpdate(res.adminData, res.adminData.publicData, true);
       onToast(res.message);
     } catch (err) {
@@ -559,9 +607,17 @@ export function AdminDashboardModal({
   const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof FileSignature; count?: number }[] = [
     { id: "requests", label: "NOC Requests", icon: FileSignature, count: pendingCount },
     { id: "slot", label: "3D Slot & Rewards", icon: Trophy, count: pendingRedemptionCount },
-    { id: "party", label: "Live Party Rooms", icon: Crown, count: adminData.activePartyRooms?.length || 0 },
+    {
+      id: "party",
+      label: "Live Party Rooms",
+      icon: Crown,
+      count:
+        (adminData.activePartyRooms?.length || 0) +
+        (adminData.partyData?.reports?.filter((r) => r.status === "pending").length || 0),
+    },
     { id: "insights", label: "Creator Insights", icon: BarChart3 },
     { id: "feedback", label: "Creator Feedback", icon: MessageSquare, count: newFeedbackCount },
+    { id: "applications", label: "Agency Applications", icon: Building2, count: newAgencyAppCount },
     { id: "links", label: "Links & Hub", icon: Link2 },
     { id: "security", label: "Security & Login", icon: KeyRound },
     { id: "settings", label: "Branding & Theme", icon: Sliders },
@@ -1210,6 +1266,172 @@ export function AdminDashboardModal({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteFbId(entry.feedback_id)}
+                              className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:bg-white/10 whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3B: ADVANCE AGENCY PARTNER APPLICATIONS */}
+            {activeTab === "applications" && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-slate-950 dark:text-white">
+                      Advance Agency Applications
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                      Applications submitted from the main page banner (target email:{" "}
+                      <span className="font-mono-tabular font-semibold">
+                        superwings280@gmail.com
+                      </span>
+                      ).
+                    </p>
+                  </div>
+                  <div className="font-mono-tabular text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Total {(adminData.agencyApplications || []).length} · New {newAgencyAppCount}
+                  </div>
+                </div>
+
+                {(adminData.agencyApplications || []).length === 0 ? (
+                  <div className={`${CARD_CLASS} py-12 text-center text-sm text-slate-600 dark:text-slate-400`}>
+                    No advance agency applications submitted yet.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {(adminData.agencyApplications || []).map((app) => (
+                      <div key={app.application_id} className={CARD_CLASS}>
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rose-100 pb-3.5 dark:border-white/8">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-display text-base font-bold text-slate-950 dark:text-white">
+                                {app.agency_name}
+                              </span>
+                              <span className="font-mono-tabular text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                · {app.application_id}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                              <span>
+                                WhatsApp:{" "}
+                                <strong className="font-mono-tabular text-slate-900 dark:text-slate-100">
+                                  {app.whatsapp_number}
+                                </strong>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Users className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300" />
+                                Hosts:{" "}
+                                <strong className="font-mono-tabular text-slate-900 dark:text-slate-100">
+                                  {app.host_count}
+                                </strong>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Mail className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                                Mail:{" "}
+                                <strong className="font-mono-tabular">
+                                  {app.email_status}
+                                  {app.email_provider ? ` (${app.email_provider})` : ""}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <span
+                              className={`text-xs font-bold ${
+                                app.status === "APPROVED"
+                                  ? "text-emerald-700 dark:text-emerald-300"
+                                  : app.status === "CONTACTED"
+                                    ? "text-amber-700 dark:text-amber-300"
+                                    : "text-rose-700 dark:text-rose-300"
+                              }`}
+                            >
+                              {app.status}
+                            </span>
+                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {app.submitted_at}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-3">
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                            Admin Note / Special ID Assigned
+                          </label>
+                          <input
+                            type="text"
+                            value={appNoteDrafts[app.application_id] ?? app.admin_note ?? ""}
+                            onChange={(e) =>
+                              setAppNoteDrafts((prev) => ({
+                                ...prev,
+                                [app.application_id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Add Special Agency ID or review remarks..."
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+
+                        <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-rose-100 pt-3.5 dark:border-white/8">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleUpdateAgencyApplication(app.application_id, "CONTACTED")
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Mark Contacted</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleUpdateAgencyApplication(app.application_id, "APPROVED")
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Approve Special ID</span>
+                          </button>
+
+                          {confirmDeleteAppId === app.application_id ? (
+                            <div className="ml-auto flex items-center gap-2">
+                              <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                                Delete?
+                              </span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleDeleteAgencyApplication(app.application_id)
+                                }
+                                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteAppId(null)}
+                                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:border-white/15 dark:text-slate-300 dark:hover:bg-white/5"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAppId(app.application_id)}
                               className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:bg-white/10 whitespace-nowrap"
                             >
                               <Trash2 className="h-3.5 w-3.5" />

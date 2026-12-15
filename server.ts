@@ -22,8 +22,11 @@ import type {
   PartyGender,
   PartyNotification,
   PartyProfileFrameId,
+  PartyReportPenaltyType,
+  PartyReportRecord,
   PartyRoomMuteRecord,
   PartyRoomTheme,
+  PartySystemMessage,
   PartyUserProfile,
   StoredPartyRoomRecord,
 } from "./src/types/party.ts";
@@ -43,6 +46,8 @@ import {
 import { normalizePortalUrl } from "./src/lib/url.ts";
 import type {
   AdminDashboardData,
+  AgencyApplicationRecord,
+  AgencyApplicationStatus,
   CreatorFeedbackCategory,
   CreatorFeedbackRecord,
   CreatorFeedbackStatus,
@@ -330,6 +335,8 @@ function serializePartyUserForSheet(user: PartyUserProfile): Record<string, unkn
     banReason: user.banReason || "",
     globalCommentMutedUntilIso: user.globalCommentMutedUntilIso || "",
     globalMuteReason: user.globalMuteReason || "",
+    globalMicBannedUntilIso: user.globalMicBannedUntilIso || "",
+    globalMicBanReason: user.globalMicBanReason || "",
     blacklist: Array.isArray(user.blacklist) ? user.blacklist : [],
     followers: Array.isArray(user.followers) ? user.followers : [],
     following: Array.isArray(user.following) ? user.following : [],
@@ -779,7 +786,7 @@ function isValidAppsScriptWebhookUrl(raw: string): boolean {
 async function forwardToGoogleSheetWebhook(
   webhookUrl: string,
   payload: Record<string, unknown>
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; data?: Record<string, unknown> }> {
   if (!isValidAppsScriptWebhookUrl(webhookUrl)) {
     return { ok: false, error: "Invalid Apps Script Web App URL." };
   }
@@ -795,15 +802,24 @@ async function forwardToGoogleSheetWebhook(
       return { ok: false, error: `Google Sheet responded with HTTP ${response.status}` };
     }
     const text = await response.text();
+    let parsedData: Record<string, unknown> | undefined;
     try {
-      const parsed = JSON.parse(text) as { success?: boolean; message?: string };
+      const parsed = JSON.parse(text) as Record<string, unknown> & {
+        success?: boolean;
+        message?: string;
+      };
+      parsedData = parsed;
       if (parsed.success === false) {
-        return { ok: false, error: parsed.message || "Google Sheet script returned an error." };
+        return {
+          ok: false,
+          error: parsed.message || "Google Sheet script returned an error.",
+          data: parsedData,
+        };
       }
     } catch {
       // Apps Script sometimes wraps HTML redirect or plain confirmation text on 200 OK
     }
-    return { ok: true };
+    return { ok: true, data: parsedData };
   } catch (err) {
     return {
       ok: false,
@@ -949,6 +965,8 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     if (u.equippedFrameId) entry.fr = u.equippedFrameId;
     if (u.equippedEntryBadgeId) entry.bg = u.equippedEntryBadgeId;
     if (u.privacyAccepted) entry.pa = 1;
+    if (u.globalMicBannedUntilIso) entry.mb = u.globalMicBannedUntilIso;
+    if (u.globalMicBanReason) entry.mbr = u.globalMicBanReason;
     if (nts.length > 0) entry.nt = nts;
     if (Object.keys(entry).length > 0) {
       socialBackup[u.partyId] = entry;
@@ -973,6 +991,21 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     : [];
   out.PARTY_DELETED_DM_IDS = deletedDmIds.length > 0 ? JSON.stringify(deletedDmIds) : "";
 
+  // Persistent Platform System Messages & Reports (Chunked in PortalSettings so they survive updates with zero redeploy)
+  const sysMsgs = (party.systemMessages || []).slice(0, 100);
+  writeChunkedSetting(out, "PARTY_SYS_MSGS_CHUNK", JSON.stringify(sysMsgs));
+  const deletedSysIds = snap?.deletedTombstones?.partySystemMessages
+    ? Object.keys(snap.deletedTombstones.partySystemMessages).slice(-200)
+    : [];
+  out.PARTY_DELETED_SYS_IDS = deletedSysIds.length > 0 ? JSON.stringify(deletedSysIds) : "";
+
+  const reports = (party.reports || []).slice(0, 250);
+  writeChunkedSetting(out, "PARTY_REPORTS_CHUNK", JSON.stringify(reports));
+  const deletedReportIds = snap?.deletedTombstones?.partyReports
+    ? Object.keys(snap.deletedTombstones.partyReports).slice(-250)
+    : [];
+  out.PARTY_DELETED_REPORT_IDS = deletedReportIds.length > 0 ? JSON.stringify(deletedReportIds) : "";
+
   return out;
 }
 
@@ -993,6 +1026,8 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
     partyUserIds: [],
     partyRoomIds: [],
     partyMessageIds: [],
+    partySystemMessageIds: [],
+    partyReportIds: [],
     nocRequestBaselines: {},
     feedbackBaselines: {},
     redemptionBaselines: {},
@@ -1007,6 +1042,8 @@ function createEmptySheetSyncSnapshot(): SheetSyncSnapshot {
       partyUsers: {},
       partyRooms: {},
       partyMessages: {},
+      partySystemMessages: {},
+      partyReports: {},
     },
   };
 }
@@ -1026,6 +1063,8 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
   if (!Array.isArray(snap.partyUserIds)) snap.partyUserIds = [];
   if (!Array.isArray(snap.partyRoomIds)) snap.partyRoomIds = [];
   if (!Array.isArray(snap.partyMessageIds)) snap.partyMessageIds = [];
+  if (!Array.isArray(snap.partySystemMessageIds)) snap.partySystemMessageIds = [];
+  if (!Array.isArray(snap.partyReportIds)) snap.partyReportIds = [];
   if (!snap.nocRequestBaselines || typeof snap.nocRequestBaselines !== "object") {
     snap.nocRequestBaselines = {};
   }
@@ -1051,6 +1090,8 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
       partyUsers: {},
       partyRooms: {},
       partyMessages: {},
+      partySystemMessages: {},
+      partyReports: {},
     };
   }
   const tsNow = Date.now();
@@ -1063,6 +1104,8 @@ function ensureSheetSyncSnapshot(db: StoredPortalDatabase): SheetSyncSnapshot {
     "partyUsers",
     "partyRooms",
     "partyMessages",
+    "partySystemMessages",
+    "partyReports",
   ] as const) {
     if (!snap.deletedTombstones[key] || typeof snap.deletedTombstones[key] !== "object") {
       snap.deletedTombstones[key] = {};
@@ -1143,6 +1186,10 @@ function markAdminDeletionTombstone(
     }
   } else if (table === "partyMessages") {
     snap.partyMessageIds = (snap.partyMessageIds || []).filter((x) => x !== cleanId);
+  } else if (table === "partySystemMessages") {
+    snap.partySystemMessageIds = (snap.partySystemMessageIds || []).filter((x) => x !== cleanId);
+  } else if (table === "partyReports") {
+    snap.partyReportIds = (snap.partyReportIds || []).filter((x) => x !== cleanId);
   }
 }
 
@@ -1189,6 +1236,8 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
   snap.partyUserIds = partyData.users.map((u) => u.partyId);
   snap.partyRoomIds = partyData.rooms.map((r) => r.roomId);
   snap.partyMessageIds = (partyData.directMessages || []).map((m) => m.id);
+  snap.partySystemMessageIds = (partyData.systemMessages || []).map((s) => s.id);
+  snap.partyReportIds = (partyData.reports || []).map((r) => r.id);
 
   snap.nocRequestBaselines = {};
   for (const r of db.nocRequests) {
@@ -1227,6 +1276,8 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       banReason: u.banReason || "",
       globalCommentMutedUntilIso: u.globalCommentMutedUntilIso || "",
       globalMuteReason: u.globalMuteReason || "",
+      globalMicBannedUntilIso: u.globalMicBannedUntilIso || "",
+      globalMicBanReason: u.globalMicBanReason || "",
       blacklistCsv: (u.blacklist || []).join(", "),
       followersCsv: (u.followers || []).join(", "),
       followingCsv: (u.following || []).join(", "),
@@ -1256,6 +1307,8 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       partyUsers: {},
       partyRooms: {},
       partyMessages: {},
+      partySystemMessages: {},
+      partyReports: {},
     };
   }
 
@@ -2168,6 +2221,36 @@ function applyPulledSheetState(
     // Ignore malformed deleted DM list
   }
 
+  try {
+    const rawDelSys = String(pulledSettingsObj.PARTY_DELETED_SYS_IDS || "").trim();
+    if (rawDelSys.startsWith("[")) {
+      const parsedDel = JSON.parse(rawDelSys) as unknown[];
+      if (Array.isArray(parsedDel)) {
+        for (const idVal of parsedDel) {
+          const cleanId = String(idVal || "").trim();
+          if (cleanId) markAdminDeletionTombstone(db, "partySystemMessages", cleanId);
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed deleted system message list
+  }
+
+  try {
+    const rawDelRpt = String(pulledSettingsObj.PARTY_DELETED_REPORT_IDS || "").trim();
+    if (rawDelRpt.startsWith("[")) {
+      const parsedDel = JSON.parse(rawDelRpt) as unknown[];
+      if (Array.isArray(parsedDel)) {
+        for (const idVal of parsedDel) {
+          const cleanId = String(idVal || "").trim();
+          if (cleanId) markAdminDeletionTombstone(db, "partyReports", cleanId);
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed deleted report list
+  }
+
   if (Array.isArray(pulled.partyUsers)) {
     const partyData = getPartySlice(db);
     const baselines = snap.partyUserBaselines || {};
@@ -2264,6 +2347,18 @@ function applyPulledSheetState(
       const sheetBanReasonRaw = String(rawUser.banReason ?? "").trim().slice(0, 160);
       const sheetMuteRaw = String(rawUser.globalCommentMutedUntilIso ?? "").trim();
       const sheetMuteReasonRaw = String(rawUser.globalMuteReason ?? "").trim().slice(0, 160);
+      const sheetMicBanRaw = String(
+        rawUser.globalMicBannedUntilIso !== undefined
+          ? rawUser.globalMicBannedUntilIso
+          : (backup?.mb ?? "")
+      ).trim();
+      const sheetMicBanReasonRaw = String(
+        rawUser.globalMicBanReason !== undefined
+          ? rawUser.globalMicBanReason
+          : (backup?.mbr ?? "")
+      )
+        .trim()
+        .slice(0, 160);
       const sheetBlacklistArr = parseIdList(rawUser.blacklist);
       const sheetBlacklistCsv = sheetBlacklistArr.join(", ");
 
@@ -2323,6 +2418,8 @@ function applyPulledSheetState(
           banReason: sheetBanReasonRaw,
           globalCommentMutedUntilIso: parseSheetRestrictionCell(sheetMuteRaw, ""),
           globalMuteReason: sheetMuteReasonRaw,
+          globalMicBannedUntilIso: parseSheetRestrictionCell(sheetMicBanRaw, ""),
+          globalMicBanReason: sheetMicBanReasonRaw,
           blacklist: sheetBlacklistArr,
           followers: sheetFollowersArr,
           following: sheetFollowingArr,
@@ -2599,6 +2696,43 @@ function applyPulledSheetState(
         }
       }
 
+      // Global Mic Ban & reason
+      const parsedMicBan = parseSheetRestrictionCell(sheetMicBanRaw, existing.globalMicBannedUntilIso || "");
+      const canonSheetMicBan = canonicalizeRestrictionValue(parsedMicBan);
+      const canonLocalMicBan = canonicalizeRestrictionValue(existing.globalMicBannedUntilIso);
+      const canonBaseMicBan = base ? canonicalizeRestrictionValue(base.globalMicBannedUntilIso) : "";
+      const localHasActiveMicBan = isTimeRestrictionActive(existing.globalMicBannedUntilIso);
+
+      if (!hasPendingLocalSync) {
+        const sheetExplicitlyUnbannedMic =
+          Boolean(base && canonBaseMicBan) && canonSheetMicBan === "" && canonLocalMicBan === canonBaseMicBan;
+        const sheetAppliedNewMicBan = canonSheetMicBan !== "" && canonSheetMicBan !== canonLocalMicBan && (
+          !localHasActiveMicBan || (base && canonSheetMicBan !== canonBaseMicBan) || (sheetIsNewer && !base)
+        );
+        if (sheetExplicitlyUnbannedMic) {
+          existing.globalMicBannedUntilIso = "";
+          existing.globalMicBanReason = "";
+          userChanged = true;
+        } else if (sheetAppliedNewMicBan) {
+          existing.globalMicBannedUntilIso = parsedMicBan;
+          existing.globalMicBanReason =
+            sheetMicBanReasonRaw || existing.globalMicBanReason || "Mic banned via Admin.";
+          userChanged = true;
+        }
+
+        if (
+          existing.globalMicBannedUntilIso &&
+          sheetMicBanReasonRaw &&
+          base &&
+          sheetMicBanReasonRaw !== (base.globalMicBanReason || "") &&
+          (existing.globalMicBanReason || "") === (base.globalMicBanReason || "") &&
+          sheetMicBanReasonRaw !== (existing.globalMicBanReason || "")
+        ) {
+          existing.globalMicBanReason = sheetMicBanReasonRaw;
+          userChanged = true;
+        }
+      }
+
       // Blacklist CSV edits from Sheet
       if (
         (isInitialSheetHydration && !base) ||
@@ -2861,6 +2995,160 @@ function applyPulledSheetState(
     partyData.directMessages.sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso));
     if (partyData.directMessages.length > 2500) {
       partyData.directMessages = partyData.directMessages.slice(-2500);
+    }
+  }
+
+  // 11. PartySystemMessages — restore & merge platform-wide Admin broadcasts
+  const sysChunkRaw = readChunkedSetting(pulledSettingsObj, "PARTY_SYS_MSGS_CHUNK");
+  if (sysChunkRaw !== null) {
+    try {
+      const parsedSys = JSON.parse(sysChunkRaw) as Array<Record<string, unknown>>;
+      if (Array.isArray(parsedSys)) {
+        const partyData = getPartySlice(db);
+        if (!Array.isArray(partyData.systemMessages)) partyData.systemMessages = [];
+        const existingSysIds = new Set(partyData.systemMessages.map((s) => s.id));
+        const pulledSysIds = new Set<string>();
+        const prevSysIds = new Set(snap.partySystemMessageIds || []);
+
+        for (const rawSys of parsedSys) {
+          const id = String(rawSys.id || "").trim();
+          const message = String(rawSys.message || "").trim();
+          if (!id || !message) continue;
+          if (isTombstoned(snap, "partySystemMessages", id)) continue;
+          pulledSysIds.add(id);
+          if (!existingSysIds.has(id)) {
+            const prRaw = String(rawSys.priority || "normal");
+            const priority: "normal" | "important" | "urgent" =
+              prRaw === "urgent" || prRaw === "important" ? prRaw : "normal";
+            partyData.systemMessages.push({
+              id,
+              title: String(rawSys.title || "TEAM PARTY System Notice").trim().slice(0, 80),
+              message: message.slice(0, 600),
+              priority,
+              createdAtIso: String(rawSys.createdAtIso || "").trim() || new Date().toISOString(),
+            });
+            existingSysIds.add(id);
+            changes++;
+          }
+        }
+
+        if (snap.initialized) {
+          const beforeLen = partyData.systemMessages.length;
+          partyData.systemMessages = partyData.systemMessages.filter((s) => {
+            if (isTombstoned(snap, "partySystemMessages", s.id)) return false;
+            if (pulledSysIds.has(s.id)) return true;
+            if (prevSysIds.has(s.id)) {
+              markAdminDeletionTombstone(db, "partySystemMessages", s.id);
+              return false;
+            }
+            return true;
+          });
+          if (partyData.systemMessages.length !== beforeLen) {
+            changes += beforeLen - partyData.systemMessages.length;
+          }
+        }
+
+        partyData.systemMessages.sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+      }
+    } catch {
+      // Ignore malformed system messages chunk
+    }
+  }
+
+  // 12. PartyReports — restore & merge user/comment reports with evidence
+  const reportsChunkRaw = readChunkedSetting(pulledSettingsObj, "PARTY_REPORTS_CHUNK");
+  if (reportsChunkRaw !== null) {
+    try {
+      const parsedReports = JSON.parse(reportsChunkRaw) as Array<Record<string, unknown>>;
+      if (Array.isArray(parsedReports)) {
+        const partyData = getPartySlice(db);
+        if (!Array.isArray(partyData.reports)) partyData.reports = [];
+        const existingById = new Map<string, PartyReportRecord>();
+        for (const r of partyData.reports) existingById.set(r.id, r);
+        const pulledReportIds = new Set<string>();
+        const prevReportIds = new Set(snap.partyReportIds || []);
+
+        for (const rawR of parsedReports) {
+          const id = String(rawR.id || "").trim();
+          const reporterPartyId = String(rawR.reporterPartyId || "").trim();
+          const targetPartyId = String(rawR.targetPartyId || "").trim();
+          const reason = String(rawR.reason || "").trim();
+          if (!id || !reporterPartyId || !targetPartyId || !reason) continue;
+          if (isTombstoned(snap, "partyReports", id)) continue;
+          pulledReportIds.add(id);
+
+          const statusRaw = String(rawR.status || "pending");
+          const status: "pending" | "action_taken" | "dismissed" =
+            statusRaw === "action_taken" || statusRaw === "dismissed" ? statusRaw : "pending";
+          const penRaw = String(rawR.adminPenaltyType || "none");
+          const adminPenaltyType: PartyReportPenaltyType =
+            penRaw === "mic_ban" || penRaw === "comment_ban" || penRaw === "account_suspend"
+              ? penRaw
+              : "none";
+
+          const existing = existingById.get(id);
+          if (!existing) {
+            const added: PartyReportRecord = {
+              id,
+              reportType: rawR.reportType === "comment" ? "comment" : "account",
+              reporterPartyId,
+              reporterName: String(rawR.reporterName || reporterPartyId),
+              reporterDp: String(rawR.reporterDp || "avatar:champagne-crown"),
+              targetPartyId,
+              targetName: String(rawR.targetName || targetPartyId),
+              targetDp: String(rawR.targetDp || "avatar:champagne-crown"),
+              reason,
+              details: String(rawR.details || ""),
+              ...(rawR.evidenceMessageId ? { evidenceMessageId: String(rawR.evidenceMessageId) } : {}),
+              ...(rawR.evidenceCommentText ? { evidenceCommentText: String(rawR.evidenceCommentText) } : {}),
+              ...(rawR.evidenceCommentAtIso ? { evidenceCommentAtIso: String(rawR.evidenceCommentAtIso) } : {}),
+              ...(rawR.evidenceRoomId ? { evidenceRoomId: String(rawR.evidenceRoomId) } : {}),
+              ...(rawR.evidenceRoomTitle ? { evidenceRoomTitle: String(rawR.evidenceRoomTitle) } : {}),
+              status,
+              ...(adminPenaltyType !== "none" ? { adminPenaltyType } : {}),
+              ...(rawR.adminPenaltyDurationLabel ? { adminPenaltyDurationLabel: String(rawR.adminPenaltyDurationLabel) } : {}),
+              ...(rawR.adminActionNote ? { adminActionNote: String(rawR.adminActionNote) } : {}),
+              ...(rawR.resolvedAtIso ? { resolvedAtIso: String(rawR.resolvedAtIso) } : {}),
+              createdAtIso: String(rawR.createdAtIso || "").trim() || new Date().toISOString(),
+            };
+            partyData.reports.push(added);
+            existingById.set(id, added);
+            changes++;
+          } else if (existing.status === "pending" && status !== "pending") {
+            existing.status = status;
+            if (adminPenaltyType !== "none") existing.adminPenaltyType = adminPenaltyType;
+            if (rawR.adminPenaltyDurationLabel) {
+              existing.adminPenaltyDurationLabel = String(rawR.adminPenaltyDurationLabel);
+            }
+            if (rawR.adminActionNote) existing.adminActionNote = String(rawR.adminActionNote);
+            if (rawR.resolvedAtIso) existing.resolvedAtIso = String(rawR.resolvedAtIso);
+            changes++;
+          }
+        }
+
+        if (snap.initialized) {
+          const beforeLen = partyData.reports.length;
+          partyData.reports = partyData.reports.filter((r) => {
+            if (isTombstoned(snap, "partyReports", r.id)) return false;
+            if (pulledReportIds.has(r.id)) return true;
+            if (prevReportIds.has(r.id)) {
+              markAdminDeletionTombstone(db, "partyReports", r.id);
+              return false;
+            }
+            return true;
+          });
+          if (partyData.reports.length !== beforeLen) {
+            changes += beforeLen - partyData.reports.length;
+          }
+        }
+
+        partyData.reports.sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+        if (partyData.reports.length > 500) {
+          partyData.reports = partyData.reports.slice(0, 500);
+        }
+      }
+    } catch {
+      // Ignore malformed reports chunk
     }
   }
 
@@ -3295,6 +3583,9 @@ function ensureDatabase(): StoredPortalDatabase {
           : defaults.nocPolicy,
       nocRequests: Array.isArray(parsed.nocRequests) ? parsed.nocRequests : defaults.nocRequests,
       feedback: Array.isArray(parsed.feedback) ? parsed.feedback : defaults.feedback,
+      agencyApplications: Array.isArray(parsed.agencyApplications)
+        ? parsed.agencyApplications
+        : [],
       news: Array.isArray(parsed.news) ? parsed.news : defaults.news,
       buttons: Array.isArray(parsed.buttons) ? parsed.buttons : defaults.buttons,
       faqs: Array.isArray(parsed.faqs) ? parsed.faqs : defaults.faqs,
@@ -3727,6 +4018,7 @@ function buildAdminDashboardData(db: StoredPortalDatabase): AdminDashboardData {
     nocPolicy: db.nocPolicy,
     nocRequests: enrichedRequests,
     feedback: db.feedback,
+    agencyApplications: Array.isArray(db.agencyApplications) ? db.agencyApplications : [],
     news: db.news,
     buttons: db.buttons,
     faqs: db.faqs,
@@ -3865,6 +4157,14 @@ async function startServer(): Promise<void> {
     markAdminDeletionTombstone(db, "partyMessages", messageId);
   }
 
+  function markSystemMessageDeletedTombstone(db: StoredPortalDatabase, sysId: string): void {
+    markAdminDeletionTombstone(db, "partySystemMessages", sysId);
+  }
+
+  function markReportDeletedTombstone(db: StoredPortalDatabase, reportId: string): void {
+    markAdminDeletionTombstone(db, "partyReports", reportId);
+  }
+
   // Register Live Party Room REST API + Real-Time WebSockets & Free WebRTC Signaling
   const partyRuntime = registerPartyRoomServer({
     app,
@@ -3878,6 +4178,8 @@ async function startServer(): Promise<void> {
     pushFullStateToSheetNow,
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
+    markSystemMessageDeletedTombstone,
+    markReportDeletedTombstone,
   });
   getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
   reconcilePartyAfterSheetPullRef = partyRuntime.reconcileLiveStateAfterSheetPull;
@@ -3997,6 +4299,249 @@ async function startServer(): Promise<void> {
       message: record.sheet_synced
         ? "Feedback saved & synced directly to Google Sheet!"
         : "Feedback received by Team Udan Admin Dashboard!",
+    });
+  });
+
+  // ADVANCE AGENCY PARTNER APPLICATION (+ DIRECT MAIL TO superwings280@gmail.com)
+  const AGENCY_APPLICATION_RECIPIENT_EMAIL = "superwings280@gmail.com";
+  const ALLOWED_AGENCY_APP_STATUSES = new Set<AgencyApplicationStatus>([
+    "NEW",
+    "CONTACTED",
+    "APPROVED",
+  ]);
+
+  app.post("/api/agency-apply", async (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const agencyName = String(body.agencyName || "").trim().slice(0, 120);
+    const whatsappNumber = String(body.whatsappNumber || "").trim().slice(0, 40);
+    const hostCountRaw = Math.round(Number(body.hostCount || 0));
+    const hostCount = Number.isFinite(hostCountRaw) ? hostCountRaw : 0;
+
+    if (agencyName.length < 2) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a valid Agency Name (at least 2 characters).",
+      });
+      return;
+    }
+
+    const phoneDigits = whatsappNumber.replace(/\D/g, "");
+    if (phoneDigits.length < 7) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a valid WhatsApp Number (at least 7 digits).",
+      });
+      return;
+    }
+
+    if (hostCount < 1 || hostCount > 100000) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter the Number Of Host (at least 1).",
+      });
+      return;
+    }
+
+    const now = new Date();
+    const record: AgencyApplicationRecord = {
+      application_id: `APP-${Math.floor(100000 + Math.random() * 900000)}`,
+      submitted_at: formatDateTime(now),
+      created_at_iso: now.toISOString(),
+      agency_name: agencyName,
+      whatsapp_number: whatsappNumber,
+      host_count: hostCount,
+      recipient_email: AGENCY_APPLICATION_RECIPIENT_EMAIL,
+      email_status: "QUEUED",
+      email_provider: "",
+      email_note: "",
+      sheet_synced: false,
+      status: "NEW",
+      admin_note: "",
+    };
+
+    if (!Array.isArray(db.agencyApplications)) {
+      db.agencyApplications = [];
+    }
+    db.agencyApplications.unshift(record);
+    saveDatabase(db);
+
+    const subject = `[TEAM UDAN] Advance Agency Application: ${record.agency_name} (${record.application_id})`;
+    const plainBody = [
+      "New Advance Agency Application (Special ID & Special Profile Priority)",
+      `Application ID: ${record.application_id}`,
+      `Agency Name: ${record.agency_name}`,
+      `WhatsApp Number: ${record.whatsapp_number}`,
+      `Number Of Host: ${record.host_count}`,
+      `Submitted At: ${record.submitted_at}`,
+    ].join("\n");
+
+    let mailSent = false;
+
+    // 1. Try Resend API if configured in environment secrets
+    const resendKey = String(process.env.RESEND_API_KEY || "").trim();
+    if (resendKey) {
+      try {
+        const resendRes = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from:
+              String(process.env.RESEND_FROM_EMAIL || "").trim() ||
+              "Team Udan Portal <onboarding@resend.dev>",
+            to: [AGENCY_APPLICATION_RECIPIENT_EMAIL],
+            subject,
+            text: plainBody,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (resendRes.ok) {
+          mailSent = true;
+          record.email_status = "SENT";
+          record.email_provider = "resend";
+        }
+      } catch {
+        // Continue to next transport
+      }
+    }
+
+    // 2. Forward to Google Apps Script (MailApp.sendEmail + AgencyApplications sheet tab)
+    const webhookUrl = getEffectiveSheetWebhookUrl(db);
+    if (webhookUrl && isValidAppsScriptWebhookUrl(webhookUrl)) {
+      const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
+        action: "submitAgencyApplication",
+        recipientEmail: AGENCY_APPLICATION_RECIPIENT_EMAIL,
+        record,
+      });
+      if (sheetRes.ok) {
+        record.sheet_synced = true;
+        if (!mailSent && sheetRes.data?.mailSent === true) {
+          mailSent = true;
+          record.email_status = "SENT";
+          record.email_provider = "google-apps-script";
+        }
+      }
+    }
+
+    // 3. Fallback direct mail relay via FormSubmit AJAX endpoint if not yet sent
+    if (!mailSent) {
+      try {
+        const originUrl =
+          String(process.env.APP_URL || "").trim() ||
+          String(req.headers.origin || "").trim() ||
+          "https://teamudan.app";
+        const fsRes = await fetch(
+          `https://formsubmit.co/ajax/${encodeURIComponent(AGENCY_APPLICATION_RECIPIENT_EMAIL)}`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              Origin: originUrl,
+              Referer: `${originUrl.replace(/\/+$/, "")}/`,
+            },
+            body: JSON.stringify({
+              _subject: subject,
+              _template: "table",
+              _captcha: "false",
+              Application_ID: record.application_id,
+              Agency_Name: record.agency_name,
+              WhatsApp_Number: record.whatsapp_number,
+              Number_Of_Host: String(record.host_count),
+              Benefits: "Advance Special Agency ID & Special Profile",
+              Submitted_At: record.submitted_at,
+            }),
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        const fsJson = (await fsRes.json().catch(() => ({}))) as {
+          success?: boolean | string;
+          message?: string;
+        };
+        const fsMsg = String(fsJson.message || "");
+        if (fsRes.ok && (fsJson.success === true || fsJson.success === "true")) {
+          mailSent = true;
+          record.email_status = "SENT";
+          record.email_provider = "formsubmit";
+        } else if (fsMsg.toLowerCase().includes("confirm") || fsMsg.toLowerCase().includes("activat")) {
+          record.email_status = "PENDING_ACTIVATION";
+          record.email_provider = "formsubmit";
+          record.email_note = fsMsg;
+        } else if (fsMsg) {
+          record.email_note = fsMsg;
+        }
+      } catch {
+        // Keep QUEUED status safely; Admin Portal & Sheet preserve application
+      }
+    }
+
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+
+    res.json({
+      success: true,
+      record,
+      message:
+        record.email_status === "SENT"
+          ? `Application ${record.application_id} submitted & emailed directly to ${AGENCY_APPLICATION_RECIPIENT_EMAIL}!`
+          : `Application ${record.application_id} saved! Forwarded for delivery to ${AGENCY_APPLICATION_RECIPIENT_EMAIL}.`,
+    });
+  });
+
+  app.post("/api/admin/agency-apply/update", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as {
+      application_id?: string;
+      status?: AgencyApplicationStatus;
+      admin_note?: string;
+    };
+    const appId = String(body.application_id || "").trim();
+    const rawStatus = String(body.status || "CONTACTED").toUpperCase() as AgencyApplicationStatus;
+    const status: AgencyApplicationStatus = ALLOWED_AGENCY_APP_STATUSES.has(rawStatus)
+      ? rawStatus
+      : "CONTACTED";
+    const adminNote = String(body.admin_note || "").trim().slice(0, 1000);
+
+    const list = Array.isArray(db.agencyApplications) ? db.agencyApplications : [];
+    const target = list.find((item) => item.application_id === appId);
+    if (!target) {
+      res.status(404).json({ success: false, message: "Agency application not found." });
+      return;
+    }
+
+    target.status = status;
+    target.admin_note = adminNote;
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+
+    res.json({
+      success: true,
+      message: `Application ${target.application_id} marked as ${status}.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  app.delete("/api/admin/agency-apply/:applicationId", requireAdminAuth, (req, res) => {
+    const db = ensureDatabase();
+    const appId = String(req.params.applicationId || "").trim();
+    const list = Array.isArray(db.agencyApplications) ? db.agencyApplications : [];
+    const nextList = list.filter((item) => item.application_id !== appId);
+    if (nextList.length === list.length) {
+      res.status(404).json({ success: false, message: "Agency application not found." });
+      return;
+    }
+    db.agencyApplications = nextList;
+    saveDatabase(db);
+    broadcastPortalUpdate(db);
+
+    res.json({
+      success: true,
+      message: `Application ${appId} removed from Admin inbox.`,
+      adminData: buildAdminDashboardData(db),
     });
   });
 

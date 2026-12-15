@@ -1,5 +1,7 @@
 import type {
   AdminDashboardData,
+  AgencyApplicationRecord,
+  AgencyApplicationStatus,
   CreatorFeedbackCategory,
   CreatorFeedbackRecord,
   CreatorFeedbackStatus,
@@ -91,6 +93,17 @@ export async function submitCreatorFeedback(payload: {
   message: string;
 }): Promise<{ success: boolean; record: CreatorFeedbackRecord; message: string }> {
   return apiRequest("/api/feedback/submit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitAgencyApplication(payload: {
+  agencyName: string;
+  whatsappNumber: string;
+  hostCount: number;
+}): Promise<{ success: boolean; record: AgencyApplicationRecord; message: string }> {
+  return apiRequest("/api/agency-apply", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -247,6 +260,31 @@ export async function syncFeedbackSheetAdmin(
       method: "POST",
       body: JSON.stringify({ webhookUrl }),
     },
+    token
+  );
+}
+
+export async function updateAgencyApplicationAdmin(
+  token: string,
+  payload: { application_id: string; status: AgencyApplicationStatus; admin_note: string }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    "/api/admin/agency-apply/update",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function deleteAgencyApplicationAdmin(
+  token: string,
+  applicationId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return apiRequest(
+    `/api/admin/agency-apply/${encodeURIComponent(applicationId)}`,
+    { method: "DELETE" },
     token
   );
 }

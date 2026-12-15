@@ -46,6 +46,7 @@ var FEEDBACK_SHEET_NAME = "CreatorFeedback";
 var PARTY_USERS_SHEET_NAME = "PartyUsers";
 var PARTY_ROOMS_SHEET_NAME = "PartyRooms";
 var PARTY_MESSAGES_SHEET_NAME = "PartyMessages";
+var AGENCY_APPLICATIONS_SHEET_NAME = "AgencyApplications";
 
 var SETTINGS_HEADERS = ["Key", "Value", "Updated At ISO"];
 
@@ -202,6 +203,18 @@ var PARTY_MESSAGES_HEADERS = [
   "Read"
 ];
 
+var AGENCY_APPLICATION_HEADERS = [
+  "Application ID",
+  "Submitted At",
+  "Agency Name",
+  "WhatsApp Number",
+  "Number Of Host",
+  "Recipient Email",
+  "Mail Status",
+  "Status",
+  "Admin Note"
+];
+
 function setupAllTeamUdanSheets() {
   var s0 = getOrCreateSettingsSheet_();
   var s1 = getOrCreateNocPolicySheet_();
@@ -214,6 +227,7 @@ function setupAllTeamUdanSheets() {
   var s8 = getOrCreatePartyUsersSheet_();
   var s9 = getOrCreatePartyRoomsSheet_();
   var s10 = getOrCreatePartyMessagesSheet_();
+  var s11 = getOrCreateAgencyApplicationsSheet_();
   return {
     success: true,
     sheets: [
@@ -227,7 +241,8 @@ function setupAllTeamUdanSheets() {
       s7.getName(),
       s8.getName(),
       s9.getName(),
-      s10.getName()
+      s10.getName(),
+      s11.getName()
     ]
   };
 }
@@ -350,6 +365,15 @@ function getOrCreatePartyMessagesSheet_() {
       .setFontColor("#831843");
   }
   return sheet;
+}
+
+function getOrCreateAgencyApplicationsSheet_() {
+  return getOrCreateSheet_(
+    AGENCY_APPLICATIONS_SHEET_NAME,
+    AGENCY_APPLICATION_HEADERS,
+    "#FEF3C7",
+    "#78350F"
+  );
 }
 
 function getTodayIstKey_() {
@@ -1285,6 +1309,77 @@ function doPost(e) {
         safeSheetCell_(rec.admin_note || "")
       ]);
       return jsonOut_({ success: true, feedback_id: feedbackId });
+    }
+
+    if (action === "submitAgencyApplication") {
+      var appSheet = getOrCreateAgencyApplicationsSheet_();
+      var appRec = payload.record || payload;
+      var appId = safeSheetCell_(appRec.application_id || ("APP-" + Math.floor(100000 + Math.random() * 900000)));
+      var targetEmail = String(payload.recipientEmail || appRec.recipient_email || "superwings280@gmail.com").trim();
+      var agencyName = String(appRec.agency_name || "").trim();
+      var whatsapp = String(appRec.whatsapp_number || "").trim();
+      var hostCount = Number(appRec.host_count || 0);
+      var submittedAt = String(appRec.submitted_at || new Date().toLocaleString());
+
+      var mailSent = false;
+      var mailError = "";
+      try {
+        MailApp.sendEmail({
+          to: targetEmail,
+          subject: "[TEAM UDAN] New Advance Agency Application: " + agencyName + " (" + appId + ")",
+          body:
+            "New Advance Agency Application Received (Special ID & Special Profile Priority)\n\n" +
+            "Application ID: " + appId + "\n" +
+            "Agency Name: " + agencyName + "\n" +
+            "WhatsApp Number: " + whatsapp + "\n" +
+            "Number Of Host: " + hostCount + "\n" +
+            "Submitted At: " + submittedAt + "\n",
+          htmlBody:
+            "<div style='font-family:Arial,sans-serif;max-width:560px;border:1px solid #e5d5bc;border-radius:12px;padding:20px;background:#fffdf9;'>" +
+            "<h2 style='margin:0 0 8px;color:#9f1239;'>New Advance Agency Application</h2>" +
+            "<p style='margin:0 0 16px;color:#57534e;font-size:13px;'>Advance Special ID &amp; Special Profile Request</p>" +
+            "<table style='width:100%;border-collapse:collapse;font-size:14px;'>" +
+            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>Application ID</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + appId + "</td></tr>" +
+            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>Agency Name</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + agencyName + "</td></tr>" +
+            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>WhatsApp Number</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + whatsapp + "</td></tr>" +
+            "<tr><td style='padding:8px;border-bottom:1px solid #f0e6d8;font-weight:bold;'>Number Of Host</td><td style='padding:8px;border-bottom:1px solid #f0e6d8;'>" + hostCount + "</td></tr>" +
+            "<tr><td style='padding:8px;font-weight:bold;'>Submitted At</td><td style='padding:8px;'>" + submittedAt + "</td></tr>" +
+            "</table></div>"
+        });
+        mailSent = true;
+      } catch (mailErr) {
+        mailError = String(mailErr);
+      }
+
+      var existingApps = appSheet.getDataRange().getValues();
+      var alreadyExists = false;
+      for (var ai = 1; ai < existingApps.length; ai++) {
+        if (String(existingApps[ai][0]) === String(appId)) {
+          alreadyExists = true;
+          break;
+        }
+      }
+      if (!alreadyExists) {
+        appSheet.appendRow([
+          appId,
+          safeSheetCell_(submittedAt),
+          safeSheetCell_(agencyName),
+          safeSheetCell_(whatsapp),
+          hostCount,
+          safeSheetCell_(targetEmail),
+          safeSheetCell_(mailSent ? "SENT" : "QUEUED"),
+          safeSheetCell_(appRec.status || "NEW"),
+          safeSheetCell_(appRec.admin_note || "")
+        ]);
+      }
+
+      return jsonOut_({
+        success: true,
+        application_id: appId,
+        sheetSaved: true,
+        mailSent: mailSent,
+        mailError: mailError
+      });
     }
 
     if (action === "updateFeedback") {

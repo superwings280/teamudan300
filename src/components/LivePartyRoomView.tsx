@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Ban,
   Bell,
@@ -15,12 +16,14 @@ import {
   Edit3,
   ExternalLink,
   FileText,
+  Flag,
   Globe,
   Heart,
   LayoutGrid,
   Link2,
   Lock,
   LogOut,
+  Megaphone,
   MessageCircle,
   MessageSquareOff,
   Mic,
@@ -90,11 +93,13 @@ import {
   fetchPartyDmThreads,
   fetchPartyMe,
   fetchPartyNotifications,
+  fetchPartySystemMessages,
   fetchPartyUserCard,
   logoutPartySession,
   markPartyNotificationsRead,
   searchPartyUsers,
   sendPartyDmMessage,
+  submitPartyReport,
   togglePartyBlacklist,
   togglePartyFollow,
   updatePartyProfile,
@@ -130,6 +135,7 @@ import type {
   PartyRoomTheme,
   PartySeatInvite,
   PartySeatState,
+  PartySystemMessage,
   PartyUserProfile,
 } from "../types/party";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
@@ -341,10 +347,31 @@ export function LivePartyRoomView({
   const [rooms, setRooms] = useState<PartyRoomSummary[]>([]);
   const [blacklistedUsers, setBlacklistedUsers] = useState<PartyPublicUserCard[]>([]);
 
-  // Notifications & Seat Invites
+  // Notifications, System Messages & Seat Invites
   const [notifications, setNotifications] = useState<PartyNotification[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [systemMessages, setSystemMessages] = useState<PartySystemMessage[]>([]);
+  const [readSystemMsgIds, setReadSystemMsgIds] = useState<string[]>([]);
+  const [notifDrawerTab, setNotifDrawerTab] = useState<"system" | "activity">("system");
   const [showNotifModal, setShowNotifModal] = useState(false);
+
+  // User & Comment Reporting with Evidence
+  const [selectedCommentTarget, setSelectedCommentTarget] = useState<PartyChatMessage | null>(null);
+  const [reportModalTarget, setReportModalTarget] = useState<{
+    reportType: "account" | "comment";
+    targetPartyId: string;
+    targetName: string;
+    targetDp: string;
+    evidenceMessageId?: string;
+    evidenceCommentText?: string;
+    evidenceCommentAtIso?: string;
+    evidenceRoomId?: string;
+    evidenceRoomTitle?: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState("Abusing / Bad Language");
+  const [reportCustomReason, setReportCustomReason] = useState("");
+  const [reportDetails, setReportDetails] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
   const [browserNotifPerm, setBrowserNotifPerm] = useState<
     "default" | "granted" | "denied" | "unsupported"
   >(() => {
@@ -744,9 +771,18 @@ export function LivePartyRoomView({
   const refreshNotifications = useCallback(async () => {
     if (!tokenRef.current) return;
     try {
-      const res = await fetchPartyNotifications(tokenRef.current);
-      setNotifications(res.notifications || []);
-      setUnreadNotifCount(res.unreadCount || 0);
+      const [notifRes, sysRes] = await Promise.all([
+        fetchPartyNotifications(tokenRef.current),
+        fetchPartySystemMessages(tokenRef.current).catch(() => ({
+          success: true,
+          systemMessages: [] as PartySystemMessage[],
+        })),
+      ]);
+      setNotifications(notifRes.notifications || []);
+      setUnreadNotifCount(notifRes.unreadCount || 0);
+      if (Array.isArray(sysRes.systemMessages)) {
+        setSystemMessages(sysRes.systemMessages);
+      }
     } catch {
       // Ignore transient notification fetch error
     }
@@ -769,6 +805,9 @@ export function LivePartyRoomView({
       const res = await fetchPartyMe(tokenRef.current || undefined);
       setRooms(res.rooms || []);
       setBlacklistedUsers(res.blacklistedUsers || []);
+      if (Array.isArray(res.systemMessages)) {
+        setSystemMessages(res.systemMessages);
+      }
       if (res.profile) {
         manualLogoutRef.current = false;
         setProfile(res.profile);
@@ -789,6 +828,9 @@ export function LivePartyRoomView({
                 updateToken(restored.sessionToken);
                 setProfile(restored.profile);
                 setRooms(restored.rooms || []);
+                if (Array.isArray(restored.systemMessages)) {
+                  setSystemMessages(restored.systemMessages);
+                }
                 syncProfileForm(restored.profile);
                 if (
                   !restored.profile.profileCompleted &&
@@ -808,6 +850,7 @@ export function LivePartyRoomView({
         setProfile(null);
         setNotifications([]);
         setUnreadNotifCount(0);
+        setSystemMessages([]);
         setDmThreads([]);
         setDmTotalUnread(0);
         if (tokenRef.current) updateToken("");
@@ -1039,6 +1082,50 @@ export function LivePartyRoomView({
             setUnreadNotifCount((c) => c + 1);
             onToastRef.current(notif.message);
             fireBrowserNotification("TEAM PARTY", notif.message);
+          }
+          return;
+        }
+
+        if (type === "system_message_created") {
+          const sysMsg = msg.systemMessage as PartySystemMessage | undefined;
+          if (sysMsg) {
+            setSystemMessages((prev) => [
+              sysMsg,
+              ...prev.filter((item) => item.id !== sysMsg.id),
+            ]);
+            onToastRef.current(`📢 System Message: ${sysMsg.title}`);
+            fireBrowserNotification(sysMsg.title, sysMsg.message);
+          }
+          return;
+        }
+
+        if (type === "system_message_deleted") {
+          const deletedId = String(msg.id || "");
+          if (deletedId) {
+            setSystemMessages((prev) => prev.filter((item) => item.id !== deletedId));
+          }
+          return;
+        }
+
+        if (type === "system_messages_sync") {
+          const list = Array.isArray(msg.systemMessages)
+            ? (msg.systemMessages as PartySystemMessage[])
+            : [];
+          setSystemMessages(list);
+          return;
+        }
+
+        if (type === "user_moderation_updated") {
+          const nextProf = msg.profile as PartyUserProfile | undefined;
+          if (nextProf) {
+            setProfile(nextProf);
+            if (isTimeRestrictionActive(nextProf.globalMicBannedUntilIso)) {
+              onToastRef.current(
+                `Mic Banned (${formatRemainingRestriction(nextProf.globalMicBannedUntilIso)})${
+                  nextProf.globalMicBanReason ? `: ${nextProf.globalMicBanReason}` : ""
+                }`
+              );
+            }
           }
           return;
         }
@@ -1368,6 +1455,9 @@ export function LivePartyRoomView({
       updateToken(res.sessionToken);
       setProfile(res.profile);
       setRooms(res.rooms || []);
+      if (Array.isArray(res.systemMessages)) {
+        setSystemMessages(res.systemMessages);
+      }
       syncProfileForm(res.profile);
       onToast(res.message);
       if (!res.profile.profileCompleted) {
@@ -1430,6 +1520,8 @@ export function LivePartyRoomView({
     setBlacklistedUsers([]);
     setNotifications([]);
     setUnreadNotifCount(0);
+    setSystemMessages([]);
+    setReadSystemMsgIds([]);
     setDmThreads([]);
     setDmMessages([]);
     setDmActivePartner(null);
@@ -1607,12 +1699,61 @@ export function LivePartyRoomView({
     }
   };
 
-  const handleOpenNotifications = async () => {
+  useEffect(() => {
+    if (!profile?.partyId) {
+      setReadSystemMsgIds([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`UDAN_READ_SYS_MSGS_${profile.partyId}`);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      setReadSystemMsgIds(
+        Array.isArray(parsed) ? parsed.map((x) => String(x)).filter(Boolean) : []
+      );
+    } catch {
+      setReadSystemMsgIds([]);
+    }
+  }, [profile?.partyId]);
+
+  const unreadSystemCount = useMemo(
+    () => systemMessages.filter((sm) => !readSystemMsgIds.includes(sm.id)).length,
+    [readSystemMsgIds, systemMessages]
+  );
+
+  const totalBellUnread = unreadNotifCount + unreadSystemCount;
+
+  const markAllSystemMessagesRead = useCallback(() => {
+    if (!profile?.partyId || systemMessages.length === 0) return;
+    const allIds = Array.from(new Set(systemMessages.map((s) => s.id)));
+    setReadSystemMsgIds(allIds);
+    try {
+      localStorage.setItem(`UDAN_READ_SYS_MSGS_${profile.partyId}`, JSON.stringify(allIds));
+    } catch {
+      // Ignore storage restriction
+    }
+  }, [profile?.partyId, systemMessages]);
+
+  const handleOpenNotifications = async (preferredTab?: "system" | "activity") => {
+    const nextTab: "system" | "activity" =
+      preferredTab || (unreadSystemCount > 0 || systemMessages.length > 0 ? "system" : "activity");
+    setNotifDrawerTab(nextTab);
     setShowNotifModal(true);
     setShowRoomMenu(false);
+    if (nextTab === "system") {
+      markAllSystemMessagesRead();
+    }
     // Request browser notification access directly on tap if not yet granted
     if (browserNotifPerm === "default") {
       void handleRequestBrowserNotifications({ silentIfAlreadyGranted: true });
+    }
+    if (tokenRef.current) {
+      void fetchPartySystemMessages(tokenRef.current)
+        .then((r) => {
+          if (Array.isArray(r.systemMessages)) {
+            setSystemMessages(r.systemMessages);
+          }
+        })
+        .catch(() => {});
     }
     if (unreadNotifCount > 0 && tokenRef.current) {
       try {
@@ -1690,15 +1831,22 @@ export function LivePartyRoomView({
     const invite = pendingSeatInvite;
     setPendingSeatInvite(null);
     unlockRoomAudio();
+    const micBannedNow = Boolean(profile && isTimeRestrictionActive(profile.globalMicBannedUntilIso));
     let micOk = false;
-    if (accept) {
+    if (accept && !micBannedNow) {
       micOk = await ensureMicAccessNow("accept_invite", invite.seatIndex);
+    } else if (accept && micBannedNow) {
+      onToast(
+        `Joined seat muted — Admin banned your mic (${formatRemainingRestriction(
+          profile?.globalMicBannedUntilIso
+        )}).`
+      );
     }
     sendWsMessage({
       type: "seat_invite_respond",
       inviteId: invite.inviteId,
       accept,
-      ...(accept ? { muted: !micOk } : {}),
+      ...(accept ? { muted: micBannedNow || !micOk } : {}),
     });
   };
 
@@ -1814,7 +1962,79 @@ export function LivePartyRoomView({
     }
   };
 
+  const openReportAccountModal = (target: {
+    partyId: string;
+    name: string;
+    dp: string;
+  }) => {
+    setReportReason("Abusing / Bad Language");
+    setReportCustomReason("");
+    setReportDetails("");
+    setReportModalTarget({
+      reportType: "account",
+      targetPartyId: target.partyId,
+      targetName: target.name,
+      targetDp: target.dp,
+    });
+  };
+
+  const openReportCommentModal = (msg: PartyChatMessage) => {
+    setReportReason("Abusing / Bad Language");
+    setReportCustomReason("");
+    setReportDetails("");
+    setReportModalTarget({
+      reportType: "comment",
+      targetPartyId: msg.senderPartyId,
+      targetName: msg.senderName,
+      targetDp: msg.senderDp,
+      evidenceMessageId: msg.id,
+      evidenceCommentText: msg.text,
+      evidenceCommentAtIso: msg.createdAtIso,
+      evidenceRoomId: activeRoom?.roomId || msg.roomId,
+      evidenceRoomTitle: activeRoom?.title || "Live Party Room",
+    });
+  };
+
+  const handleSubmitPartyReport = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reportModalTarget || submittingReport) return;
+    const finalReason =
+      reportReason === "Other" ? reportCustomReason.trim() : reportReason.trim();
+    if (finalReason.length < 3) {
+      onToast("Please select or enter a report reason (minimum 3 characters).");
+      return;
+    }
+    setSubmittingReport(true);
+    try {
+      const res = await submitPartyReport(
+        {
+          reportType: reportModalTarget.reportType,
+          targetPartyId: reportModalTarget.targetPartyId,
+          reason: finalReason,
+          details: reportDetails.trim() || undefined,
+          evidenceMessageId: reportModalTarget.evidenceMessageId,
+          evidenceCommentText: reportModalTarget.evidenceCommentText,
+          evidenceCommentAtIso: reportModalTarget.evidenceCommentAtIso,
+          evidenceRoomId: reportModalTarget.evidenceRoomId,
+          evidenceRoomTitle: reportModalTarget.evidenceRoomTitle,
+        },
+        tokenRef.current || undefined
+      );
+      setReportModalTarget(null);
+      setReportDetails("");
+      setReportCustomReason("");
+      onToast(res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Could not submit report");
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
   const isBanned = Boolean(profile && isTimeRestrictionActive(profile.bannedUntilIso));
+  const isMicBanned = Boolean(
+    profile && isTimeRestrictionActive(profile.globalMicBannedUntilIso)
+  );
   const myLevelMeta = useMemo(
     () => calculatePartyLevel(profile?.xp || 0),
     [profile?.xp]
@@ -2193,6 +2413,14 @@ export function LivePartyRoomView({
   const handleToggleMyMic = async () => {
     if (!mySeat || !activeRoom) return;
     unlockRoomAudio();
+    if (isMicBanned) {
+      onToast(
+        `Your mic is banned by Admin (${formatRemainingRestriction(
+          profile?.globalMicBannedUntilIso
+        )})${profile?.globalMicBanReason ? ` — ${profile.globalMicBanReason}` : ""}.`
+      );
+      return;
+    }
     if (mySeat.isMutedByHost) {
       onToast("Your mic is muted by the Host.");
       return;
@@ -2218,6 +2446,20 @@ export function LivePartyRoomView({
   const handleTakeSeat = async (seatIndex: number) => {
     if (!activeRoom) return;
     unlockRoomAudio();
+    if (isMicBanned) {
+      onToast(
+        `Mic Banned (${formatRemainingRestriction(
+          profile?.globalMicBannedUntilIso
+        )}) — seated in muted mode.`
+      );
+      sendWsMessage({
+        type: "seat_take",
+        roomId: activeRoom.roomId,
+        seatIndex,
+        muted: true,
+      });
+      return;
+    }
     const ok = await ensureMicAccessNow("take_seat", seatIndex);
     sendWsMessage({
       type: "seat_take",
@@ -2595,28 +2837,36 @@ export function LivePartyRoomView({
               {isSplitSlot && mySeat && (
                 <button
                   type="button"
-                  disabled={mySeat.isMutedByHost}
+                  disabled={mySeat.isMutedByHost || isMicBanned}
                   onClick={() => void handleToggleMyMic()}
                   className={`inline-flex h-8 items-center gap-1 rounded-xl px-2 text-[10px] font-extrabold text-white transition-colors disabled:opacity-50 ${
-                    mySeat.isSelfMuted || mySeat.isMutedByHost
+                    mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned
                       ? "bg-rose-600 hover:bg-rose-500"
                       : isMicSpeakingLocal || mySeat.isSpeaking
                         ? "animate-pulse bg-emerald-500 ring-1 ring-emerald-200"
                         : "border border-amber-300/45 bg-slate-800/90 text-amber-100 hover:bg-slate-700"
                   }`}
-                  title={mySeat.isSelfMuted ? "Unmute Live Mic" : "Mute Live Mic"}
+                  title={
+                    isMicBanned
+                      ? "Mic Banned by Admin"
+                      : mySeat.isSelfMuted
+                        ? "Unmute Live Mic"
+                        : "Mute Live Mic"
+                  }
                 >
-                  {mySeat.isSelfMuted || mySeat.isMutedByHost ? (
+                  {mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned ? (
                     <MicOff className="h-3.5 w-3.5" />
                   ) : (
                     <Mic className="h-3.5 w-3.5" />
                   )}
                   <span className="hidden sm:inline">
-                    {mySeat.isSelfMuted || mySeat.isMutedByHost
-                      ? "Muted"
-                      : isMicSpeakingLocal || mySeat.isSpeaking
-                        ? "Speaking"
-                        : "Mic"}
+                    {isMicBanned
+                      ? "Mic Ban"
+                      : mySeat.isSelfMuted || mySeat.isMutedByHost
+                        ? "Muted"
+                        : isMicSpeakingLocal || mySeat.isSpeaking
+                          ? "Speaking"
+                          : "Mic"}
                   </span>
                 </button>
               )}
@@ -2649,21 +2899,21 @@ export function LivePartyRoomView({
                 )}
               </button>
 
-              {/* Notification Bell */}
+              {/* Notification & System Messages Bell */}
               <button
                 type="button"
                 onClick={() => void handleOpenNotifications()}
                 className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-black/45 text-amber-100 hover:bg-white/10"
-                title="Notifications"
+                title="Notifications & System Messages"
               >
-                {unreadNotifCount > 0 ? (
+                {totalBellUnread > 0 ? (
                   <BellRing className="h-4 w-4 text-[#FDE047]" />
                 ) : (
                   <Bell className="h-4 w-4" />
                 )}
-                {unreadNotifCount > 0 && (
+                {totalBellUnread > 0 && (
                   <span className="font-mono-tabular absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
-                    {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
+                    {totalBellUnread > 9 ? "9+" : totalBellUnread}
                   </span>
                 )}
               </button>
@@ -3305,6 +3555,9 @@ export function LivePartyRoomView({
                       m.type === "entry"
                         ? getPartyEntryBadge(m.senderLevel, m.entryBadgeId)
                         : null;
+                    const canReportComment = Boolean(
+                      m.type === "chat" && profile && m.senderPartyId !== profile.partyId
+                    );
                     return (
                       <div
                         key={m.id}
@@ -3315,7 +3568,9 @@ export function LivePartyRoomView({
                               ? "border border-emerald-400/35 bg-emerald-950/70 text-emerald-100"
                               : m.type === "entry" && entryBadge
                                 ? `border bg-gradient-to-r ${entryBadge.bannerGradient} ${entryBadge.borderClass} text-white`
-                                : "bg-black/50 text-white"
+                                : canReportComment
+                                  ? "bg-black/50 text-white transition-colors hover:bg-black/65"
+                                  : "bg-black/50 text-white"
                         }`}
                       >
                         {m.type === "system" ? (
@@ -3337,9 +3592,21 @@ export function LivePartyRoomView({
                             >
                               {m.senderName}
                             </button>
-                            <span className="text-white/95">
-                              {m.type === "chat" ? `: ${m.text}` : ` ${m.text}`}
-                            </span>
+                            {canReportComment ? (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCommentTarget(m)}
+                                className="inline-flex items-center gap-1 text-left text-white/95 hover:text-[#FDE68A]"
+                                title="Click comment to Report or View Profile"
+                              >
+                                <span>: {m.text}</span>
+                                <Flag className="h-3 w-3 shrink-0 text-amber-200/55" />
+                              </button>
+                            ) : (
+                              <span className="text-white/95">
+                                {m.type === "chat" ? `: ${m.text}` : ` ${m.text}`}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -3480,47 +3747,52 @@ export function LivePartyRoomView({
                       const myMicSpeaking = Boolean(
                         !mySeat.isSelfMuted &&
                           !mySeat.isMutedByHost &&
+                          !isMicBanned &&
                           (isMicSpeakingLocal || mySeat.isSpeaking)
                       );
                       return (
                         <button
                           type="button"
                           onClick={() => void handleToggleMyMic()}
-                          disabled={mySeat.isMutedByHost}
+                          disabled={mySeat.isMutedByHost || isMicBanned}
                           className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-extrabold whitespace-nowrap shadow-md transition-colors disabled:opacity-60 ${
-                            mySeat.isSelfMuted || mySeat.isMutedByHost
+                            mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned
                               ? "bg-rose-600 text-white hover:bg-rose-500"
                               : myMicSpeaking
                                 ? "animate-pulse bg-emerald-500 text-white ring-2 ring-emerald-300/80 shadow-[0_0_16px_rgba(52,211,153,0.75)]"
                                 : "border border-amber-300/45 bg-slate-800/90 text-amber-100 hover:bg-slate-700"
                           }`}
                           title={
-                            mySeat.isMutedByHost
-                              ? "Muted by Host"
-                              : mySeat.isSelfMuted
-                                ? "Tap to Allow Mic & Unmute"
-                                : myMicSpeaking
-                                  ? "Speaking Live (Tap to Mute)"
-                                  : "Mic Ready — Speak to light green (Tap to Mute)"
+                            isMicBanned
+                              ? `Mic Banned by Admin (${formatRemainingRestriction(profile?.globalMicBannedUntilIso)})`
+                              : mySeat.isMutedByHost
+                                ? "Muted by Host"
+                                : mySeat.isSelfMuted
+                                  ? "Tap to Allow Mic & Unmute"
+                                  : myMicSpeaking
+                                    ? "Speaking Live (Tap to Mute)"
+                                    : "Mic Ready — Speak to light green (Tap to Mute)"
                           }
                         >
-                          {mySeat.isSelfMuted || mySeat.isMutedByHost ? (
+                          {mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned ? (
                             <MicOff className="h-4 w-4" />
                           ) : (
                             <Mic className="h-4 w-4" />
                           )}
                           <span className="hidden sm:inline">
-                            {mySeat.isMutedByHost
-                              ? "Host Muted"
-                              : mySeat.isSelfMuted
-                                ? micPermission === "denied"
-                                  ? "Allow Mic"
-                                  : "Unmute"
-                                : myMicSpeaking
-                                  ? "Speaking"
-                                  : micActive
-                                    ? "Mic Ready"
-                                    : "Connecting..."}
+                            {isMicBanned
+                              ? "Mic Banned"
+                              : mySeat.isMutedByHost
+                                ? "Host Muted"
+                                : mySeat.isSelfMuted
+                                  ? micPermission === "denied"
+                                    ? "Allow Mic"
+                                    : "Unmute"
+                                  : myMicSpeaking
+                                    ? "Speaking"
+                                    : micActive
+                                      ? "Mic Ready"
+                                      : "Connecting..."}
                           </span>
                         </button>
                       );
@@ -3696,16 +3968,16 @@ export function LivePartyRoomView({
                   type="button"
                   onClick={() => void handleOpenNotifications()}
                   className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-100 hover:bg-white/20"
-                  title="Notifications"
+                  title="Notifications & System Messages"
                 >
-                  {unreadNotifCount > 0 ? (
+                  {totalBellUnread > 0 ? (
                     <BellRing className="h-4 w-4 text-[#FDE047]" />
                   ) : (
                     <Bell className="h-4 w-4" />
                   )}
-                  {unreadNotifCount > 0 && (
+                  {totalBellUnread > 0 && (
                     <span className="font-mono-tabular absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
-                      {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
+                      {totalBellUnread > 9 ? "9+" : totalBellUnread}
                     </span>
                   )}
                 </button>
@@ -4355,6 +4627,41 @@ export function LivePartyRoomView({
                               </div>
                             </div>
                           </div>
+                        </div>
+
+                        {/* Platform System Messages Banner inside User Account */}
+                        <div className="border-t border-[#E6D2B5] bg-[#FAF2E4]/90 px-5 py-3 sm:px-6">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenNotifications("system")}
+                            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#D4A85B]/60 bg-white/90 px-3.5 py-2.5 text-left shadow-sm transition-colors hover:bg-[#FFF9EE]"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#8E1E3B] to-[#C8923E] text-white">
+                                <Megaphone className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-extrabold text-[#240F19]">
+                                    System Messages
+                                  </span>
+                                  {unreadSystemCount > 0 && (
+                                    <span className="font-mono-tabular rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                                      {unreadSystemCount} New
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="truncate text-[11px] font-medium text-[#6E4D59]">
+                                  {systemMessages[0]
+                                    ? `${systemMessages[0].title}: ${systemMessages[0].message}`
+                                    : "Official TEAM PARTY Admin notices appear here."}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded-lg bg-[#8E1E3B]/10 px-2.5 py-1 text-[11px] font-extrabold text-[#8E1E3B]">
+                              View ({systemMessages.length})
+                            </span>
+                          </button>
                         </div>
                       </div>
                     );
@@ -5991,9 +6298,9 @@ export function LivePartyRoomView({
                       );
                     })()}
 
-                  {/* User-to-User Blacklist / Unblock Action */}
+                  {/* User-to-User Blacklist & Account Report Actions */}
                   {profile && inspectedUser.partyId !== profile.partyId && (
-                    <div className="mt-3 flex gap-2">
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                       <button
                         type="button"
                         onClick={() =>
@@ -6002,7 +6309,7 @@ export function LivePartyRoomView({
                             Boolean(inspectedUser.isBlacklistedByMe)
                           )
                         }
-                        className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-xs font-extrabold transition-colors ${
+                        className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-xs font-extrabold transition-colors ${
                           inspectedUser.isBlacklistedByMe
                             ? "bg-emerald-700 text-white hover:bg-emerald-600"
                             : "border border-rose-400/45 bg-rose-950/70 text-rose-200 hover:bg-rose-900"
@@ -6011,14 +6318,32 @@ export function LivePartyRoomView({
                         {inspectedUser.isBlacklistedByMe ? (
                           <>
                             <UserCheck className="h-4 w-4" />
-                            <span>Remove from Blacklist</span>
+                            <span>Remove Blacklist</span>
                           </>
                         ) : (
                           <>
                             <Ban className="h-4 w-4" />
-                            <span>Blacklist User (Hide Rooms)</span>
+                            <span>Blacklist User</span>
                           </>
                         )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = {
+                            partyId: inspectedUser.partyId,
+                            name: inspectedUser.name,
+                            dp: inspectedUser.dp,
+                          };
+                          setInspectedUser(null);
+                          setInspectedSeat(null);
+                          openReportAccountModal(target);
+                        }}
+                        className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-950/60 text-xs font-extrabold text-[#FDE68A] transition-colors hover:bg-amber-900/75"
+                      >
+                        <Flag className="h-4 w-4" />
+                        <span>Report Account</span>
                       </button>
                     </div>
                   )}
@@ -6307,7 +6632,7 @@ export function LivePartyRoomView({
       </AnimatePresence>
 
       {/* ================================================================= */}
-      {/* MODAL 7: LIVE NOTIFICATIONS DRAWER (FOLLOW, LIVE ROOM, INVITES)   */}
+      {/* MODAL 7: SYSTEM MESSAGES & LIVE NOTIFICATIONS DRAWER              */}
       {/* ================================================================= */}
       <AnimatePresence>
         {showNotifModal && (
@@ -6327,11 +6652,17 @@ export function LivePartyRoomView({
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display flex items-center gap-2 text-base font-extrabold">
-                  <BellRing className="h-4 w-4 text-[#FDE047]" />
-                  <span>Party Notifications</span>
+                  {notifDrawerTab === "system" ? (
+                    <Megaphone className="h-4 w-4 text-[#FDE047]" />
+                  ) : (
+                    <BellRing className="h-4 w-4 text-[#FDE047]" />
+                  )}
+                  <span>
+                    {notifDrawerTab === "system" ? "System Messages" : "Party Notifications"}
+                  </span>
                 </h3>
                 <div className="flex items-center gap-1.5">
-                  {notifications.length > 0 && (
+                  {notifDrawerTab === "activity" && notifications.length > 0 && (
                     <button
                       type="button"
                       onClick={() => void handleClearNotifications()}
@@ -6352,89 +6683,188 @@ export function LivePartyRoomView({
                 </div>
               </div>
 
-              {/* Browser Push Notification Permission Strip */}
-              {browserNotifPerm !== "granted" && browserNotifPerm !== "unsupported" && (
-                <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-[#E2B257]/35 bg-[#2A111A] p-3">
-                  <p className="text-[11px] font-medium text-amber-100">
-                    Enable instant browser alerts for new Followers &amp; Crown Seat Invites.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleRequestBrowserNotifications({ openModalIfBlocked: true })
-                    }
-                    className="shrink-0 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-3 py-1.5 text-[11px] font-extrabold text-[#1E0B0E]"
-                  >
-                    Allow
-                  </button>
-                </div>
-              )}
+              {/* Tabs: System Messages (Admin) vs Activity & Invites */}
+              <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-black/35 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifDrawerTab("system");
+                    markAllSystemMessagesRead();
+                  }}
+                  className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-extrabold transition-colors ${
+                    notifDrawerTab === "system"
+                      ? "bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-[#1E0B0E]"
+                      : "text-amber-100/80 hover:bg-white/5"
+                  }`}
+                >
+                  <Megaphone className="h-3.5 w-3.5" />
+                  <span>System Messages</span>
+                  {systemMessages.length > 0 && (
+                    <span className="font-mono-tabular rounded-full bg-black/20 px-1.5 py-0.5 text-[10px]">
+                      {systemMessages.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifDrawerTab("activity")}
+                  className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-extrabold transition-colors ${
+                    notifDrawerTab === "activity"
+                      ? "bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-[#1E0B0E]"
+                      : "text-amber-100/80 hover:bg-white/5"
+                  }`}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>Activity</span>
+                  {unreadNotifCount > 0 && (
+                    <span className="font-mono-tabular rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] text-white">
+                      {unreadNotifCount}
+                    </span>
+                  )}
+                </button>
+              </div>
 
-              <div className="mt-3 space-y-2">
-                {notifications.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-amber-200/65">
-                    No notifications yet. Follow creators or join rooms to receive live updates!
-                  </p>
-                ) : (
-                  notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      className={`flex items-start gap-2.5 rounded-xl border p-2.5 ${
-                        n.read
-                          ? "border-white/10 bg-white/5"
-                          : "border-[#E2B257]/45 bg-[#2B121D]"
-                      }`}
-                    >
-                      <PartyAvatar dp={n.fromDp} name={n.fromName} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate text-xs font-extrabold text-white">
-                              {n.fromName}
+              {notifDrawerTab === "system" ? (
+                <div className="mt-3 space-y-2.5">
+                  {systemMessages.length === 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-white/5 py-8 text-center text-xs text-amber-200/70">
+                      No active System Messages from Admin right now.
+                    </div>
+                  ) : (
+                    systemMessages.map((sm) => (
+                      <div
+                        key={sm.id}
+                        className={`rounded-2xl border p-3.5 ${
+                          sm.priority === "urgent"
+                            ? "border-rose-400/55 bg-rose-950/50"
+                            : sm.priority === "important"
+                              ? "border-[#E2B257]/55 bg-[#2B121D]"
+                              : "border-white/12 bg-white/6"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase ${
+                                sm.priority === "urgent"
+                                  ? "bg-rose-600 text-white"
+                                  : sm.priority === "important"
+                                    ? "bg-[#FDE047] text-[#1E0B0E]"
+                                    : "bg-white/15 text-amber-100"
+                              }`}
+                            >
+                              {sm.priority === "urgent"
+                                ? "Urgent"
+                                : sm.priority === "important"
+                                  ? "Important"
+                                  : "System"}
                             </span>
-                            <PartyLevelBadge level={n.fromLevel} size="xs" />
+                            <span className="text-xs font-extrabold text-white">
+                              {sm.title}
+                            </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleClearNotifications(n.id)}
-                            aria-label="Clear notification"
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-amber-200/60 hover:bg-white/10 hover:text-white"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                        <p className="mt-0.5 text-xs leading-snug text-amber-100/90">
-                          {n.message}
-                        </p>
-                        <div className="mt-1.5 flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-amber-200/60">
-                            {new Date(n.createdAtIso).toLocaleTimeString([], {
+                          <span className="font-mono-tabular text-[10px] text-amber-200/65">
+                            {new Date(sm.createdAtIso).toLocaleDateString()}{" "}
+                            {new Date(sm.createdAtIso).toLocaleTimeString([], {
                               hour: "2-digit",
                               minute: "2-digit",
                             })}
                           </span>
-                          {n.type === "room_live" && n.roomId && !activeRoom && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowNotifModal(false);
-                                handleJoinRoom(
-                                  n.roomId!,
-                                  Boolean(n.roomLocked),
-                                  n.roomTitle || "Live Room"
-                                );
-                              }}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-emerald-500"
-                            >
-                              {n.roomLocked ? "Join Private Room" : "Join Live Room"}
-                            </button>
-                          )}
                         </div>
+                        <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-amber-100/95">
+                          {sm.message}
+                        </p>
                       </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Browser Push Notification Permission Strip */}
+                  {browserNotifPerm !== "granted" && browserNotifPerm !== "unsupported" && (
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-[#E2B257]/35 bg-[#2A111A] p-3">
+                      <p className="text-[11px] font-medium text-amber-100">
+                        Enable instant browser alerts for new Followers &amp; Crown Seat Invites.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRequestBrowserNotifications({ openModalIfBlocked: true })
+                        }
+                        className="shrink-0 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-3 py-1.5 text-[11px] font-extrabold text-[#1E0B0E]"
+                      >
+                        Allow
+                      </button>
                     </div>
-                  ))
-                )}
-              </div>
+                  )}
+
+                  <div className="mt-3 space-y-2">
+                    {notifications.length === 0 ? (
+                      <p className="py-8 text-center text-xs text-amber-200/65">
+                        No notifications yet. Follow creators or join rooms to receive live updates!
+                      </p>
+                    ) : (
+                      notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          className={`flex items-start gap-2.5 rounded-xl border p-2.5 ${
+                            n.read
+                              ? "border-white/10 bg-white/5"
+                              : "border-[#E2B257]/45 bg-[#2B121D]"
+                          }`}
+                        >
+                          <PartyAvatar dp={n.fromDp} name={n.fromName} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate text-xs font-extrabold text-white">
+                                  {n.fromName}
+                                </span>
+                                <PartyLevelBadge level={n.fromLevel} size="xs" />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleClearNotifications(n.id)}
+                                aria-label="Clear notification"
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-amber-200/60 hover:bg-white/10 hover:text-white"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <p className="mt-0.5 text-xs leading-snug text-amber-100/90">
+                              {n.message}
+                            </p>
+                            <div className="mt-1.5 flex items-center justify-between gap-2">
+                              <span className="text-[10px] text-amber-200/60">
+                                {new Date(n.createdAtIso).toLocaleTimeString([], {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                              </span>
+                              {n.type === "room_live" && n.roomId && !activeRoom && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowNotifModal(false);
+                                    handleJoinRoom(
+                                      n.roomId!,
+                                      Boolean(n.roomLocked),
+                                      n.roomTitle || "Live Room"
+                                    );
+                                  }}
+                                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-emerald-500"
+                                >
+                                  {n.roomLocked ? "Join Private Room" : "Join Live Room"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
             </motion.div>
           </motion.div>
         )}
@@ -7261,6 +7691,251 @@ export function LivePartyRoomView({
             }}
             onClose={() => setLegalModalTab(null)}
           />
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* COMMENT CLICK ACTION SHEET (VIEW PROFILE OR REPORT WITH EVIDENCE) */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {selectedCommentTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedCommentTarget(null)}
+            className="fixed inset-0 z-[210] flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 14 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm overflow-hidden rounded-3xl border border-[#E2B257]/55 bg-[#1B0A12] text-white shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 bg-gradient-to-r from-[#2D0E1B] to-[#5E162F] px-5 py-3.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <PartyAvatar
+                    dp={selectedCommentTarget.senderDp}
+                    name={selectedCommentTarget.senderName}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold text-white">
+                      {selectedCommentTarget.senderName}
+                    </p>
+                    <p className="font-mono-tabular text-[10px] font-bold text-[#FDE68A]">
+                      {selectedCommentTarget.senderPartyId}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCommentTarget(null)}
+                  className="rounded-lg p-1 text-amber-200 hover:bg-white/10"
+                  aria-label="Close comment options"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 p-4">
+                <div className="rounded-2xl border border-amber-300/30 bg-black/35 p-3">
+                  <p className="text-[10px] font-extrabold tracking-wide text-amber-200/75 uppercase">
+                    Selected Comment
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-white">
+                    &ldquo;{selectedCommentTarget.text}&rdquo;
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedCommentTarget;
+                    setSelectedCommentTarget(null);
+                    openReportCommentModal(target);
+                  }}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 px-4 text-xs font-extrabold text-white shadow-md hover:bg-rose-500"
+                >
+                  <Flag className="h-4 w-4" />
+                  <span>Report Comment (Attach Evidence)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pid = selectedCommentTarget.senderPartyId;
+                    setSelectedCommentTarget(null);
+                    void handleInspectUser(pid);
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/8 px-4 text-xs font-bold text-amber-100 hover:bg-white/15"
+                >
+                  <User className="h-4 w-4" />
+                  <span>View User Profile</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* USER ACCOUNT & ROOM COMMENT REPORT MODAL (WITH EVIDENCE CARD)     */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {reportModalTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => !submittingReport && setReportModalTarget(null)}
+            className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <motion.form
+              initial={{ scale: 0.95, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSubmitPartyReport}
+              className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-[#E2B257]/55 bg-[#1B0A12] p-5 text-white shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display flex items-center gap-2 text-base font-extrabold text-white">
+                  <Flag className="h-4 w-4 text-rose-400" />
+                  <span>
+                    {reportModalTarget.reportType === "comment"
+                      ? "Report Comment to Admin"
+                      : "Report User Account"}
+                  </span>
+                </h3>
+                <button
+                  type="button"
+                  disabled={submittingReport}
+                  onClick={() => setReportModalTarget(null)}
+                  className="rounded-lg p-1.5 text-amber-200 hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/6 p-3">
+                <PartyAvatar
+                  dp={reportModalTarget.targetDp}
+                  name={reportModalTarget.targetName}
+                  size="sm"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-extrabold text-white">
+                    {reportModalTarget.targetName}
+                  </p>
+                  <p className="font-mono-tabular text-[11px] font-bold text-[#FDE68A]">
+                    ID: {reportModalTarget.targetPartyId}
+                  </p>
+                </div>
+              </div>
+
+              {reportModalTarget.reportType === "comment" &&
+                reportModalTarget.evidenceCommentText && (
+                  <div className="mt-3 rounded-2xl border border-amber-400/45 bg-amber-950/40 p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide text-[#FDE047] uppercase">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>Attached Evidence (Name, ID &amp; Comment)</span>
+                    </div>
+                    <p className="mt-1 text-xs font-semibold text-white">
+                      {reportModalTarget.targetName} ({reportModalTarget.targetPartyId}):{" "}
+                      <span className="italic text-amber-100">
+                        &ldquo;{reportModalTarget.evidenceCommentText}&rdquo;
+                      </span>
+                    </p>
+                    {reportModalTarget.evidenceRoomTitle && (
+                      <p className="mt-1 text-[10px] text-amber-200/75">
+                        Room: {reportModalTarget.evidenceRoomTitle} ({reportModalTarget.evidenceRoomId})
+                      </p>
+                    )}
+                  </div>
+                )}
+
+              <div className="mt-4">
+                <label className="mb-1.5 block text-[11px] font-bold text-amber-200/85 uppercase">
+                  Select Reason
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    "Abusing / Bad Language",
+                    "Harassment / Bullying",
+                    "Spam / Scam",
+                    "Inappropriate Content",
+                    "Fake / Impersonation",
+                    "Other",
+                  ].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setReportReason(r)}
+                      className={`min-h-[40px] rounded-xl border px-2.5 py-1.5 text-left text-[11px] font-bold transition-colors ${
+                        reportReason === r
+                          ? "border-[#FDE047] bg-[#FDE047] text-[#1E0B0E]"
+                          : "border-white/15 bg-white/6 text-amber-100 hover:bg-white/12"
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {reportReason === "Other" && (
+                <div className="mt-3">
+                  <label className="mb-1 block text-[11px] font-bold text-amber-200/85">
+                    Write Reason *
+                  </label>
+                  <input
+                    type="text"
+                    value={reportCustomReason}
+                    onChange={(e) => setReportCustomReason(e.target.value)}
+                    maxLength={80}
+                    required
+                    placeholder="Enter report reason..."
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-xs text-white placeholder:text-white/40 focus:border-[#FDE047] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="mt-3">
+                <label className="mb-1 block text-[11px] font-bold text-amber-200/85">
+                  Additional Details (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                  maxLength={400}
+                  placeholder="Add extra context for Admin review..."
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-[#FDE047] focus:outline-none"
+                />
+              </div>
+
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  disabled={submittingReport}
+                  onClick={() => setReportModalTarget(null)}
+                  className="h-11 flex-1 rounded-xl border border-white/15 bg-white/8 text-xs font-bold text-amber-100 hover:bg-white/15"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReport}
+                  className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 text-xs font-extrabold text-white shadow-md hover:bg-rose-500 disabled:opacity-50"
+                >
+                  <Flag className="h-4 w-4" />
+                  <span>{submittingReport ? "Submitting..." : "Submit Report"}</span>
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

@@ -37,9 +37,11 @@ import {
 } from "lucide-react";
 import { AdminBackendJoinerModal } from "./components/AdminBackendJoinerModal";
 import { AdminDashboardModal } from "./components/AdminDashboardModal";
+import { AgencyAdvanceBanner } from "./components/AgencyAdvanceBanner";
 import { CertificateModal } from "./components/CertificateModal";
 import { CreatorFeedbackSection } from "./components/CreatorFeedbackSection";
 import { CreatorPortalHub, type CreatorHubMode } from "./components/CreatorPortalHub";
+import { FeatureSuggestionBanner } from "./components/FeatureSuggestionBanner";
 import { HeroBroadcastCarousel } from "./components/HeroBroadcastCarousel";
 import { HostTrainingCenterView } from "./components/HostTrainingCenterView";
 import { HubPreviewModal, type HubModalKind } from "./components/HubPreviewModal";
@@ -1491,6 +1493,19 @@ export default function App() {
             </button>
           </section>
         )}
+
+        {/* ADVANCE AGENCY PARTNER APPLICATION BANNER (INBUILT FORM + DIRECT MAIL) */}
+        <AgencyAdvanceBanner lang={lang} onToast={showToast} />
+
+        {/* USER FEATURE & TOOL SUGGESTION BANNER */}
+        <FeatureSuggestionBanner
+          lang={lang}
+          agencyName={cfg.AGENCY_NAME || "TEAM UDAN"}
+          onToast={showToast}
+          onJumpToFullFeedback={
+            cfg.SHOW_FEEDBACK !== "NO" ? () => smoothJumpToSection("#feedbackSection") : undefined
+          }
+        />
 
         {/* EXTRA CUSTOM ADMIN HUB LINKS (ONLY IF CONFIGURED; NO EXTRA GAME BANNER) */}
         {filteredHubButtons.length > 0 && (
