@@ -4409,12 +4409,44 @@ async function startServer(): Promise<void> {
   getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
   reconcilePartyAfterSheetPullRef = partyRuntime.reconcileLiveStateAfterSheetPull;
 
+  const SERVER_BOOT_VERSION = `BOOT-${crypto.randomBytes(5).toString("hex")}`;
+  function getServerAppVersionInfo(): { version: string; entryScript: string } {
+    const distHtmlPath = path.resolve(process.cwd(), "dist", "index.html");
+    try {
+      if (process.env.NODE_ENV === "production" && fs.existsSync(distHtmlPath)) {
+        const html = fs.readFileSync(distHtmlPath, "utf8");
+        const version = crypto.createHash("sha256").update(html).digest("hex").slice(0, 16);
+        const scriptMatch = /<script[^>]+type=["']module["'][^>]+src=["']([^"']+)["']/i.exec(html);
+        return {
+          version,
+          entryScript: scriptMatch ? scriptMatch[1] : "",
+        };
+      }
+    } catch {
+      // Fallback to boot version
+    }
+    return {
+      version: SERVER_BOOT_VERSION,
+      entryScript: "",
+    };
+  }
+
   // Disable caching on all API routes so admin changes always reflect immediately
   app.use("/api", (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     next();
+  });
+
+  app.get("/api/version", (_req, res) => {
+    const info = getServerAppVersionInfo();
+    res.json({
+      success: true,
+      version: info.version,
+      entryScript: info.entryScript,
+      serverTime: Date.now(),
+    });
   });
 
   // PUBLIC ROUTES
@@ -4435,6 +4467,7 @@ async function startServer(): Promise<void> {
     res.flushHeaders?.();
 
     const db = ensureDatabase();
+    res.write(`event: app-version\ndata: ${JSON.stringify(getServerAppVersionInfo())}\n\n`);
     res.write(`event: portal-update\ndata: ${JSON.stringify(buildPublicPortalData(db))}\n\n`);
     liveClients.add(res);
 
@@ -4972,6 +5005,7 @@ async function startServer(): Promise<void> {
     target.status = status;
     target.admin_note = adminNote;
     saveDatabase(db);
+    broadcastPortalUpdate(db);
 
     const syncRes = await pushFullStateToSheetNow(db);
 
@@ -4997,6 +5031,7 @@ async function startServer(): Promise<void> {
 
     markAdminDeletionTombstone(db, "feedback", feedbackId);
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     const syncRes = await pushFullStateToSheetNow(db);
 
     res.json({
@@ -6361,6 +6396,7 @@ async function startServer(): Promise<void> {
         : record.adminNote);
 
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     await pushFullStateToSheetNow(db);
     res.json({
       success: true,
@@ -6441,6 +6477,7 @@ async function startServer(): Promise<void> {
     }
 
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     await pushFullStateToSheetNow(db);
     res.json({
       success: true,
@@ -6454,6 +6491,7 @@ async function startServer(): Promise<void> {
     const slotData = getSlotSlice(db);
     const pruned = pruneSlotRankingHistoryInPlace(slotData);
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     await pushFullStateToSheetNow(db);
 
     res.json({
@@ -6551,6 +6589,7 @@ async function startServer(): Promise<void> {
     profile.sheetSynced = false;
 
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     const syncRes = await pushFullStateToSheetNow(db);
     res.json({
       success: true,
@@ -6718,6 +6757,7 @@ async function startServer(): Promise<void> {
     }
 
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     await pushFullStateToSheetNow(db);
 
     res.json({
@@ -6776,6 +6816,7 @@ async function startServer(): Promise<void> {
     }
 
     saveDatabase(db);
+    broadcastPortalUpdate(db);
     await pushFullStateToSheetNow(db);
 
     res.json({
@@ -6917,6 +6958,7 @@ async function startServer(): Promise<void> {
 
     const syncRes = await runBidirectionalSheetSync();
     const freshDb = ensureDatabase();
+    broadcastPortalUpdate(freshDb);
     res.json({
       success: true,
       message: syncRes.ok
@@ -6944,6 +6986,7 @@ async function startServer(): Promise<void> {
       });
       return;
     }
+    broadcastPortalUpdate(freshDb);
     res.json({
       success: true,
       message: `All 8 Google Sheet tabs synced live (${syncRes.pulledChanges} change(s) pulled from Sheet).`,
@@ -7827,14 +7870,25 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
       express.static(distDir, {
         maxAge: "7d",
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith(".html") || filePath.endsWith("sw.js")) {
-            res.setHeader("Cache-Control", "no-cache");
+          const normalized = filePath.replace(/\\/g, "/");
+          if (
+            normalized.endsWith(".html") ||
+            normalized.endsWith("/sw.js") ||
+            normalized.endsWith("/registerSW.js") ||
+            normalized.endsWith("/manifest.webmanifest") ||
+            normalized.includes("/workbox-")
+          ) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+            res.setHeader("Pragma", "no-cache");
+            res.setHeader("Expires", "0");
           }
         },
       })
     );
     app.get("*", (_req, res) => {
-      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

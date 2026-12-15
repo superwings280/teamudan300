@@ -876,13 +876,31 @@ export function LivePartyRoomView({
     void loadLobbyState();
   }, [loadLobbyState]);
 
-  // Refresh lobby rooms periodically while in lobby
+  // Refresh lobby rooms periodically while in lobby + immediately whenever PWA resumes to foreground
   useEffect(() => {
-    if (activeRoom || !profile) return;
-    const id = window.setInterval(() => {
+    let lastWakeSync = 0;
+    const syncOnResume = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastWakeSync < 4000) return;
+      lastWakeSync = now;
       void loadLobbyStateRef.current();
-    }, 12000);
-    return () => window.clearInterval(id);
+    };
+    document.addEventListener("visibilitychange", syncOnResume);
+    window.addEventListener("focus", syncOnResume);
+
+    const id =
+      !activeRoom && profile
+        ? window.setInterval(() => {
+            void loadLobbyStateRef.current();
+          }, 12000)
+        : null;
+
+    return () => {
+      document.removeEventListener("visibilitychange", syncOnResume);
+      window.removeEventListener("focus", syncOnResume);
+      if (id !== null) window.clearInterval(id);
+    };
   }, [activeRoom, profile]);
 
   // Persistent, lag-free WebSocket connection while signed in & not banned

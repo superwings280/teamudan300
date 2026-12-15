@@ -68,6 +68,11 @@ import {
   fetchSlotOverview,
   setupAdminCredentials,
 } from "./lib/api";
+import {
+  checkLiveAppVersion,
+  handleIncomingServerVersion,
+  type ServerVersionPayload,
+} from "./lib/appVersion";
 import { classifyPortalLink } from "./lib/url";
 import type {
   AdminDashboardData,
@@ -480,10 +485,65 @@ export default function App() {
     };
   }, [prefersReducedMotion, adminUpdateVersion]);
 
-  // Subscribe to real-time SSE portal & balance updates so every Admin edit reflects live across open tabs
+  // Subscribe to real-time SSE portal & balance updates + instant PWA resume/version sync
   useEffect(() => {
-    if (typeof EventSource === "undefined") return;
+    void checkLiveAppVersion();
+
+    let lastResumeRefreshAt = 0;
+    const syncOnForeground = () => {
+      const now = Date.now();
+      if (now - lastResumeRefreshAt < 4000) return;
+      lastResumeRefreshAt = now;
+      void checkLiveAppVersion();
+      fetchPublicPortalData(false)
+        .then((data) => {
+          if (data && data.config) {
+            setPortalData(data);
+          }
+        })
+        .catch(() => {});
+      setBalanceRefreshVersion((prev) => prev + 1);
+
+      const activeToken = adminTokenRef.current;
+      if (activeToken && adminPanelOpenRef.current) {
+        fetchAdminDashboard(activeToken, false, false)
+          .then((res) => {
+            if (res?.adminData) {
+              setAdminData(res.adminData);
+              if (res.adminData.publicData) {
+                setPortalData(res.adminData.publicData);
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncOnForeground();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", syncOnForeground);
+
+    if (typeof EventSource === "undefined") {
+      return () => {
+        document.removeEventListener("visibilitychange", onVisibility);
+        window.removeEventListener("focus", syncOnForeground);
+      };
+    }
+
     const source = new EventSource("/api/portal/stream");
+    const onAppVersion = (event: MessageEvent) => {
+      try {
+        const next = JSON.parse(event.data) as ServerVersionPayload;
+        handleIncomingServerVersion(next);
+      } catch {
+        // Ignore malformed event frame
+      }
+    };
     const onPortalUpdate = (event: MessageEvent) => {
       try {
         const next = JSON.parse(event.data) as PublicPortalData;
@@ -522,13 +582,17 @@ export default function App() {
           });
       }, 280);
     };
+    source.addEventListener("app-version", onAppVersion as EventListener);
     source.addEventListener("portal-update", onPortalUpdate as EventListener);
     source.addEventListener("balance-refresh", onBalanceRefresh as EventListener);
     source.addEventListener("admin-refresh", onAdminRefresh as EventListener);
     return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", syncOnForeground);
       if (adminRefreshTimer !== null) {
         window.clearTimeout(adminRefreshTimer);
       }
+      source.removeEventListener("app-version", onAppVersion as EventListener);
       source.removeEventListener("portal-update", onPortalUpdate as EventListener);
       source.removeEventListener("balance-refresh", onBalanceRefresh as EventListener);
       source.removeEventListener("admin-refresh", onAdminRefresh as EventListener);
@@ -623,6 +687,16 @@ export default function App() {
   const handleOpenAdminEntry = () => {
     if (adminToken && adminData) {
       setAdminPanelOpen(true);
+      void fetchAdminDashboard(adminToken, false, false)
+        .then((res) => {
+          if (res?.adminData) {
+            setAdminData(res.adminData);
+            if (res.adminData.publicData) {
+              setPortalData(res.adminData.publicData);
+            }
+          }
+        })
+        .catch(() => {});
       return;
     }
     void openFreshLoginModal();
