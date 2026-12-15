@@ -448,6 +448,7 @@ export function LivePartyRoomView({
   const [baggageOpen, setBaggageOpen] = useState(false);
   const [baggageCategory, setBaggageCategory] = useState<"frames" | "badges">("frames");
   const [legalModalTab, setLegalModalTab] = useState<LegalTabId | null>(null);
+  const [dismissedWelcomeId, setDismissedWelcomeId] = useState("");
 
   // Private Messaging (PM / Direct 1-on-1 Chat) state
   const [showPmModal, setShowPmModal] = useState(false);
@@ -1462,7 +1463,13 @@ export function LivePartyRoomView({
       if (Array.isArray(res.systemMessages)) {
         setSystemMessages(res.systemMessages);
       }
+      if (Array.isArray(res.profile.notifications)) {
+        setNotifications(res.profile.notifications);
+        setUnreadNotifCount(res.profile.notifications.filter((n) => !n.read).length);
+      }
       syncProfileForm(res.profile);
+      void refreshNotifications();
+      void refreshDmThreads();
       onToast(res.message);
       if (!res.profile.profileCompleted) {
         setShowProfileModal(true);
@@ -1725,6 +1732,57 @@ export function LivePartyRoomView({
   );
 
   const totalBellUnread = unreadNotifCount + unreadSystemCount;
+
+  const activeWelcomeNotif = useMemo(() => {
+    if (
+      !profile?.profileCompleted ||
+      isTimeRestrictionActive(profile.bannedUntilIso) ||
+      showProfileModal ||
+      activeRoom
+    ) {
+      return null;
+    }
+    return (
+      notifications.find(
+        (n) =>
+          !n.read &&
+          n.id.startsWith("NTF-WELCOME-") &&
+          n.id !== dismissedWelcomeId
+      ) || null
+    );
+  }, [
+    activeRoom,
+    dismissedWelcomeId,
+    notifications,
+    profile?.bannedUntilIso,
+    profile?.profileCompleted,
+    showProfileModal,
+  ]);
+
+  const dismissWelcomeSpotlight = (action?: "rooms" | "baggage") => {
+    if (activeWelcomeNotif) {
+      const targetId = activeWelcomeNotif.id;
+      setDismissedWelcomeId(targetId);
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === targetId ? { ...item, read: true } : item))
+      );
+      setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+      if (tokenRef.current) {
+        void markPartyNotificationsRead(targetId, tokenRef.current)
+          .then((r) => {
+            setNotifications(r.notifications || []);
+            setUnreadNotifCount(r.unreadCount || 0);
+          })
+          .catch(() => {});
+      }
+    }
+    if (action === "rooms") {
+      setLobbyTab("rooms");
+    } else if (action === "baggage") {
+      setLobbyTab("settings");
+      setBaggageOpen(true);
+    }
+  };
 
   const markAllSystemMessagesRead = useCallback(() => {
     if (!profile?.partyId || systemMessages.length === 0) return;
@@ -7957,6 +8015,109 @@ export function LivePartyRoomView({
                 </button>
               </div>
             </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 11: ONE-TIME NEW USER WELCOME SPOTLIGHT                     */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {activeWelcomeNotif && profile && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[178] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Welcome to TEAM PARTY"
+            onClick={() => dismissWelcomeSpotlight()}
+          >
+            <motion.div
+              initial={{ scale: 0.94, y: 14 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-[#E2B257]/60 bg-[#1B0A12] p-5 text-white shadow-2xl sm:p-6"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#C8841E] text-[#1E0B0E] shadow-lg">
+                    <Crown className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-extrabold tracking-[0.16em] text-[#FDE047] uppercase">
+                      Official Welcome · {profile.partyId}
+                    </p>
+                    <h3 className="font-display text-lg font-extrabold text-white">
+                      Welcome to TEAM PARTY!
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => dismissWelcomeSpotlight()}
+                  aria-label="Close welcome message"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-amber-200 hover:bg-white/15"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-2xl border border-[#E2B257]/35 bg-[#2B121D] p-3.5 text-xs leading-relaxed text-amber-100">
+                <p className="font-semibold text-white">{activeWelcomeNotif.message}</p>
+                <p className="font-mono-tabular mt-2 text-[11px] font-extrabold text-[#FDE047]">
+                  Starter Gift: +50 XP Unlocked · Level {myLevelMeta.level} ({myLevelMeta.tierTitle})
+                </p>
+              </div>
+
+              <div className="mt-3.5 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-2.5">
+                  <p className="font-extrabold text-[#FDE047]">9-Seat Live Audio</p>
+                  <p className="mt-0.5 text-[11px] text-amber-100/75">
+                    Public &amp; PIN-locked rooms, Music Deck &amp; Dino Reactions
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/5 p-2.5">
+                  <p className="font-extrabold text-[#FDE047]">3D Royal Slot</p>
+                  <p className="mt-0.5 text-[11px] text-amber-100/75">
+                    Play live right inside any Party Room while chatting
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/5 p-2.5">
+                  <p className="font-extrabold text-[#FDE047]">Baggage Unlocks</p>
+                  <p className="mt-0.5 text-[11px] text-amber-100/75">
+                    Earn XP to unlock Animated Frames &amp; Grand Entry
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/5 p-2.5">
+                  <p className="font-extrabold text-[#FDE047]">Safe &amp; Private</p>
+                  <p className="mt-0.5 text-[11px] text-amber-100/75">
+                    1-on-1 PM inbox, TP-ID search &amp; instant Report shield
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => dismissWelcomeSpotlight("baggage")}
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#E2B257]/50 bg-white/8 px-3 text-xs font-extrabold text-[#FDE047] hover:bg-white/15"
+                >
+                  <Package className="h-4 w-4" />
+                  <span>Open Baggage</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => dismissWelcomeSpotlight("rooms")}
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-4 text-xs font-black text-[#1E0B0E] shadow-md hover:brightness-105"
+                >
+                  <Radio className="h-4 w-4" />
+                  <span>Explore Live Rooms</span>
+                </button>
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
