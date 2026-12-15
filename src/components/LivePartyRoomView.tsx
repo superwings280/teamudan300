@@ -100,10 +100,18 @@ import {
   searchPartyUsers,
   sendPartyDmMessage,
   submitPartyReport,
+  syncPartyFollowsWithServer,
   togglePartyBlacklist,
   togglePartyFollow,
   updatePartyProfile,
 } from "../lib/partyApi";
+import {
+  loadFirestoreFollowState,
+  lookupPartyUserInFirestoreById,
+  saveFollowEdgeToFirestore,
+  syncPartyDmToFirestore,
+  syncPartyUserToFirestore,
+} from "../lib/partyFirestore";
 import {
   PARTY_COUNTRIES,
   PARTY_ENTRY_BADGES,
@@ -406,9 +414,12 @@ export function LivePartyRoomView({
   const [lobbyTab, setLobbyTab] = useState<"rooms" | "profile" | "settings">("rooms");
   const [roomVisibilityFilter, setRoomVisibilityFilter] = useState<"all" | "public" | "private">("all");
   const [roomSearchQuery, setRoomSearchQuery] = useState("");
+  const [homeUserSearching, setHomeUserSearching] = useState(false);
+  const [homeUserSearchResults, setHomeUserSearchResults] = useState<PartyPublicUserCard[]>([]);
   const [roomFilterType, setRoomFilterType] = useState<"all" | "open_seats">("all");
   const [roomCountryFilter, setRoomCountryFilter] = useState<string>("ALL");
   const [agreedToPrivacy, setAgreedToPrivacy] = useState(false);
+  const firestoreSyncedPartyIdRef = useRef<string>("");
 
   // Instant On-the-Spot Permission Access Prompt Modal
   const [permissionPromptModal, setPermissionPromptModal] =
@@ -804,6 +815,47 @@ export function LivePartyRoomView({
     }
   }, []);
 
+  const syncPartyProfileAndFollowsFromFirestore = useCallback(
+    async (prof: PartyUserProfile, forceFollowReconcile = false) => {
+      if (!prof?.partyId) return;
+      try {
+        await syncPartyUserToFirestore(prof);
+      } catch (err) {
+        console.warn("[PartyFirestore] Profile mirror skipped:", err);
+      }
+      const alreadyReconciled =
+        !forceFollowReconcile && firestoreSyncedPartyIdRef.current === prof.partyId;
+      if (alreadyReconciled) return;
+      firestoreSyncedPartyIdRef.current = prof.partyId;
+      try {
+        const fsState = await loadFirestoreFollowState();
+        if (fsState.followingIds.length === 0 && fsState.followerIds.length === 0) {
+          return;
+        }
+        const curFollowing = new Set((prof.following || []).map((id) => id.toLowerCase()));
+        const curFollowers = new Set((prof.followers || []).map((id) => id.toLowerCase()));
+        const hasMissing =
+          fsState.followingIds.some((id) => !curFollowing.has(id.toLowerCase())) ||
+          fsState.followerIds.some((id) => !curFollowers.has(id.toLowerCase()));
+        if (hasMissing && tokenRef.current) {
+          const synced = await syncPartyFollowsWithServer(
+            {
+              followingIds: fsState.followingIds,
+              followerIds: fsState.followerIds,
+            },
+            tokenRef.current
+          );
+          if (synced?.profile) {
+            setProfile(synced.profile);
+          }
+        }
+      } catch (err) {
+        console.warn("[PartyFirestore] Follow reconciliation skipped:", err);
+      }
+    },
+    []
+  );
+
   // Load saved session & active rooms on mount (with silent Firebase auto-restore across deployments)
   const loadLobbyState = useCallback(async () => {
     try {
@@ -821,6 +873,7 @@ export function LivePartyRoomView({
         if (!res.profile.profileCompleted && !isTimeRestrictionActive(res.profile.bannedUntilIso)) {
           setShowProfileModal(true);
         }
+        void syncPartyProfileAndFollowsFromFirestore(res.profile);
         void refreshNotifications();
         void refreshDmThreads();
       } else {
@@ -843,6 +896,7 @@ export function LivePartyRoomView({
                 ) {
                   setShowProfileModal(true);
                 }
+                void syncPartyProfileAndFollowsFromFirestore(restored.profile, true);
                 void refreshNotifications();
                 void refreshDmThreads();
                 return;
@@ -852,6 +906,7 @@ export function LivePartyRoomView({
             }
           }
         }
+        firestoreSyncedPartyIdRef.current = "";
         setProfile(null);
         setNotifications([]);
         setUnreadNotifCount(0);
@@ -865,7 +920,7 @@ export function LivePartyRoomView({
     } finally {
       setLoading(false);
     }
-  }, [refreshDmThreads, refreshNotifications, syncProfileForm, updateToken]);
+  }, [refreshDmThreads, refreshNotifications, syncPartyProfileAndFollowsFromFirestore, syncProfileForm, updateToken]);
 
   const loadLobbyStateRef = useRef(loadLobbyState);
   useEffect(() => {
@@ -1443,26 +1498,93 @@ export function LivePartyRoomView({
     };
   }, [activeRoom?.roomId]);
 
-  // Global Team Party ID / Name Search (debounced)
+  // Global Team Party ID / Name Search (debounced — Express + Firebase Firestore exact ID fallback)
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
+    let cancelled = false;
     const t = window.setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await searchPartyUsers(q, tokenRef.current || undefined);
-        setSearchResults(res.users || []);
+        const [apiUsers, fsUsers] = await Promise.all([
+          searchPartyUsers(q, tokenRef.current || undefined)
+            .then((r) => r.users || [])
+            .catch(() => [] as PartyPublicUserCard[]),
+          lookupPartyUserInFirestoreById(q, profile?.following || []).catch(
+            () => [] as PartyPublicUserCard[]
+          ),
+        ]);
+        if (cancelled) return;
+        const mergedMap = new Map<string, PartyPublicUserCard>();
+        for (const u of apiUsers) {
+          mergedMap.set(u.partyId.toLowerCase(), u);
+        }
+        for (const u of fsUsers) {
+          const key = u.partyId.toLowerCase();
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, u);
+          }
+        }
+        setSearchResults(Array.from(mergedMap.values()));
       } catch {
-        setSearchResults([]);
+        if (!cancelled) setSearchResults([]);
       } finally {
-        setSearching(false);
+        if (!cancelled) setSearching(false);
       }
-    }, 280);
-    return () => window.clearTimeout(t);
-  }, [searchQuery]);
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [profile?.following, searchQuery]);
+
+  // Homepage top search bar also searches offline & online users by Team Party ID or Name
+  useEffect(() => {
+    const q = roomSearchQuery.trim();
+    if (!q || !profile) {
+      setHomeUserSearchResults([]);
+      setHomeUserSearching(false);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      setHomeUserSearching(true);
+      try {
+        const [apiUsers, fsUsers] = await Promise.all([
+          searchPartyUsers(q, tokenRef.current || undefined)
+            .then((r) => r.users || [])
+            .catch(() => [] as PartyPublicUserCard[]),
+          lookupPartyUserInFirestoreById(q, profile.following || []).catch(
+            () => [] as PartyPublicUserCard[]
+          ),
+        ]);
+        if (cancelled) return;
+        const mergedMap = new Map<string, PartyPublicUserCard>();
+        for (const u of apiUsers) {
+          mergedMap.set(u.partyId.toLowerCase(), u);
+        }
+        for (const u of fsUsers) {
+          const key = u.partyId.toLowerCase();
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, u);
+          }
+        }
+        setHomeUserSearchResults(Array.from(mergedMap.values()));
+      } catch {
+        if (!cancelled) setHomeUserSearchResults([]);
+      } finally {
+        if (!cancelled) setHomeUserSearching(false);
+      }
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [profile, roomSearchQuery]);
 
   const handleGoogleLogin = async () => {
     if (!agreedToPrivacy) {
@@ -1486,6 +1608,7 @@ export function LivePartyRoomView({
         setUnreadNotifCount(res.profile.notifications.filter((n) => !n.read).length);
       }
       syncProfileForm(res.profile);
+      void syncPartyProfileAndFollowsFromFirestore(res.profile, true);
       void refreshNotifications();
       void refreshDmThreads();
       onToast(res.message);
@@ -1515,6 +1638,7 @@ export function LivePartyRoomView({
     try {
       const res = await equipPartyBaggage(payload, tokenRef.current || undefined);
       setProfile(res.profile);
+      void syncPartyUserToFirestore(res.profile).catch(() => {});
       onToast(res.message || "Baggage item equipped!");
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Could not equip Baggage item");
@@ -1598,6 +1722,7 @@ export function LivePartyRoomView({
       );
       setProfile(res.profile);
       syncProfileForm(res.profile);
+      void syncPartyUserToFirestore(res.profile).catch(() => {});
       setShowProfileModal(false);
       onToast(res.message);
     } catch (err) {
@@ -1860,6 +1985,14 @@ export function LivePartyRoomView({
         tokenRef.current || undefined
       );
       setProfile(res.profile);
+      if (profile && res.targetUser) {
+        void saveFollowEdgeToFirestore(
+          res.profile,
+          res.targetUser,
+          currentlyFollowing ? "unfollow" : "follow",
+          res.profile.following || []
+        ).catch(() => {});
+      }
       setInspectedUser((prev) =>
         prev && prev.partyId === targetPartyId ? res.targetUser : prev
       );
@@ -2005,7 +2138,20 @@ export function LivePartyRoomView({
       setInspectedUser(res.user);
       setInspectedSeat(seat || null);
     } catch {
-      // Keep fallback card if already visible
+      if (!fallbackCard) {
+        try {
+          const fsMatches = await lookupPartyUserInFirestoreById(
+            partyId,
+            profile?.following || []
+          );
+          if (fsMatches[0]) {
+            setInspectedUser(fsMatches[0]);
+            setInspectedSeat(seat || null);
+          }
+        } catch {
+          // Keep closed if neither server nor Firestore has the card
+        }
+      }
     }
   };
 
@@ -2017,6 +2163,7 @@ export function LivePartyRoomView({
         tokenRef.current || undefined
       );
       setProfile(res.profile);
+      void syncPartyUserToFirestore(res.profile).catch(() => {});
       setBlacklistedUsers(res.blacklistedUsers || []);
       setRooms(res.rooms || []);
       setInspectedUser((prev) =>
@@ -2219,15 +2366,43 @@ export function LivePartyRoomView({
         search: "",
       });
       try {
-        const res = await fetchPartyConnections(targetPartyId, tokenRef.current || undefined);
+        const [res, fsState] = await Promise.all([
+          fetchPartyConnections(targetPartyId, tokenRef.current || undefined),
+          loadFirestoreFollowState().catch(() => ({
+            followingIds: [] as string[],
+            followerIds: [] as string[],
+            followingCards: [] as PartyPublicUserCard[],
+            followerCards: [] as PartyPublicUserCard[],
+          })),
+        ]);
+        const mergeCards = (primary: PartyPublicUserCard[], extra: PartyPublicUserCard[]) => {
+          const map = new Map<string, PartyPublicUserCard>();
+          for (const item of primary) {
+            map.set(item.partyId.toLowerCase(), item);
+          }
+          for (const item of extra) {
+            const k = item.partyId.toLowerCase();
+            if (!map.has(k)) map.set(k, item);
+          }
+          return Array.from(map.values());
+        };
+        const mergedFollowing = mergeCards(res.following || [], fsState.followingCards);
+        const mergedFollowers = mergeCards(res.followers || [], fsState.followerCards);
+        const followingIdSet = new Set(mergedFollowing.map((c) => c.partyId.toLowerCase()));
+        const serverFriends = res.friends || [];
+        const extraFriends = mergedFollowers.filter((c) =>
+          followingIdSet.has(c.partyId.toLowerCase())
+        );
+        const mergedFriends = mergeCards(serverFriends, extraFriends);
+
         setConnectionsModal((prev) =>
           prev && prev.targetPartyId === targetPartyId
             ? {
                 ...prev,
                 loading: false,
-                friends: res.friends || [],
-                followers: res.followers || [],
-                following: res.following || [],
+                friends: mergedFriends,
+                followers: mergedFollowers,
+                following: mergedFollowing,
               }
             : prev
         );
@@ -2363,6 +2538,7 @@ export function LivePartyRoomView({
       try {
         const res = await sendPartyDmMessage(toPartyId, text, tokenRef.current || undefined);
         if (res.message) {
+          void syncPartyDmToFirestore(res.message).catch(() => {});
           setDmMessages((prev) =>
             prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
           );
@@ -4241,7 +4417,7 @@ export function LivePartyRoomView({
                         type="text"
                         value={roomSearchQuery}
                         onChange={(e) => setRoomSearchQuery(e.target.value)}
-                        placeholder="Search live rooms by title, host, TP ID..."
+                        placeholder="Search live rooms, User ID (e.g. TP-501001), or Name..."
                         className="h-10 w-full rounded-xl border border-[#DEC49E] bg-[#FCF7EF] pr-8 pl-9 text-xs font-medium text-[#240F19] placeholder:text-[#8E6A75] focus:border-[#8E1E3B] focus:outline-none sm:text-sm"
                       />
                       {roomSearchQuery && (
@@ -4308,6 +4484,78 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
+                  {/* Direct User & Team Party ID Lookup Results on Homepage */}
+                  {roomSearchQuery.trim() && (
+                    <div className="rounded-2xl border border-[#D4B48C] bg-white/95 p-3.5 shadow-sm">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-extrabold tracking-wide text-[#8E1E3B] uppercase">
+                          Matching Users &amp; Team Party IDs
+                        </p>
+                        {homeUserSearching && (
+                          <span className="text-[11px] font-semibold text-[#6E4D59]">
+                            Searching IDs...
+                          </span>
+                        )}
+                      </div>
+                      {!homeUserSearching && homeUserSearchResults.length === 0 ? (
+                        <p className="text-xs text-[#6E4D59]">
+                          No user profile found for &ldquo;{roomSearchQuery.trim()}&rdquo;.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                          {homeUserSearchResults.map((u) => {
+                            const uPalette = getProfileCardPalette(u.level);
+                            return (
+                              <button
+                                key={`home-user-${u.partyId}`}
+                                type="button"
+                                onClick={() => void handleInspectUser(u.partyId, u)}
+                                className="group relative overflow-hidden rounded-2xl border border-[#D4B48C] bg-[#FCF7EF] p-3 text-left transition-transform hover:-translate-y-0.5 hover:border-[#8E1E3B]"
+                              >
+                                <div
+                                  className={`pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${uPalette.bannerGradient}`}
+                                />
+                                <div className="flex items-center justify-between gap-2.5">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <PartyAvatar
+                                      dp={u.dp}
+                                      name={u.name}
+                                      level={u.level}
+                                      frameId={u.equippedFrameId}
+                                      showFrame
+                                      size="md"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <p className="truncate text-xs font-extrabold text-[#240F19]">
+                                          {u.name}
+                                        </p>
+                                        <PartyLevelBadge level={u.level} size="xs" />
+                                      </div>
+                                      <p className="font-mono-tabular mt-0.5 text-[11px] font-bold text-[#8E1E3B]">
+                                        {u.partyId} · {getCountryMeta(u.country).flag}
+                                        {u.age !== null ? ` · ${u.age}y` : ""}
+                                      </p>
+                                      <p className="font-mono-tabular mt-0.5 text-[10px] text-[#6E4D59]">
+                                        {u.followersCount ?? 0} Followers ·{" "}
+                                        {u.isFollowingByMe ? "Following" : "Tap to inspect / Follow"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {u.liveRoomId && (
+                                    <span className="shrink-0 text-[10px] font-extrabold text-emerald-700">
+                                      LIVE
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Party Homepage Slide Banner Carousel (Advance Agency + Feature Suggestions) */}
                   <PartyLobbySlideBanner
                     lang={lang}
@@ -4318,35 +4566,39 @@ export function LivePartyRoomView({
                   />
 
                   {rooms.length === 0 ? (
-                    <div className="rounded-3xl border border-[#D4B48C] bg-white/92 px-6 py-12 text-center shadow-sm">
-                      <Crown className="mx-auto h-10 w-10 text-[#C8923E]" />
-                      <h4 className="font-display mt-3 text-base font-extrabold text-[#240F19]">
-                        No Party Rooms Live Right Now
-                      </h4>
-                      <p className="mx-auto mt-1 max-w-md text-xs text-[#6E4D59]">
-                        Tap the Go Live icon at the bottom to start your Party Room ({profile.partyId})
-                        — your followers get notified instantly!
-                      </p>
-                    </div>
+                    homeUserSearchResults.length === 0 && !homeUserSearching && (
+                      <div className="rounded-3xl border border-[#D4B48C] bg-white/92 px-6 py-12 text-center shadow-sm">
+                        <Crown className="mx-auto h-10 w-10 text-[#C8923E]" />
+                        <h4 className="font-display mt-3 text-base font-extrabold text-[#240F19]">
+                          No Party Rooms Live Right Now
+                        </h4>
+                        <p className="mx-auto mt-1 max-w-md text-xs text-[#6E4D59]">
+                          Tap the Go Live icon at the bottom to start your Party Room ({profile.partyId})
+                          — your followers get notified instantly!
+                        </p>
+                      </div>
+                    )
                   ) : filteredRooms.length === 0 ? (
-                    <div className="rounded-3xl border border-[#D4B48C] bg-white/92 px-6 py-10 text-center shadow-sm">
-                      <Search className="mx-auto h-8 w-8 text-[#C8923E]" />
-                      <h4 className="font-display mt-2.5 text-base font-extrabold text-[#240F19]">
-                        No Rooms Match Your Filter
-                      </h4>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRoomVisibilityFilter("all");
-                          setRoomSearchQuery("");
-                          setRoomFilterType("all");
-                          setRoomCountryFilter("ALL");
-                        }}
-                        className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#2C101D] px-4 text-xs font-extrabold text-[#FDE047]"
-                      >
-                        <span>Clear Filters</span>
-                      </button>
-                    </div>
+                    homeUserSearchResults.length === 0 && !homeUserSearching && (
+                      <div className="rounded-3xl border border-[#D4B48C] bg-white/92 px-6 py-10 text-center shadow-sm">
+                        <Search className="mx-auto h-8 w-8 text-[#C8923E]" />
+                        <h4 className="font-display mt-2.5 text-base font-extrabold text-[#240F19]">
+                          No Rooms Match Your Filter
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoomVisibilityFilter("all");
+                            setRoomSearchQuery("");
+                            setRoomFilterType("all");
+                            setRoomCountryFilter("ALL");
+                          }}
+                          className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#2C101D] px-4 text-xs font-extrabold text-[#FDE047]"
+                        >
+                          <span>Clear Filters</span>
+                        </button>
+                      </div>
+                    )
                   ) : (
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                       {filteredRooms.map((room) => {

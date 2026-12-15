@@ -2450,15 +2450,15 @@ function applyPulledSheetState(
       const sheetBlacklistArr = parseIdList(rawUser.blacklist);
       const sheetBlacklistCsv = sheetBlacklistArr.join(", ");
 
-      // Use direct PartyUsers Sheet columns if Code.gs provides them; otherwise fall back to PortalSettings chunk backup
-      const hasDirectFollowCols =
-        rawUser.followers !== undefined || rawUser.following !== undefined;
-      const sheetFollowersArr = hasDirectFollowCols
-        ? parseIdList(rawUser.followers)
-        : parseIdList(backup?.fl);
-      const sheetFollowingArr = hasDirectFollowCols
-        ? parseIdList(rawUser.following)
-        : parseIdList(backup?.fg);
+      // Merge BOTH direct PartyUsers Sheet columns AND PortalSettings chunk backup so empty Sheet columns NEVER erase follows
+      const directFollowersArr = parseIdList(rawUser.followers);
+      const directFollowingArr = parseIdList(rawUser.following);
+      const backupFollowersArr = parseIdList(backup?.fl);
+      const backupFollowingArr = parseIdList(backup?.fg);
+      const sheetFollowersArr =
+        directFollowersArr.length > 0 ? directFollowersArr : backupFollowersArr;
+      const sheetFollowingArr =
+        directFollowingArr.length > 0 ? directFollowingArr : backupFollowingArr;
       const sheetFollowersCsv = sheetFollowersArr.join(", ");
       const sheetFollowingCsv = sheetFollowingArr.join(", ");
       const backupNotifications = Array.isArray(backup?.nt)
@@ -2833,29 +2833,67 @@ function applyPulledSheetState(
         }
       }
 
-      // Followers & Following lists two-way restore + 3-way merge
+      // Followers & Following lists safe union-merge: never let empty/stale Sheet pulls wipe live follow edges
       const baseFollowersCsv = base?.followersCsv ?? "";
-      if (
-        ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
-          (base && base.followersCsv !== undefined && sheetFollowersCsv !== baseFollowersCsv && (!hasPendingLocalSync || localFollowersCsv === baseFollowersCsv))) &&
-        sheetFollowersCsv !== localFollowersCsv
-      ) {
-        if (sheetFollowersArr.length > 0 || (base && base.followersCsv !== undefined)) {
+      if (sheetFollowersArr.length > 0) {
+        if (isInitialSheetHydration && (!existing.followers || existing.followers.length === 0)) {
           existing.followers = sheetFollowersArr;
           userChanged = true;
+        } else if (
+          !hasPendingLocalSync &&
+          base &&
+          base.followersCsv !== undefined &&
+          sheetFollowersCsv !== baseFollowersCsv &&
+          localFollowersCsv === baseFollowersCsv &&
+          sheetFollowersCsv !== localFollowersCsv
+        ) {
+          existing.followers = sheetFollowersArr;
+          userChanged = true;
+        } else {
+          // Union merge missing followers from Sheet without dropping any locally saved ones
+          const mergedFollowers = new Set<string>(existing.followers || []);
+          let added = false;
+          for (const fid of sheetFollowersArr) {
+            if (!mergedFollowers.has(fid)) {
+              mergedFollowers.add(fid);
+              added = true;
+            }
+          }
+          if (added) {
+            existing.followers = Array.from(mergedFollowers);
+            userChanged = true;
+          }
         }
       }
+
       const baseFollowingCsv = base?.followingCsv ?? "";
-      if (
-        ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
-          (base && base.followingCsv !== undefined && sheetFollowingCsv !== baseFollowingCsv && (!hasPendingLocalSync || localFollowingCsv === baseFollowingCsv))) &&
-        sheetFollowingCsv !== localFollowingCsv
-      ) {
-        if (sheetFollowingArr.length > 0 || (base && base.followingCsv !== undefined)) {
+      if (sheetFollowingArr.length > 0) {
+        if (isInitialSheetHydration && (!existing.following || existing.following.length === 0)) {
           existing.following = sheetFollowingArr;
           userChanged = true;
+        } else if (
+          !hasPendingLocalSync &&
+          base &&
+          base.followingCsv !== undefined &&
+          sheetFollowingCsv !== baseFollowingCsv &&
+          localFollowingCsv === baseFollowingCsv &&
+          sheetFollowingCsv !== localFollowingCsv
+        ) {
+          existing.following = sheetFollowingArr;
+          userChanged = true;
+        } else {
+          const mergedFollowing = new Set<string>(existing.following || []);
+          let added = false;
+          for (const fid of sheetFollowingArr) {
+            if (!mergedFollowing.has(fid)) {
+              mergedFollowing.add(fid);
+              added = true;
+            }
+          }
+          if (added) {
+            existing.following = Array.from(mergedFollowing);
+            userChanged = true;
+          }
         }
       }
 
@@ -2867,20 +2905,28 @@ function applyPulledSheetState(
       }
     }
 
-    // Reconcile follow graph symmetry on initial hydration if one side existed without the mirror edge
-    if (isInitialSheetHydration) {
-      const userByLower = new Map<string, PartyUserProfile>();
-      for (const u of partyData.users) {
-        userByLower.set(normalizePoppoIdKey(u.partyId), u);
-      }
-      for (const u of partyData.users) {
-        for (const targetId of u.following || []) {
-          const target = userByLower.get(normalizePoppoIdKey(targetId));
-          if (target && !isTombstoned(snap, "partyUsers", target.partyId)) {
-            const followers = Array.isArray(target.followers) ? target.followers : [];
-            if (!followers.some((fid) => normalizePoppoIdKey(fid) === normalizePoppoIdKey(u.partyId))) {
-              target.followers = [...followers, u.partyId];
-            }
+    // Always keep follow graph symmetry reconciled across all active users (respecting blacklists & pending unfollows)
+    const userByLower = new Map<string, PartyUserProfile>();
+    for (const u of partyData.users) {
+      userByLower.set(normalizePoppoIdKey(u.partyId), u);
+    }
+    for (const u of partyData.users) {
+      if (u.sheetSynced === false) continue;
+      for (const targetId of u.following || []) {
+        const target = userByLower.get(normalizePoppoIdKey(targetId));
+        if (target && target.sheetSynced !== false && !isTombstoned(snap, "partyUsers", target.partyId)) {
+          const uBlockedTarget = (u.blacklist || []).some(
+            (bid) => normalizePoppoIdKey(bid) === normalizePoppoIdKey(target.partyId)
+          );
+          const targetBlockedU = (target.blacklist || []).some(
+            (bid) => normalizePoppoIdKey(bid) === normalizePoppoIdKey(u.partyId)
+          );
+          if (uBlockedTarget || targetBlockedU) continue;
+          const followers = Array.isArray(target.followers) ? target.followers : [];
+          if (!followers.some((fid) => normalizePoppoIdKey(fid) === normalizePoppoIdKey(u.partyId))) {
+            target.followers = [...followers, u.partyId];
+            changes++;
+            partyChangedFromSheet = true;
           }
         }
       }
@@ -3396,6 +3442,9 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
 
       const snapForPush = ensureSheetSyncSnapshot(db);
       const partyDataForPush = getPartySlice(db);
+      const pushedUserUpdatedAt = new Map<string, string>(
+        partyDataForPush.users.map((u) => [u.partyId, u.updatedAtIso || ""])
+      );
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -3432,7 +3481,11 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
       pendingLocalNocPolicyDirty = false;
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
-      for (const u of partyDataForPush.users) u.sheetSynced = true;
+      for (const u of partyDataForPush.users) {
+        if ((u.updatedAtIso || "") === (pushedUserUpdatedAt.get(u.partyId) || "")) {
+          u.sheetSynced = true;
+        }
+      }
       for (const f of db.feedback) {
         f.sheet_synced = true;
         f.sheet_sync_error = undefined;
@@ -3495,6 +3548,9 @@ async function runBidirectionalSheetSync(): Promise<{
       // Step 2: Push reconciled 10-tab state back to Google Sheet
       const snapForSyncPush = ensureSheetSyncSnapshot(db);
       const partyDataForSync = getPartySlice(db);
+      const syncPushedUpdatedAt = new Map<string, string>(
+        partyDataForSync.users.map((u) => [u.partyId, u.updatedAtIso || ""])
+      );
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -3531,7 +3587,11 @@ async function runBidirectionalSheetSync(): Promise<{
       pendingLocalNocPolicyDirty = false;
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
-      for (const u of partyDataForSync.users) u.sheetSynced = true;
+      for (const u of partyDataForSync.users) {
+        if ((u.updatedAtIso || "") === (syncPushedUpdatedAt.get(u.partyId) || "")) {
+          u.sheetSynced = true;
+        }
+      }
       for (const f of db.feedback) {
         f.sheet_synced = true;
         f.sheet_sync_error = undefined;

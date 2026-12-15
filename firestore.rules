@@ -1,0 +1,322 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'kishoranand390@gmail.com'
+      );
+    }
+
+    function isValidBoundedIdList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 32));
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPartyUser(data) {
+      return data.keys().hasAll([
+          'uid', 'partyId', 'email', 'name', 'gender', 'country',
+          'xp', 'level', 'privacyAccepted', 'profileCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'partyId', 'email', 'name', 'gender', 'dob', 'country', 'dp', 'bio',
+          'xp', 'level', 'watchMinutesTotal', 'liveMinutesTotal', 'sharesCount',
+          'dailyShareDateKey', 'dailyShareCount', 'equippedFrameId', 'equippedEntryBadgeId',
+          'privacyAccepted', 'profileCompleted', 'blacklist', 'followingIds', 'followerIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.partyId is string && data.partyId.size() >= 3 && data.partyId.size() <= 24 && data.partyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() <= 160 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 42 &&
+        data.gender in ['male', 'female', 'other'] &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 40 &&
+        data.xp is number && data.xp >= 0 &&
+        data.level is number && data.level >= 1 && data.level <= 120 &&
+        data.privacyAccepted is bool &&
+        data.profileCompleted is bool &&
+        (!('dob' in data) || (data.dob is string && data.dob.size() <= 10)) &&
+        (!('dp' in data) || (data.dp is string && data.dp.size() <= 220000)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 160)) &&
+        (!('watchMinutesTotal' in data) || (data.watchMinutesTotal is number && data.watchMinutesTotal >= 0)) &&
+        (!('liveMinutesTotal' in data) || (data.liveMinutesTotal is number && data.liveMinutesTotal >= 0)) &&
+        (!('sharesCount' in data) || (data.sharesCount is number && data.sharesCount >= 0)) &&
+        (!('dailyShareDateKey' in data) || (data.dailyShareDateKey is string && data.dailyShareDateKey.size() <= 16)) &&
+        (!('dailyShareCount' in data) || (data.dailyShareCount is number && data.dailyShareCount >= 0)) &&
+        (!('equippedFrameId' in data) || (data.equippedFrameId is string && data.equippedFrameId.size() <= 48)) &&
+        (!('equippedEntryBadgeId' in data) || (data.equippedEntryBadgeId is string && data.equippedEntryBadgeId.size() <= 48)) &&
+        (!('blacklist' in data) || isValidBoundedIdList(data.blacklist, 200)) &&
+        (!('followingIds' in data) || isValidBoundedIdList(data.followingIds, 500)) &&
+        (!('followerIds' in data) || isValidBoundedIdList(data.followerIds, 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartyPublicProfile(data) {
+      return data.keys().hasAll([
+          'partyId', 'partyDigits', 'ownerUid', 'name', 'nameLower', 'gender', 'country',
+          'dp', 'bio', 'xp', 'level', 'watchMinutesTotal', 'liveMinutesTotal', 'sharesCount',
+          'followersCount', 'followingCount', 'isBanned', 'isGlobalCommentMuted',
+          'isGlobalMicBanned', 'isPublic', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'partyId', 'partyDigits', 'ownerUid', 'name', 'nameLower', 'gender', 'country',
+          'dp', 'bio', 'xp', 'level', 'equippedFrameId', 'equippedEntryBadgeId',
+          'watchMinutesTotal', 'liveMinutesTotal', 'sharesCount', 'followersCount',
+          'followingCount', 'isBanned', 'isGlobalCommentMuted', 'isGlobalMicBanned',
+          'isPublic', 'createdAt', 'updatedAt'
+        ]) &&
+        data.partyId is string && data.partyId.size() >= 3 && data.partyId.size() <= 24 && data.partyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.partyDigits is string && data.partyDigits.size() >= 1 && data.partyDigits.size() <= 24 &&
+        isValidId(data.ownerUid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 42 &&
+        data.nameLower is string && data.nameLower.size() >= 1 && data.nameLower.size() <= 42 &&
+        data.gender in ['male', 'female', 'other'] &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 40 &&
+        data.dp is string && data.dp.size() <= 220000 &&
+        data.bio is string && data.bio.size() <= 160 &&
+        data.xp is number && data.xp >= 0 &&
+        data.level is number && data.level >= 1 && data.level <= 120 &&
+        (!('equippedFrameId' in data) || (data.equippedFrameId is string && data.equippedFrameId.size() <= 48)) &&
+        (!('equippedEntryBadgeId' in data) || (data.equippedEntryBadgeId is string && data.equippedEntryBadgeId.size() <= 48)) &&
+        data.watchMinutesTotal is number && data.watchMinutesTotal >= 0 &&
+        data.liveMinutesTotal is number && data.liveMinutesTotal >= 0 &&
+        data.sharesCount is number && data.sharesCount >= 0 &&
+        data.followersCount is number && data.followersCount >= 0 &&
+        data.followingCount is number && data.followingCount >= 0 &&
+        data.isBanned is bool &&
+        data.isGlobalCommentMuted is bool &&
+        data.isGlobalMicBanned is bool &&
+        data.isPublic is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartyFollow(data) {
+      return data.keys().hasAll([
+          'edgeId', 'followerUid', 'followerPartyId', 'targetPartyId', 'targetOwnerUid',
+          'followerName', 'followerDp', 'followerLevel',
+          'targetName', 'targetDp', 'targetLevel', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'edgeId', 'followerUid', 'followerPartyId', 'targetPartyId', 'targetOwnerUid',
+          'followerName', 'followerDp', 'followerLevel',
+          'targetName', 'targetDp', 'targetLevel', 'createdAt'
+        ]) &&
+        data.edgeId is string && data.edgeId.size() >= 5 && data.edgeId.size() <= 64 && data.edgeId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidId(data.followerUid) &&
+        data.followerPartyId is string && data.followerPartyId.size() >= 3 && data.followerPartyId.size() <= 24 && data.followerPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.targetPartyId is string && data.targetPartyId.size() >= 3 && data.targetPartyId.size() <= 24 && data.targetPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.followerPartyId != data.targetPartyId &&
+        isValidId(data.targetOwnerUid) &&
+        data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 42 &&
+        data.followerDp is string && data.followerDp.size() <= 220000 &&
+        data.followerLevel is number && data.followerLevel >= 1 && data.followerLevel <= 120 &&
+        data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 42 &&
+        data.targetDp is string && data.targetDp.size() <= 220000 &&
+        data.targetLevel is number && data.targetLevel >= 1 && data.targetLevel <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPartyDm(data) {
+      return data.keys().hasAll([
+          'id', 'conversationId', 'fromUid', 'fromPartyId',
+          'toUid', 'toPartyId', 'text', 'read', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'fromUid', 'fromPartyId',
+          'toUid', 'toPartyId', 'text', 'read', 'createdAt'
+        ]) &&
+        data.id is string && data.id.size() >= 3 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.conversationId is string && data.conversationId.size() >= 5 && data.conversationId.size() <= 64 &&
+        isValidId(data.fromUid) &&
+        data.fromPartyId is string && data.fromPartyId.size() >= 3 && data.fromPartyId.size() <= 24 && data.fromPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidId(data.toUid) &&
+        data.toPartyId is string && data.toPartyId.size() >= 3 && data.toPartyId.size() <= 24 && data.toPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fromPartyId != data.toPartyId &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminUser(incoming()) && incoming().uid == userId && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /party_users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPartyUser(incoming()) &&
+        userId == request.auth.uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPartyUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().partyId == existing().partyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'gender', 'dob', 'country', 'dp', 'bio',
+              'xp', 'level', 'watchMinutesTotal', 'liveMinutesTotal', 'sharesCount',
+              'dailyShareDateKey', 'dailyShareCount', 'equippedFrameId', 'equippedEntryBadgeId',
+              'privacyAccepted', 'profileCompleted', 'blacklist',
+              'followingIds', 'followerIds', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /party_public_profiles/{partyId} {
+      allow get: if isSignedIn() && isValidId(partyId) && (resource == null || existing().isPublic == true);
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(partyId) &&
+        isValidPartyPublicProfile(incoming()) &&
+        incoming().partyId == partyId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().isBanned == false &&
+        incoming().isGlobalCommentMuted == false &&
+        incoming().isGlobalMicBanned == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(partyId) &&
+        isValidPartyPublicProfile(incoming()) &&
+        incoming().partyId == existing().partyId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'nameLower', 'gender', 'country', 'dp', 'bio',
+              'xp', 'level', 'equippedFrameId', 'equippedEntryBadgeId',
+              'watchMinutesTotal', 'liveMinutesTotal', 'sharesCount',
+              'followersCount', 'followingCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(partyId);
+    }
+
+    match /party_follows/{edgeId} {
+      allow get: if isSignedIn() && isValidId(edgeId) && (
+        resource == null ||
+        existing().followerUid == request.auth.uid ||
+        existing().targetOwnerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.followerUid == request.auth.uid ||
+        resource.data.targetOwnerUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(edgeId) &&
+        isValidPartyFollow(incoming()) &&
+        incoming().edgeId == edgeId &&
+        incoming().followerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/party_public_profiles/$(incoming().targetPartyId)) &&
+        get(/databases/$(database)/documents/party_public_profiles/$(incoming().targetPartyId)).data.ownerUid == incoming().targetOwnerUid;
+      allow update: if false;
+      allow delete: if isVerifiedUser() &&
+        isValidId(edgeId) &&
+        (existing().followerUid == request.auth.uid || isAdmin());
+    }
+
+    match /party_dms/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (
+        resource == null ||
+        existing().fromUid == request.auth.uid ||
+        existing().toUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(messageId) &&
+        isValidPartyDm(incoming()) &&
+        incoming().id == messageId &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().read == false &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/party_public_profiles/$(incoming().toPartyId));
+      allow update: if isVerifiedUser() &&
+        isValidId(messageId) &&
+        isValidPartyDm(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().toUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+            incoming().read == true
+          )
+        );
+      allow delete: if isVerifiedUser() &&
+        isValidId(messageId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+    }
+  }
+}

@@ -1503,41 +1503,75 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
-  app.get("/api/party/search", (req, res) => {
-    const db = ensureDatabase();
+  app.get("/api/party/search", async (req, res) => {
+    let db = ensureDatabase();
+    if (ensureInitialSheetHydrated && !db.sheetSyncSnapshot?.initialized) {
+      await ensureInitialSheetHydrated();
+      db = ensureDatabase();
+    }
     const auth = resolvePartyAuth(req, db);
     const viewer = auth?.user || null;
-    const q = String(req.query.q || "").trim().toLowerCase();
+    const rawQ = String(req.query.q || "").trim();
+    const q = rawQ.toLowerCase();
+    const qAlnum = q.replace(/[^a-z0-9]/g, "");
     if (!q) {
       res.json({ success: true, users: [] });
       return;
     }
     const partyData = getPartySlice(db);
-    const matches = partyData.users
+    const scored = partyData.users
       .filter((u) => {
         if (viewer && (u.blacklist || []).includes(viewer.partyId)) {
           // If target blacklisted requester, do not surface their room or presence
           return false;
         }
+        const idLower = u.partyId.toLowerCase();
+        const idDigits = u.partyId.replace(/^tp-/i, "").toLowerCase();
+        const idAlnum = idLower.replace(/[^a-z0-9]/g, "");
+        const nameLower = u.name.toLowerCase();
         return (
-          u.partyId.toLowerCase().includes(q) ||
-          u.partyId.replace(/^tp-/i, "").toLowerCase().includes(q) ||
-          u.name.toLowerCase().includes(q)
+          idLower.includes(q) ||
+          idDigits.includes(q) ||
+          (qAlnum.length >= 2 && (idAlnum.includes(qAlnum) || idDigits.includes(qAlnum))) ||
+          nameLower.includes(q)
         );
+      })
+      .sort((a, b) => {
+        const aId = a.partyId.toLowerCase();
+        const bId = b.partyId.toLowerCase();
+        const aDigits = aId.replace(/^tp-/, "");
+        const bDigits = bId.replace(/^tp-/, "");
+        const aExact = aId === q || aDigits === q || aId.replace(/[^a-z0-9]/g, "") === qAlnum;
+        const bExact = bId === q || bDigits === q || bId.replace(/[^a-z0-9]/g, "") === qAlnum;
+        if (aExact && !bExact) return -1;
+        if (!aExact && bExact) return 1;
+        return (b.xp || 0) - (a.xp || 0);
       })
       .slice(0, 25)
       .map((u) => buildPublicUserCard(u, viewer));
 
-    res.json({ success: true, users: matches });
+    res.json({ success: true, users: scored });
   });
 
-  app.get("/api/party/user/:partyId", (req, res) => {
-    const db = ensureDatabase();
+  app.get("/api/party/user/:partyId", async (req, res) => {
+    let db = ensureDatabase();
+    if (ensureInitialSheetHydrated && !db.sheetSyncSnapshot?.initialized) {
+      await ensureInitialSheetHydrated();
+      db = ensureDatabase();
+    }
     const auth = resolvePartyAuth(req, db);
     const viewer = auth?.user || null;
-    const pid = String(req.params.partyId || "").trim().toLowerCase();
+    const rawPid = String(req.params.partyId || "").trim().toLowerCase();
+    const pidAlnum = rawPid.replace(/[^a-z0-9]/g, "");
     const partyData = getPartySlice(db);
-    const target = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
+    const target = partyData.users.find((u) => {
+      const idLower = u.partyId.toLowerCase();
+      return (
+        idLower === rawPid ||
+        idLower.replace(/^tp-/, "") === rawPid ||
+        (pidAlnum && idLower.replace(/[^a-z0-9]/g, "") === pidAlnum)
+      );
+    });
     if (!target) {
       res.status(404).json({ success: false, message: "Team Party ID not found." });
       return;
@@ -1708,20 +1742,23 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
-    const followingSet = new Set(Array.isArray(actor.following) ? actor.following : []);
-    const followersSet = new Set(Array.isArray(target.followers) ? target.followers : []);
-    const wasFollowing = followingSet.has(target.partyId);
+    const followingArr = Array.isArray(actor.following) ? [...actor.following] : [];
+    const followersArr = Array.isArray(target.followers) ? [...target.followers] : [];
+    const targetLower = target.partyId.toLowerCase();
+    const actorLower = actor.partyId.toLowerCase();
+    const wasFollowing = followingArr.some((id) => id.toLowerCase() === targetLower);
 
     if (action === "follow") {
-      followingSet.add(target.partyId);
-      followersSet.add(actor.partyId);
+      actor.following = Array.from(
+        new Set([...followingArr.filter((id) => id.toLowerCase() !== targetLower), target.partyId])
+      );
+      target.followers = Array.from(
+        new Set([...followersArr.filter((id) => id.toLowerCase() !== actorLower), actor.partyId])
+      );
     } else {
-      followingSet.delete(target.partyId);
-      followersSet.delete(actor.partyId);
+      actor.following = followingArr.filter((id) => id.toLowerCase() !== targetLower);
+      target.followers = followersArr.filter((id) => id.toLowerCase() !== actorLower);
     }
-
-    actor.following = Array.from(followingSet);
-    target.followers = Array.from(followersSet);
     const nowIso = new Date().toISOString();
     actor.updatedAtIso = nowIso;
     target.updatedAtIso = nowIso;
@@ -1731,7 +1768,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     schedulePartySheetPush(false);
 
     const targetFollowsActor =
-      Array.isArray(target.following) && target.following.includes(actor.partyId);
+      Array.isArray(target.following) &&
+      target.following.some((id) => id.toLowerCase() === actorLower);
     const becameFriend = action === "follow" && targetFollowsActor;
 
     if (action === "follow" && !wasFollowing) {
@@ -1758,6 +1796,91 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             ? `🤝 You and ${target.name} are now Friends! (Mutual Follow)`
             : `Following ${target.name}! Notification sent.`
           : `Unfollowed ${target.name}.`,
+    });
+  });
+
+  app.post("/api/party/follows/sync", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return;
+    }
+    const actor = auth.user;
+    const body = (req.body || {}) as {
+      followingIds?: unknown;
+      followerIds?: unknown;
+    };
+    const partyData = getPartySlice(db);
+    const userByLower = new Map<string, PartyUserProfile>();
+    for (const u of partyData.users) {
+      userByLower.set(u.partyId.toLowerCase(), u);
+    }
+
+    const incomingFollowing = Array.isArray(body.followingIds)
+      ? body.followingIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 500)
+      : [];
+    const incomingFollowers = Array.isArray(body.followerIds)
+      ? body.followerIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 500)
+      : [];
+
+    let changed = false;
+    const actorFollowingLower = new Set((actor.following || []).map((id) => id.toLowerCase()));
+    const actorFollowersLower = new Set((actor.followers || []).map((id) => id.toLowerCase()));
+
+    for (const rawId of incomingFollowing) {
+      const key = rawId.toLowerCase();
+      if (key === actor.partyId.toLowerCase()) continue;
+      const target = userByLower.get(key);
+      if (target && isBlacklistedEitherWay(actor, target)) continue;
+      const canonical = target ? target.partyId : rawId;
+      if (!actorFollowingLower.has(key)) {
+        actor.following = [...(actor.following || []), canonical];
+        actorFollowingLower.add(key);
+        changed = true;
+      }
+      if (target) {
+        const targetFollowersLower = new Set((target.followers || []).map((id) => id.toLowerCase()));
+        if (!targetFollowersLower.has(actor.partyId.toLowerCase())) {
+          target.followers = [...(target.followers || []), actor.partyId];
+          target.sheetSynced = false;
+          changed = true;
+        }
+      }
+    }
+
+    for (const rawId of incomingFollowers) {
+      const key = rawId.toLowerCase();
+      if (key === actor.partyId.toLowerCase()) continue;
+      const follower = userByLower.get(key);
+      if (follower && isBlacklistedEitherWay(actor, follower)) continue;
+      const canonical = follower ? follower.partyId : rawId;
+      if (!actorFollowersLower.has(key)) {
+        actor.followers = [...(actor.followers || []), canonical];
+        actorFollowersLower.add(key);
+        changed = true;
+      }
+      if (follower) {
+        const fFollowingLower = new Set((follower.following || []).map((id) => id.toLowerCase()));
+        if (!fFollowingLower.has(actor.partyId.toLowerCase())) {
+          follower.following = [...(follower.following || []), actor.partyId];
+          follower.sheetSynced = false;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      actor.updatedAtIso = new Date().toISOString();
+      actor.sheetSynced = false;
+      saveDatabase(db);
+      schedulePartySheetPush(false);
+    }
+
+    res.json({
+      success: true,
+      changed,
+      profile: actor,
     });
   });
 

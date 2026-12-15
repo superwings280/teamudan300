@@ -1,0 +1,438 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator account record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "PartyUserPrivate": {
+      "title": "PartyUserPrivate",
+      "description": "Private Team Party account data isolated per owner UID (contains PII, privacy flags, blacklist, and synced follow IDs).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female", "other"]
+        },
+        "dob": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "country": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "dp": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "xp": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "watchMinutesTotal": {
+          "type": "number"
+        },
+        "liveMinutesTotal": {
+          "type": "number"
+        },
+        "sharesCount": {
+          "type": "number"
+        },
+        "dailyShareDateKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyShareCount": {
+          "type": "number"
+        },
+        "equippedFrameId": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "equippedEntryBadgeId": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "privacyAccepted": {
+          "type": "boolean"
+        },
+        "profileCompleted": {
+          "type": "boolean"
+        },
+        "blacklist": {
+          "type": "array",
+          "description": "Bounded list of up to 200 blocked Team Party IDs."
+        },
+        "followingIds": {
+          "type": "array",
+          "description": "Bounded backup list of up to 500 followed Team Party IDs."
+        },
+        "followerIds": {
+          "type": "array",
+          "description": "Bounded backup list of up to 500 follower Team Party IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "partyId",
+        "email",
+        "name",
+        "gender",
+        "country",
+        "xp",
+        "level",
+        "privacyAccepted",
+        "profileCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartyPublicProfile": {
+      "title": "PartyPublicProfile",
+      "description": "PII-free public creator profile indexed by Team Party ID for instant ID lookup.",
+      "type": "object",
+      "properties": {
+        "partyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyDigits": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "nameLower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female", "other"]
+        },
+        "country": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "dp": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "xp": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "equippedFrameId": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "equippedEntryBadgeId": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "watchMinutesTotal": {
+          "type": "number"
+        },
+        "liveMinutesTotal": {
+          "type": "number"
+        },
+        "sharesCount": {
+          "type": "number"
+        },
+        "followersCount": {
+          "type": "number"
+        },
+        "followingCount": {
+          "type": "number"
+        },
+        "isBanned": {
+          "type": "boolean"
+        },
+        "isGlobalCommentMuted": {
+          "type": "boolean"
+        },
+        "isGlobalMicBanned": {
+          "type": "boolean"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "partyId",
+        "partyDigits",
+        "ownerUid",
+        "name",
+        "nameLower",
+        "gender",
+        "country",
+        "dp",
+        "bio",
+        "xp",
+        "level",
+        "watchMinutesTotal",
+        "liveMinutesTotal",
+        "sharesCount",
+        "followersCount",
+        "followingCount",
+        "isBanned",
+        "isGlobalCommentMuted",
+        "isGlobalMicBanned",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartyFollowEdge": {
+      "title": "PartyFollowEdge",
+      "description": "Atomic follow edge linking a follower and a followed creator profile.",
+      "type": "object",
+      "properties": {
+        "edgeId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "followerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "followerPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "followerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "followerDp": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "followerLevel": {
+          "type": "number"
+        },
+        "targetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "targetDp": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "targetLevel": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "edgeId",
+        "followerUid",
+        "followerPartyId",
+        "targetPartyId",
+        "targetOwnerUid",
+        "followerName",
+        "followerDp",
+        "followerLevel",
+        "targetName",
+        "targetDp",
+        "targetLevel",
+        "createdAt"
+      ]
+    },
+    "PartyDirectMessageDoc": {
+      "title": "PartyDirectMessageDoc",
+      "description": "Persistent private direct message between two Team Party creators.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "conversationId",
+        "fromUid",
+        "fromPartyId",
+        "toUid",
+        "toPartyId",
+        "text",
+        "read",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role directory keyed by Firebase Auth UID."
+    },
+    "/party_users/{userId}": {
+      "schema": { "$ref": "#/entities/PartyUserPrivate" },
+      "description": "Private Team Party account records isolated by owner UID."
+    },
+    "/party_public_profiles/{partyId}": {
+      "schema": { "$ref": "#/entities/PartyPublicProfile" },
+      "description": "PII-free public creator cards indexed by Team Party ID for fast exact lookup."
+    },
+    "/party_follows/{edgeId}": {
+      "schema": { "$ref": "#/entities/PartyFollowEdge" },
+      "description": "Persistent social follow relationships between Team Party accounts."
+    },
+    "/party_dms/{messageId}": {
+      "schema": { "$ref": "#/entities/PartyDirectMessageDoc" },
+      "description": "Persistent direct private messages readable and writable only by participants."
+    }
+  }
+}

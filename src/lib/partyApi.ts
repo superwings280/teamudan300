@@ -249,6 +249,24 @@ export async function togglePartyFollow(
   );
 }
 
+export async function syncPartyFollowsWithServer(
+  payload: { followingIds: string[]; followerIds: string[] },
+  token?: string
+): Promise<{
+  success: boolean;
+  changed: boolean;
+  profile: PartyUserProfile;
+}> {
+  return partyRequest(
+    "/api/party/follows/sync",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
 export async function fetchPartyNotifications(token?: string): Promise<{
   success: boolean;
   notifications: PartyNotification[];
