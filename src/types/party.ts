@@ -226,6 +226,7 @@ export interface StoredPartyRoomRecord {
   mutedUsers: Record<string, PartyRoomMuteRecord>;
   createdAtIso: string;
   isActive: boolean;
+  sheetSynced?: boolean;
 }
 
 export interface PartySystemMessage {

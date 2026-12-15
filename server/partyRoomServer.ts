@@ -783,6 +783,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       mutedUsers: room.mutedUsers,
       createdAtIso: room.createdAtIso,
       isActive: room.isActive,
+      sheetSynced: false,
     };
     const idx = partyData.rooms.findIndex((r) => r.roomId === room.roomId);
     if (idx === -1) {

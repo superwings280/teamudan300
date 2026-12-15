@@ -1336,7 +1336,7 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       title: rm.title,
       notice: rm.notice,
       theme: rm.theme,
-      isActive: Boolean(rm.isActive),
+      isActive: rm.sheetSynced === false ? false : Boolean(rm.isActive),
     };
   }
 
@@ -1452,26 +1452,67 @@ function applyPulledSheetState(
   hydrateDeletionBucket("AGENCY_DELETED_IDS", "agencyApplications");
 
   try {
+    const hasClosedRoomsSetting = Object.prototype.hasOwnProperty.call(
+      pulledSettingsObj,
+      "PARTY_CLOSED_ROOMS"
+    );
     const rawClosedRooms = String(pulledSettingsObj.PARTY_CLOSED_ROOMS || "").trim().replace(/^'+/, "");
+    const sheetClosedMap = new Map<string, number>();
     if (rawClosedRooms.startsWith("{")) {
       const parsedClosed = JSON.parse(rawClosedRooms) as Record<string, unknown>;
-      if (!snap.closedRoomTimestamps) snap.closedRoomTimestamps = {};
-      const partyRoomsList = getPartySlice(db).rooms;
       for (const [rid, ts] of Object.entries(parsedClosed)) {
         const cleanRid = String(rid || "").trim();
         const tsNum = Number(ts);
         if (cleanRid && Number.isFinite(tsNum) && tsNum > 0) {
-          const localRoom = partyRoomsList.find((r) => r.roomId === cleanRid);
-          const localCreatedMs = localRoom ? Date.parse(localRoom.createdAtIso || "") : NaN;
-          if (localRoom?.isActive && Number.isFinite(localCreatedMs) && localCreatedMs > tsNum) {
-            continue;
-          }
-          snap.closedRoomTimestamps[cleanRid] = Math.max(
-            snap.closedRoomTimestamps[cleanRid] || 0,
-            tsNum
-          );
+          sheetClosedMap.set(cleanRid, tsNum);
         }
       }
+    }
+
+    if (!snap.closedRoomTimestamps) snap.closedRoomTimestamps = {};
+    const partyRoomsList = getPartySlice(db).rooms;
+    const pulledRoomById = new Map<string, Record<string, unknown>>();
+    if (Array.isArray(pulled.partyRooms)) {
+      for (const rr of pulled.partyRooms as Array<Record<string, unknown>>) {
+        const rrid = String(rr.roomId || "").trim();
+        if (rrid) pulledRoomById.set(rrid, rr);
+      }
+    }
+
+    if (hasClosedRoomsSetting) {
+      for (const existingClosedRid of Object.keys(snap.closedRoomTimestamps)) {
+        if (!sheetClosedMap.has(existingClosedRid)) {
+          const localRoom = partyRoomsList.find((r) => r.roomId === existingClosedRid);
+          const pendingLocalClose =
+            localRoom && !localRoom.isActive && localRoom.sheetSynced === false;
+          if (!pendingLocalClose) {
+            delete snap.closedRoomTimestamps[existingClosedRid];
+          }
+        }
+      }
+    }
+
+    for (const [cleanRid, tsNum] of sheetClosedMap.entries()) {
+      const localRoom = partyRoomsList.find((r) => r.roomId === cleanRid);
+      const localCreatedMs = localRoom ? Date.parse(localRoom.createdAtIso || "") : NaN;
+      const pulledRoom = pulledRoomById.get(cleanRid);
+      const pulledCreatedMs = pulledRoom ? Date.parse(String(pulledRoom.createdAtIso || "")) : NaN;
+      const reopenedLocally =
+        Boolean(localRoom?.isActive) &&
+        (localRoom?.sheetSynced === false ||
+          (Number.isFinite(localCreatedMs) && localCreatedMs > tsNum));
+      const reopenedInSheet =
+        Boolean(pulledRoom?.isActive) &&
+        Number.isFinite(pulledCreatedMs) &&
+        pulledCreatedMs > tsNum;
+      if (reopenedLocally || reopenedInSheet) {
+        delete snap.closedRoomTimestamps[cleanRid];
+        continue;
+      }
+      snap.closedRoomTimestamps[cleanRid] = Math.max(
+        snap.closedRoomTimestamps[cleanRid] || 0,
+        tsNum
+      );
     }
   } catch {
     // Ignore malformed closed room timestamps
@@ -2995,6 +3036,8 @@ function applyPulledSheetState(
           ? (rawRoom.mutedUsers as Record<string, PartyRoomMuteRecord>)
           : {};
 
+      const sheetCreatedIso = String(rawRoom.createdAtIso || "").trim();
+      const sheetCreatedTs = Date.parse(sheetCreatedIso);
       const existing = partyData.rooms.find((r) => r.roomId === roomId);
       if (!existing) {
         const hostPartyId = String(rawRoom.hostPartyId || "").trim();
@@ -3008,8 +3051,9 @@ function applyPulledSheetState(
           theme: sheetTheme,
           seatLocks: [],
           mutedUsers: sheetMutes,
-          createdAtIso: String(rawRoom.createdAtIso || "").trim() || nowIso,
+          createdAtIso: sheetCreatedIso || nowIso,
           isActive: sheetActive,
+          sheetSynced: true,
         });
         changes++;
         partyChangedFromSheet = true;
@@ -3017,27 +3061,54 @@ function applyPulledSheetState(
       }
 
       const base = roomBaselines[roomId];
+      let rmChanged = false;
+      let localCreatedTs = Date.parse(existing.createdAtIso || "");
+      const hasPendingLocalRoomPush = existing.sheetSynced === false;
+      const sheetCreatedNewerThanLocal =
+        Number.isFinite(sheetCreatedTs) &&
+        (Number.isNaN(localCreatedTs) || sheetCreatedTs > localCreatedTs + 1000);
+      const sheetCreatedOlderThanLocal =
+        Boolean(existing.isActive) &&
+        Number.isFinite(localCreatedTs) &&
+        Number.isFinite(sheetCreatedTs) &&
+        sheetCreatedTs < localCreatedTs - 1000;
+
+      if (sheetCreatedNewerThanLocal && !(hasPendingLocalRoomPush && existing.isActive)) {
+        existing.createdAtIso = sheetCreatedIso;
+        localCreatedTs = sheetCreatedTs;
+        if (sheetActive && sheetCreatedTs > (snap.closedRoomTimestamps?.[roomId] || 0)) {
+          if (snap.closedRoomTimestamps) delete snap.closedRoomTimestamps[roomId];
+          if (!existing.isActive) {
+            existing.isActive = true;
+          }
+          existing.sheetSynced = true;
+        }
+        rmChanged = true;
+      }
+
       const closedTs = snap.closedRoomTimestamps?.[roomId] || 0;
-      const localCreatedTs = Date.parse(existing.createdAtIso || "");
       const lastSyncMs = Date.parse(snap.syncedAtIso || "");
       const sheetUpdatedTs = Date.parse(String(rawRoom.updatedAtIso || ""));
       const roomOpenedLocallyAfterSync =
         Boolean(existing.isActive) &&
-        Number.isFinite(localCreatedTs) &&
-        (!Number.isFinite(lastSyncMs) || localCreatedTs >= lastSyncMs - 2000);
+        (hasPendingLocalRoomPush ||
+          (Number.isFinite(localCreatedTs) &&
+            (!Number.isFinite(lastSyncMs) || localCreatedTs >= lastSyncMs - 2000)));
       const sheetRowOlderThanLocalRoom =
-        Boolean(existing.isActive) &&
-        Number.isFinite(localCreatedTs) &&
-        Number.isFinite(sheetUpdatedTs) &&
-        sheetUpdatedTs < localCreatedTs - 1000;
+        sheetCreatedOlderThanLocal ||
+        (Boolean(existing.isActive) &&
+          Number.isFinite(localCreatedTs) &&
+          Number.isFinite(sheetUpdatedTs) &&
+          sheetUpdatedTs < localCreatedTs - 1000);
       const closedAfterLocalRoom =
+        !hasPendingLocalRoomPush &&
         closedTs > 0 &&
-        (Number.isNaN(localCreatedTs) || closedTs >= localCreatedTs);
+        (Number.isNaN(localCreatedTs) || closedTs > localCreatedTs + 2000);
 
-      let rmChanged = false;
       if (
         sheetTitle &&
         !roomOpenedLocallyAfterSync &&
+        !sheetRowOlderThanLocalRoom &&
         (isInitialSheetHydration || (base && sheetTitle !== base.title)) &&
         sheetTitle !== existing.title
       ) {
@@ -3046,6 +3117,7 @@ function applyPulledSheetState(
       }
       if (
         !roomOpenedLocallyAfterSync &&
+        !sheetRowOlderThanLocalRoom &&
         (isInitialSheetHydration || (base && sheetNotice !== base.notice)) &&
         sheetNotice !== existing.notice
       ) {
@@ -3054,13 +3126,14 @@ function applyPulledSheetState(
       }
       if (
         !roomOpenedLocallyAfterSync &&
+        !sheetRowOlderThanLocalRoom &&
         (isInitialSheetHydration || (base && sheetTheme !== base.theme)) &&
         sheetTheme !== existing.theme
       ) {
         existing.theme = sheetTheme;
         rmChanged = true;
       }
-      if (closedAfterLocalRoom && !roomOpenedLocallyAfterSync) {
+      if (closedAfterLocalRoom && !roomOpenedLocallyAfterSync && !sheetRowOlderThanLocalRoom) {
         if (existing.isActive) {
           existing.isActive = false;
           rmChanged = true;
@@ -3068,11 +3141,24 @@ function applyPulledSheetState(
       } else if (
         !roomOpenedLocallyAfterSync &&
         !sheetRowOlderThanLocalRoom &&
+        !sheetCreatedOlderThanLocal &&
         (isInitialSheetHydration || (base && sheetActive !== base.isActive)) &&
         sheetActive !== existing.isActive
       ) {
-        existing.isActive = sheetActive;
-        rmChanged = true;
+        const canCloseActiveRoomFromSheet =
+          !existing.isActive ||
+          (Boolean(base?.isActive) &&
+            (!Number.isFinite(sheetUpdatedTs) ||
+              !Number.isFinite(localCreatedTs) ||
+              sheetUpdatedTs >= localCreatedTs));
+        if (canCloseActiveRoomFromSheet) {
+          existing.isActive = sheetActive;
+          rmChanged = true;
+        } else {
+          existing.sheetSynced = false;
+        }
+      } else if (existing.isActive && !sheetActive) {
+        existing.sheetSynced = false;
       }
       // Preserve local active/PERMANENT room mutes and merge any Sheet-added active mutes
       for (const [mKey, mRec] of Object.entries(sheetMutes)) {
@@ -3093,6 +3179,7 @@ function applyPulledSheetState(
       const beforeRoomsLen = partyData.rooms.length;
       partyData.rooms = partyData.rooms.filter((rm) => {
         if (pulledRoomIds.has(rm.roomId)) return true;
+        if (rm.sheetSynced === false) return true;
         const rmCreatedMs = Date.parse(rm.createdAtIso || "");
         if (
           rm.isActive &&
@@ -3497,6 +3584,12 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
       const pushedUserUpdatedAt = new Map<string, string>(
         partyDataForPush.users.map((u) => [u.partyId, u.updatedAtIso || ""])
       );
+      const pushedRoomSnapshot = new Map<string, { isActive: boolean; createdAtIso: string }>(
+        partyDataForPush.rooms.map((rm) => [
+          rm.roomId,
+          { isActive: Boolean(rm.isActive), createdAtIso: rm.createdAtIso || "" },
+        ])
+      );
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -3536,6 +3629,16 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
       for (const u of partyDataForPush.users) {
         if ((u.updatedAtIso || "") === (pushedUserUpdatedAt.get(u.partyId) || "")) {
           u.sheetSynced = true;
+        }
+      }
+      for (const rm of partyDataForPush.rooms) {
+        const sent = pushedRoomSnapshot.get(rm.roomId);
+        if (
+          sent &&
+          Boolean(rm.isActive) === sent.isActive &&
+          (rm.createdAtIso || "") === sent.createdAtIso
+        ) {
+          rm.sheetSynced = true;
         }
       }
       for (const f of db.feedback) {
@@ -3603,6 +3706,12 @@ async function runBidirectionalSheetSync(): Promise<{
       const syncPushedUpdatedAt = new Map<string, string>(
         partyDataForSync.users.map((u) => [u.partyId, u.updatedAtIso || ""])
       );
+      const syncPushedRooms = new Map<string, { isActive: boolean; createdAtIso: string }>(
+        partyDataForSync.rooms.map((rm) => [
+          rm.roomId,
+          { isActive: Boolean(rm.isActive), createdAtIso: rm.createdAtIso || "" },
+        ])
+      );
       const pushRes = await forwardToGoogleSheetWebhook(webhookUrl, {
         action: "syncFullState",
         istDayKey: getIstDateKey(),
@@ -3642,6 +3751,16 @@ async function runBidirectionalSheetSync(): Promise<{
       for (const u of partyDataForSync.users) {
         if ((u.updatedAtIso || "") === (syncPushedUpdatedAt.get(u.partyId) || "")) {
           u.sheetSynced = true;
+        }
+      }
+      for (const rm of partyDataForSync.rooms) {
+        const sent = syncPushedRooms.get(rm.roomId);
+        if (
+          sent &&
+          Boolean(rm.isActive) === sent.isActive &&
+          (rm.createdAtIso || "") === sent.createdAtIso
+        ) {
+          rm.sheetSynced = true;
         }
       }
       for (const f of db.feedback) {
