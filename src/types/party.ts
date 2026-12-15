@@ -121,6 +121,9 @@ export interface PartyUserProfile {
   createdAtIso: string;
   updatedAtIso: string;
   sheetSynced?: boolean;
+  isOfficialAdmin?: boolean;
+  isPlatformAdmin?: boolean;
+  officialTitle?: string;
 }
 
 export interface PartyPublicUserCard {
@@ -142,6 +145,9 @@ export interface PartyPublicUserCard {
   isBanned: boolean;
   isGlobalCommentMuted: boolean;
   isGlobalMicBanned?: boolean;
+  isOfficialAdmin?: boolean;
+  isPlatformAdmin?: boolean;
+  officialTitle?: string;
   liveRoomId?: string | null;
   liveRoomTitle?: string | null;
   liveRoomLocked?: boolean;
@@ -173,10 +179,38 @@ export interface PartyChatMessage {
   senderDp: string;
   senderLevel: number;
   senderCountry: string;
+  senderIsHost?: boolean;
+  senderIsRoomAdmin?: boolean;
+  senderIsPlatformAdmin?: boolean;
+  senderIsOfficialAdmin?: boolean;
   text: string;
   entryBadgeTitle?: string;
   entryBadgeId?: string;
   createdAtIso: string;
+}
+
+export type PartyLudoColor = "red" | "green" | "yellow" | "blue";
+
+export interface PartyLudoPlayerState {
+  partyId: string;
+  name: string;
+  dp: string;
+  color: PartyLudoColor;
+  tokens: number[]; // -1 = yard, 0..50 = outer loop progress, 51..55 = home lane, 56 = finished home center
+  finishedCount: number;
+}
+
+export interface PartyLudoGameState {
+  phase: "lobby" | "playing" | "finished";
+  players: PartyLudoPlayerState[];
+  turnIndex: number;
+  diceValue: number | null;
+  hasRolled: boolean;
+  consecutiveSixes: number;
+  winnerPartyId: string | null;
+  winnerName: string | null;
+  lastEvent: string;
+  updatedAtMs: number;
 }
 
 export interface PartyRoomMuteRecord {
@@ -210,6 +244,7 @@ export interface PartyRoomSnapshot extends PartyRoomSummary {
   messages: PartyChatMessage[];
   mutedUsers: Record<string, PartyRoomMuteRecord>;
   roomAdmins: string[];
+  ludoGame?: PartyLudoGameState | null;
 }
 
 export interface StoredPartyRoomRecord {
@@ -270,4 +305,5 @@ export interface PartyDatabaseSlice {
   directMessages?: PartyDirectMessage[];
   systemMessages?: PartySystemMessage[];
   reports?: PartyReportRecord[];
+  platformAdminPartyIds?: string[];
 }

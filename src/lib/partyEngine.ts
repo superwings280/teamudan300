@@ -5,6 +5,32 @@ import type {
 
 export type { PartyProfileFrameId, PartyReactionId };
 
+export const OFFICIAL_PLATFORM_ADMIN_ID = "TP-501001";
+
+export function normalizePartyIdInput(rawId: unknown): string {
+  const clean = String(rawId || "").trim().toUpperCase();
+  if (!clean) return "";
+  if (/^\d{4,}$/.test(clean)) return `TP-${clean}`;
+  if (/^TP\d{4,}$/.test(clean)) return `TP-${clean.slice(2)}`;
+  return clean;
+}
+
+export function isOfficialPlatformId(partyId: unknown): boolean {
+  const norm = normalizePartyIdInput(partyId);
+  return norm === OFFICIAL_PLATFORM_ADMIN_ID;
+}
+
+export function resolvePlatformAdminIds(extraIds?: unknown): string[] {
+  const set = new Set<string>([OFFICIAL_PLATFORM_ADMIN_ID]);
+  if (Array.isArray(extraIds)) {
+    for (const raw of extraIds) {
+      const norm = normalizePartyIdInput(raw);
+      if (norm) set.add(norm);
+    }
+  }
+  return Array.from(set);
+}
+
 export interface PartyLevelMeta {
   level: number;
   xp: number;

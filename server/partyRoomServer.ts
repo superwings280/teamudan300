@@ -5,6 +5,7 @@ import path from "path";
 import type { Express, NextFunction, Request, Response } from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  OFFICIAL_PLATFORM_ADMIN_ID,
   PARTY_ENTRY_BADGES,
   PARTY_PROFILE_FRAMES,
   PARTY_SEAT_REACTIONS,
@@ -15,14 +16,23 @@ import {
   getDailyShareUsage,
   getPartyDailyDateKey,
   getPartyEntryBadge,
+  isOfficialPlatformId,
   isTimeRestrictionActive,
+  normalizePartyIdInput,
+  resolvePlatformAdminIds,
 } from "../src/lib/partyEngine.ts";
+import {
+  LUDO_COLORS,
+  applyLudoDiceRoll,
+  applyLudoTokenMove,
+} from "../src/lib/partyLudoEngine.ts";
 import type {
   PartyChatMessage,
   PartyDatabaseSlice,
   PartyDirectMessage,
   PartyDmThreadSummary,
   PartyGender,
+  PartyLudoGameState,
   PartyNotification,
   PartyProfileFrameId,
   PartyPublicUserCard,
@@ -99,6 +109,7 @@ interface LiveRoomRuntime {
   createdAtIso: string;
   isActive: boolean;
   referralAwardedPairs: Set<string>;
+  ludoGame: PartyLudoGameState | null;
 }
 
 interface PartySocketClient {
@@ -231,7 +242,87 @@ export function createDefaultPartyData(): PartyDatabaseSlice {
     directMessages: [],
     systemMessages: [],
     reports: [],
+    platformAdminPartyIds: [OFFICIAL_PLATFORM_ADMIN_ID],
   };
+}
+
+export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUserProfile {
+  const partyData = db.partyData || createDefaultPartyData();
+  db.partyData = partyData;
+  partyData.platformAdminPartyIds = resolvePlatformAdminIds(partyData.platformAdminPartyIds);
+
+  let official = partyData.users.find((u) => isOfficialPlatformId(u.partyId));
+  const nowIso = new Date().toISOString();
+
+  if (!official) {
+    official = {
+      partyId: OFFICIAL_PLATFORM_ADMIN_ID,
+      googleUid: "",
+      email: "kishoranand390@gmail.com",
+      name: "TEAM PARTY Official",
+      gender: "other",
+      dob: "1996-01-01",
+      country: "India",
+      dp: "avatar:champagne-crown",
+      bio: "Official Founder & Platform Administrator of TEAM PARTY · Verified HQ ID (501001).",
+      xp: 2000000,
+      level: 51,
+      watchMinutesTotal: 0,
+      liveMinutesTotal: 0,
+      sharesCount: 0,
+      dailyShareDateKey: getPartyDailyDateKey(),
+      dailyShareCount: 0,
+      equippedFrameId: "sovereign-gold",
+      equippedEntryBadgeId: "obsidian-emperor",
+      privacyAccepted: true,
+      profileCompleted: true,
+      bannedUntilIso: "",
+      banReason: "",
+      globalCommentMutedUntilIso: "",
+      globalMuteReason: "",
+      blacklist: [],
+      followers: [],
+      following: [],
+      notifications: [],
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      sheetSynced: false,
+      isOfficialAdmin: true,
+      isPlatformAdmin: true,
+    };
+    partyData.users.unshift(official);
+  } else {
+    official.partyId = OFFICIAL_PLATFORM_ADMIN_ID;
+    official.isOfficialAdmin = true;
+    official.isPlatformAdmin = true;
+    official.bannedUntilIso = "";
+    official.banReason = "";
+    official.globalCommentMutedUntilIso = "";
+    official.globalMuteReason = "";
+    official.globalMicBannedUntilIso = "";
+    official.globalMicBanReason = "";
+    if (!official.bio) {
+      official.bio = "Official Founder & Platform Administrator of TEAM PARTY · Verified HQ ID (501001).";
+    }
+    if (!official.country) {
+      official.country = "India";
+    }
+    if (!official.dob) {
+      official.dob = "1996-01-01";
+    }
+    if (!official.equippedFrameId) {
+      official.equippedFrameId = "sovereign-gold";
+    }
+    official.profileCompleted = true;
+    official.privacyAccepted = true;
+    official.level = Math.max(1, calculatePartyLevel(official.xp).level);
+  }
+
+  if (typeof partyData.nextIdSeq !== "number" || partyData.nextIdSeq <= 501001) {
+    partyData.nextIdSeq = 501002;
+  }
+
+  return official;
 }
 
 export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
@@ -256,6 +347,9 @@ export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
   if (!Array.isArray(db.partyData.reports)) {
     db.partyData.reports = [];
   }
+  db.partyData.platformAdminPartyIds = resolvePlatformAdminIds(
+    db.partyData.platformAdminPartyIds
+  );
   return db.partyData;
 }
 
@@ -490,12 +584,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       createdAtIso: stored.createdAtIso,
       isActive: true,
       referralAwardedPairs: new Set<string>(),
+      ludoGame: null,
     });
   }
 
-  // Hydrate previously active rooms from persisted JSON on boot
+  // Hydrate previously active rooms from persisted JSON on boot & ensure Official TP-501001 exists
   const bootDb = ensureDatabase();
   const bootParty = getPartySlice(bootDb);
+  ensureOfficialPlatformAccount(bootDb);
   for (const stored of bootParty.rooms) {
     hydrateRoomIntoRuntime(stored);
   }
@@ -616,10 +712,32 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return null;
   }
 
+  function isPartyPlatformAdmin(db: StoredPortalDatabase, partyId: string): boolean {
+    const norm = normalizePartyIdInput(partyId);
+    if (!norm) return false;
+    const admins = resolvePlatformAdminIds(getPartySlice(db).platformAdminPartyIds);
+    return admins.includes(norm);
+  }
+
+  function enrichProfileForClient(
+    db: StoredPortalDatabase,
+    user: PartyUserProfile
+  ): PartyUserProfile {
+    const isOfficial = isOfficialPlatformId(user.partyId);
+    const isPlatAdmin = isOfficial || isPartyPlatformAdmin(db, user.partyId);
+    return {
+      ...user,
+      isOfficialAdmin: isOfficial,
+      isPlatformAdmin: isPlatAdmin,
+    };
+  }
+
   function buildPublicUserCard(
     target: PartyUserProfile,
-    viewer?: PartyUserProfile | null
+    viewer?: PartyUserProfile | null,
+    dbOverride?: StoredPortalDatabase
   ): PartyPublicUserCard {
+    const db = dbOverride || ensureDatabase();
     const levelMeta = calculatePartyLevel(target.xp);
     const blocked = viewer ? isBlacklistedEitherWay(viewer, target) : false;
     const liveRoom = blocked ? null : findLiveRoomOfUser(target.partyId);
@@ -630,6 +748,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const viewerFollowing = viewer && Array.isArray(viewer.following) ? viewer.following : [];
     const isFollowingByMe = viewer ? viewerFollowing.includes(target.partyId) : false;
     const followsMe = viewer ? following.includes(viewer.partyId) : false;
+    const isOfficialAdmin = isOfficialPlatformId(target.partyId);
+    const isPlatformAdmin = isOfficialAdmin || isPartyPlatformAdmin(db, target.partyId);
     return {
       partyId: target.partyId,
       name: target.name,
@@ -649,6 +769,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       isBanned: isTimeRestrictionActive(target.bannedUntilIso),
       isGlobalCommentMuted: isTimeRestrictionActive(target.globalCommentMutedUntilIso),
       isGlobalMicBanned: isTimeRestrictionActive(target.globalMicBannedUntilIso),
+      isOfficialAdmin,
+      isPlatformAdmin,
+      officialTitle: isOfficialAdmin
+        ? "Official Platform Admin · Founder (501001)"
+        : isPlatformAdmin
+          ? "Platform Admin"
+          : undefined,
       liveRoomId: liveRoom ? liveRoom.roomId : null,
       liveRoomTitle: liveRoom ? liveRoom.title : null,
       liveRoomLocked: liveRoom ? liveRoom.isLocked : false,
@@ -756,13 +883,27 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
     room.mutedUsers = activeMutes;
 
+    const adminSetLower = new Set(Array.from(room.roomAdmins).map((id) => id.toLowerCase()));
+    const enrichedMessages = room.messages.slice(-MAX_ROOM_MESSAGES).map((m) => {
+      if (m.type === "system") return m;
+      const pidLower = m.senderPartyId.toLowerCase();
+      return {
+        ...m,
+        senderIsHost: m.senderPartyId === room.hostPartyId,
+        senderIsRoomAdmin: adminSetLower.has(pidLower),
+        senderIsOfficialAdmin: isOfficialPlatformId(m.senderPartyId),
+        senderIsPlatformAdmin: isPartyPlatformAdmin(db, m.senderPartyId),
+      };
+    });
+
     return {
       ...summary,
       seats,
       viewers,
-      messages: room.messages.slice(-MAX_ROOM_MESSAGES),
+      messages: enrichedMessages,
       mutedUsers: activeMutes,
       roomAdmins: Array.from(room.roomAdmins),
+      ludoGame: room.ludoGame,
     };
   }
 
@@ -944,6 +1085,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           seat.isSpeaking = false;
           seat.isMutedByHost = false;
           seat.isSelfMuted = true;
+        }
+      }
+      if (room.ludoGame && room.ludoGame.phase === "lobby") {
+        const beforeCount = room.ludoGame.players.length;
+        room.ludoGame.players = room.ludoGame.players.filter(
+          (p) => p.partyId.toLowerCase() !== client.partyId.toLowerCase()
+        );
+        if (room.ludoGame.players.length !== beforeCount) {
+          if (room.ludoGame.players.length === 0) {
+            room.ludoGame = null;
+          }
+          broadcastToRoom(roomId, { type: "ludo_state", ludoGame: room.ludoGame });
         }
       }
       broadcastToRoom(roomId, {
@@ -1197,6 +1350,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         await ensureInitialSheetHydrated();
       }
       const db = ensureDatabase();
+      ensureOfficialPlatformAccount(db);
       const partyData = getPartySlice(db);
 
       let user =
@@ -1280,7 +1434,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         success: true,
         isNew,
         sessionToken: token,
-        profile: user,
+        profile: enrichProfileForClient(db, user),
         rooms: listVisibleRoomsForUser(db, user),
         systemMessages: partyData.systemMessages || [],
         message: isNew
@@ -1303,6 +1457,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       db = ensureDatabase();
       auth = resolvePartyAuth(req, db);
     }
+    ensureOfficialPlatformAccount(db);
     if (!auth) {
       res.json({
         success: true,
@@ -1329,7 +1484,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     res.json({
       success: true,
       sessionToken: sessionTokenOut,
-      profile: auth.user,
+      profile: enrichProfileForClient(db, auth.user),
       rooms: listVisibleRoomsForUser(db, auth.user),
       blacklistedUsers,
       systemMessages: partyData.systemMessages || [],
@@ -1415,7 +1570,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     res.json({
       success: true,
-      profile: user,
+      profile: enrichProfileForClient(db, user),
       message: "Profile saved! (Country can only be updated by Admin.)",
     });
   });
@@ -1512,6 +1667,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       await ensureInitialSheetHydrated();
       db = ensureDatabase();
     }
+    ensureOfficialPlatformAccount(db);
     const auth = resolvePartyAuth(req, db);
     const viewer = auth?.user || null;
     const rawQ = String(req.query.q || "").trim();
@@ -1551,7 +1707,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return (b.xp || 0) - (a.xp || 0);
       })
       .slice(0, 25)
-      .map((u) => buildPublicUserCard(u, viewer));
+      .map((u) => buildPublicUserCard(u, viewer, db));
 
     res.json({ success: true, users: scored });
   });
@@ -1562,6 +1718,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       await ensureInitialSheetHydrated();
       db = ensureDatabase();
     }
+    ensureOfficialPlatformAccount(db);
     const auth = resolvePartyAuth(req, db);
     const viewer = auth?.user || null;
     const rawPid = String(req.params.partyId || "").trim().toLowerCase();
@@ -2703,11 +2860,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
-    // Also clear any stale inactive stored record's old createdAtIso on fresh open so Sheet timestamp diff stays clean
+    // Preserve persisted roomAdmins across room close/reopen until Host explicitly removes them!
     const staleStored = partyData.rooms.find((r) => r.roomId === permanentRoomId);
     if (staleStored && !staleStored.isActive) {
       staleStored.createdAtIso = nowIso;
     }
+    const persistedRoomAdmins = Array.isArray(staleStored?.roomAdmins)
+      ? staleStored.roomAdmins.filter((pid) => pid && pid !== user.partyId)
+      : [];
 
     const runtime: LiveRoomRuntime = {
       roomId: permanentRoomId,
@@ -2720,7 +2880,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       roomMap,
       seats: createInitialSeats(user.partyId),
       viewers: new Set<string>([user.partyId]),
-      roomAdmins: new Set<string>(),
+      roomAdmins: new Set<string>(persistedRoomAdmins),
       mutedUsers: {},
       messages: [
         {
@@ -2739,6 +2899,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       createdAtIso: nowIso,
       isActive: true,
       referralAwardedPairs: new Set<string>(),
+      ludoGame: null,
     };
 
     liveRooms.set(permanentRoomId, runtime);
@@ -3012,6 +3173,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Party user not found." });
       return;
     }
+    if (isOfficialPlatformId(user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform Admin ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is protected and cannot be suspended.`,
+      });
+      return;
+    }
 
     const parsedDur = resolveModerationDuration(
       String(body.duration || ""),
@@ -3085,6 +3253,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Party user not found." });
       return;
     }
+    if (isOfficialPlatformId(user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform Admin ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is protected and cannot be comment-muted.`,
+      });
+      return;
+    }
 
     const parsedDur = resolveModerationDuration(
       String(body.duration || ""),
@@ -3143,6 +3318,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const user = partyData.users.find((u) => u.partyId.toLowerCase() === pid);
     if (!user) {
       res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    if (isOfficialPlatformId(user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform Admin ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is protected and cannot be mic-banned.`,
+      });
       return;
     }
 
@@ -3376,6 +3558,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Target user account not found." });
       return;
     }
+    if (isOfficialPlatformId(targetUser.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform Admin ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is protected and cannot be penalized.`,
+      });
+      return;
+    }
 
     let actionSummary = "";
     if (actionType === "mic_ban") {
@@ -3534,6 +3723,548 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       message: `Party Room ${roomId} closed by Admin.`,
       adminData: buildAdminDashboardData(freshDb),
+    });
+  });
+
+  app.post("/api/admin/party/platform-admins", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    ensureOfficialPlatformAccount(db);
+    const body = (req.body || {}) as { partyId?: string; action?: "add" | "remove" };
+    const normPid = normalizePartyIdInput(body.partyId);
+    const action = body.action === "remove" ? "remove" : "add";
+    if (!normPid) {
+      res.status(400).json({ success: false, message: "Valid Team Party ID (e.g. TP-501002 or 501002) is required." });
+      return;
+    }
+    if (action === "remove" && isOfficialPlatformId(normPid)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform ID ${OFFICIAL_PLATFORM_ADMIN_ID} is permanently built-in and cannot be removed.`,
+      });
+      return;
+    }
+    const current = new Set(resolvePlatformAdminIds(partyData.platformAdminPartyIds));
+    if (action === "add") {
+      const targetUser = partyData.users.find(
+        (u) => normalizePartyIdInput(u.partyId) === normPid
+      );
+      if (!targetUser) {
+        res.status(404).json({
+          success: false,
+          message: `No registered Party user found with ID ${normPid}. Ask them to sign in once first.`,
+        });
+        return;
+      }
+      current.add(targetUser.partyId);
+      sendToPartyUser(targetUser.partyId, {
+        type: "user_moderation_updated",
+        profile: enrichProfileForClient(db, targetUser),
+      });
+      sendToPartyUser(targetUser.partyId, {
+        type: "info",
+        message: `🛡️ You have been granted Platform Admin powers by TEAM PARTY Official Admin!`,
+      });
+    } else {
+      current.delete(normPid);
+      const targetUser = partyData.users.find(
+        (u) => normalizePartyIdInput(u.partyId) === normPid
+      );
+      if (targetUser) {
+        sendToPartyUser(targetUser.partyId, {
+          type: "user_moderation_updated",
+          profile: enrichProfileForClient(db, targetUser),
+        });
+      }
+    }
+    partyData.platformAdminPartyIds = resolvePlatformAdminIds(Array.from(current));
+    saveDatabase(db);
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      platformAdminPartyIds: partyData.platformAdminPartyIds,
+      message:
+        action === "add"
+          ? `${normPid} added to Platform Admins!`
+          : `${normPid} removed from Platform Admins.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
+  /* ==================== IN-APP OFFICIAL / PLATFORM ADMIN CONSOLE API ==================== */
+
+  function requirePartyPlatformAdmin(req: Request, res: Response): {
+    db: StoredPortalDatabase;
+    actor: PartyUserProfile;
+  } | null {
+    const db = ensureDatabase();
+    ensureOfficialPlatformAccount(db);
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Please sign in first." });
+      return null;
+    }
+    if (!isOfficialPlatformId(auth.user.partyId) && !isPartyPlatformAdmin(db, auth.user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: "Restricted to Official Platform Admin (TP-501001) & listed Platform Admins.",
+      });
+      return null;
+    }
+    return { db, actor: auth.user };
+  }
+
+  app.get("/api/party/platform-admin/overview", (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    res.json({
+      success: true,
+      platformAdminPartyIds: resolvePlatformAdminIds(partyData.platformAdminPartyIds),
+      users: partyData.users.map((u) => enrichProfileForClient(ctx.db, u)),
+      activeRooms: getActivePartyRoomSummaries(ctx.db),
+      reports: partyData.reports || [],
+      systemMessages: partyData.systemMessages || [],
+    });
+  });
+
+  app.post("/api/party/platform-admin/user/ban", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
+      reason?: string;
+    };
+    const pid = normalizePartyIdInput(body.partyId);
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    if (isOfficialPlatformId(user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is permanently protected.`,
+      });
+      return;
+    }
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || ""),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok) {
+      res.status(400).json({ success: false, message: parsedDur.error });
+      return;
+    }
+    const reason = String(body.reason || "").trim().slice(0, 160);
+    if (!parsedDur.isClear && reason.length < 3) {
+      res.status(400).json({ success: false, message: "Suspend reason (min 3 chars) is required." });
+      return;
+    }
+    if (parsedDur.isClear) {
+      user.bannedUntilIso = "";
+      user.banReason = "";
+    } else {
+      user.bannedUntilIso = parsedDur.untilIso;
+      user.banReason = reason;
+    }
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(ctx.db);
+    if (isTimeRestrictionActive(user.bannedUntilIso)) {
+      kickUserFromAllRooms(user.partyId, user.banReason || "Account suspended by Platform Admin.");
+      for (const rm of liveRooms.values()) {
+        if (rm.hostPartyId === user.partyId && rm.isActive) {
+          forceCloseRoom(rm.roomId, "Room closed because host account was suspended.");
+        }
+      }
+    } else {
+      sendToPartyUser(user.partyId, {
+        type: "user_moderation_updated",
+        profile: enrichProfileForClient(ctx.db, user),
+      });
+    }
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      message: parsedDur.isClear
+        ? `Suspension lifted for ${user.name} (${user.partyId}).`
+        : `${user.name} (${user.partyId}) suspended (${parsedDur.label}).`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/user/mic-ban", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
+      reason?: string;
+    };
+    const pid = normalizePartyIdInput(body.partyId);
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    if (isOfficialPlatformId(user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform ID (${OFFICIAL_PLATFORM_ADMIN_ID}) cannot be mic-banned.`,
+      });
+      return;
+    }
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || ""),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok) {
+      res.status(400).json({ success: false, message: parsedDur.error });
+      return;
+    }
+    const reason = String(body.reason || "").trim().slice(0, 160);
+    if (parsedDur.isClear) {
+      user.globalMicBannedUntilIso = "";
+      user.globalMicBanReason = "";
+      for (const rm of liveRooms.values()) {
+        if (!rm.isActive) continue;
+        for (const s of rm.seats) {
+          if (s.occupantPartyId === user.partyId) s.isMutedByHost = false;
+        }
+      }
+    } else {
+      user.globalMicBannedUntilIso = parsedDur.untilIso;
+      user.globalMicBanReason = reason || `Mic banned (${parsedDur.label}) by Platform Admin.`;
+      for (const rm of liveRooms.values()) {
+        if (!rm.isActive) continue;
+        for (const s of rm.seats) {
+          if (s.occupantPartyId === user.partyId) {
+            s.isMutedByHost = true;
+            s.isSelfMuted = true;
+            s.isSpeaking = false;
+          }
+        }
+        broadcastToRoom(rm.roomId, { type: "webrtc_peer_left", partyId: user.partyId });
+      }
+    }
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(ctx.db);
+    sendToPartyUser(user.partyId, {
+      type: "user_moderation_updated",
+      profile: enrichProfileForClient(ctx.db, user),
+    });
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) broadcastRoomSnapshot(activeRoom);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      message: parsedDur.isClear
+        ? `Mic ban lifted for ${user.name}.`
+        : `${user.name} mic banned (${parsedDur.label}).`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/user/mute", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
+      reason?: string;
+    };
+    const pid = normalizePartyIdInput(body.partyId);
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    if (isOfficialPlatformId(user.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform ID (${OFFICIAL_PLATFORM_ADMIN_ID}) cannot be muted.`,
+      });
+      return;
+    }
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || ""),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok) {
+      res.status(400).json({ success: false, message: parsedDur.error });
+      return;
+    }
+    const reason = String(body.reason || "").trim().slice(0, 140);
+    if (parsedDur.isClear) {
+      user.globalCommentMutedUntilIso = "";
+      user.globalMuteReason = "";
+    } else {
+      user.globalCommentMutedUntilIso = parsedDur.untilIso;
+      user.globalMuteReason = reason || `Comment banned (${parsedDur.label}) by Platform Admin.`;
+    }
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(ctx.db);
+    sendToPartyUser(user.partyId, {
+      type: "user_moderation_updated",
+      profile: enrichProfileForClient(ctx.db, user),
+    });
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) broadcastRoomSnapshot(activeRoom);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      message: parsedDur.isClear
+        ? `Comment mute removed for ${user.name}.`
+        : `${user.name} comment banned (${parsedDur.label}).`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/room/close", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const body = (req.body || {}) as { roomId?: string; reason?: string };
+    const roomId = String(body.roomId || "").trim();
+    const closed = forceCloseRoom(
+      roomId,
+      String(body.reason || "").trim() || `Room closed by Platform Admin (${ctx.actor.partyId}).`
+    );
+    if (!closed) {
+      res.status(404).json({ success: false, message: "Active room not found." });
+      return;
+    }
+    const freshDb = ensureDatabase();
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(freshDb);
+    res.json({ success: true, message: `Party Room ${roomId} closed by Platform Admin.` });
+  });
+
+  app.post("/api/party/platform-admin/system-message", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      title?: string;
+      message?: string;
+      priority?: "normal" | "important" | "urgent";
+    };
+    const title = String(body.title || "").trim().slice(0, 80) || "TEAM PARTY Official Notice";
+    const message = String(body.message || "").trim().slice(0, 600);
+    if (message.length < 3) {
+      res.status(400).json({ success: false, message: "Enter at least 3 characters." });
+      return;
+    }
+    const priority: "normal" | "important" | "urgent" =
+      body.priority === "urgent" || body.priority === "important" ? body.priority : "important";
+    const sysMsg: PartySystemMessage = {
+      id: `SYS-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+      title,
+      message,
+      priority,
+      createdAtIso: new Date().toISOString(),
+    };
+    partyData.systemMessages = [sysMsg, ...(partyData.systemMessages || [])].slice(0, 100);
+    saveDatabase(ctx.db);
+    for (const client of connectedClients) {
+      if (client.partyId) {
+        sendWs(client.ws, { type: "system_message_created", systemMessage: sysMsg });
+      }
+    }
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      systemMessage: sysMsg,
+      message: "System broadcast delivered to all users!",
+    });
+  });
+
+  app.post("/api/party/platform-admin/report/action", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      reportId?: string;
+      actionType?: PartyReportPenaltyType | "dismiss";
+      duration?: string;
+      customHours?: number;
+      customDays?: number;
+      reason?: string;
+    };
+    const report = (partyData.reports || []).find((r) => r.id === String(body.reportId || "").trim());
+    if (!report) {
+      res.status(404).json({ success: false, message: "Report not found." });
+      return;
+    }
+    const actionType = String(body.actionType || "dismiss").trim().toLowerCase();
+    const reason = String(body.reason || "").trim().slice(0, 160) || report.reason;
+    const nowIso = new Date().toISOString();
+    if (actionType === "dismiss" || actionType === "none") {
+      report.status = "dismissed";
+      report.adminPenaltyType = "none";
+      report.adminActionNote = reason;
+      report.resolvedAtIso = nowIso;
+      saveDatabase(ctx.db);
+      schedulePartySheetPush(false);
+      res.json({ success: true, message: "Report dismissed." });
+      return;
+    }
+    const targetUser = partyData.users.find(
+      (u) => u.partyId.toLowerCase() === report.targetPartyId.toLowerCase()
+    );
+    if (!targetUser) {
+      res.status(404).json({ success: false, message: "Target user not found." });
+      return;
+    }
+    if (isOfficialPlatformId(targetUser.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Official Platform ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is protected.`,
+      });
+      return;
+    }
+    const parsedDur = resolveModerationDuration(
+      String(body.duration || "24h"),
+      body.customHours,
+      body.customDays
+    );
+    if (!parsedDur.ok || parsedDur.isClear) {
+      res.status(400).json({
+        success: false,
+        message: !parsedDur.ok ? parsedDur.error : "Select valid duration.",
+      });
+      return;
+    }
+    if (actionType === "mic_ban") {
+      targetUser.globalMicBannedUntilIso = parsedDur.untilIso;
+      targetUser.globalMicBanReason = reason;
+      for (const rm of liveRooms.values()) {
+        if (!rm.isActive) continue;
+        for (const s of rm.seats) {
+          if (s.occupantPartyId === targetUser.partyId) {
+            s.isMutedByHost = true;
+            s.isSelfMuted = true;
+            s.isSpeaking = false;
+          }
+        }
+        broadcastToRoom(rm.roomId, { type: "webrtc_peer_left", partyId: targetUser.partyId });
+      }
+      sendToPartyUser(targetUser.partyId, {
+        type: "user_moderation_updated",
+        profile: enrichProfileForClient(ctx.db, targetUser),
+      });
+      const activeRoom = findLiveRoomOfUser(targetUser.partyId);
+      if (activeRoom) broadcastRoomSnapshot(activeRoom);
+    } else if (actionType === "comment_ban") {
+      targetUser.globalCommentMutedUntilIso = parsedDur.untilIso;
+      targetUser.globalMuteReason = reason;
+      sendToPartyUser(targetUser.partyId, {
+        type: "user_moderation_updated",
+        profile: enrichProfileForClient(ctx.db, targetUser),
+      });
+      const activeRoom = findLiveRoomOfUser(targetUser.partyId);
+      if (activeRoom) broadcastRoomSnapshot(activeRoom);
+    } else if (actionType === "account_suspend") {
+      targetUser.bannedUntilIso = parsedDur.untilIso;
+      targetUser.banReason = reason;
+      kickUserFromAllRooms(targetUser.partyId, reason);
+      for (const rm of liveRooms.values()) {
+        if (rm.hostPartyId === targetUser.partyId && rm.isActive) {
+          forceCloseRoom(rm.roomId, "Room closed because host account was suspended.");
+        }
+      }
+    }
+    targetUser.updatedAtIso = nowIso;
+    targetUser.sheetSynced = false;
+    report.status = "action_taken";
+    report.adminPenaltyType = actionType as PartyReportPenaltyType;
+    report.adminPenaltyDurationLabel = parsedDur.label;
+    report.adminActionNote = reason;
+    report.resolvedAtIso = nowIso;
+    saveDatabase(ctx.db);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({ success: true, message: `Action applied to ${targetUser.name} (${parsedDur.label}).` });
+  });
+
+  app.post("/api/party/platform-admin/admins", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    if (!isOfficialPlatformId(ctx.actor.partyId)) {
+      res.status(403).json({
+        success: false,
+        message: `Only Official Platform ID (${OFFICIAL_PLATFORM_ADMIN_ID}) can manage Platform Admins in-app.`,
+      });
+      return;
+    }
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as { partyId?: string; action?: "add" | "remove" };
+    const normPid = normalizePartyIdInput(body.partyId);
+    const action = body.action === "remove" ? "remove" : "add";
+    if (!normPid) {
+      res.status(400).json({ success: false, message: "Enter a valid Team Party ID." });
+      return;
+    }
+    if (action === "remove" && isOfficialPlatformId(normPid)) {
+      res.status(403).json({
+        success: false,
+        message: `${OFFICIAL_PLATFORM_ADMIN_ID} is permanently built-in.`,
+      });
+      return;
+    }
+    const current = new Set(resolvePlatformAdminIds(partyData.platformAdminPartyIds));
+    if (action === "add") {
+      const targetUser = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === normPid);
+      if (!targetUser) {
+        res.status(404).json({ success: false, message: `Party ID ${normPid} not found.` });
+        return;
+      }
+      current.add(targetUser.partyId);
+      sendToPartyUser(targetUser.partyId, {
+        type: "user_moderation_updated",
+        profile: enrichProfileForClient(ctx.db, targetUser),
+      });
+    } else {
+      current.delete(normPid);
+      const targetUser = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === normPid);
+      if (targetUser) {
+        sendToPartyUser(targetUser.partyId, {
+          type: "user_moderation_updated",
+          profile: enrichProfileForClient(ctx.db, targetUser),
+        });
+      }
+    }
+    partyData.platformAdminPartyIds = resolvePlatformAdminIds(Array.from(current));
+    saveDatabase(ctx.db);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      platformAdminPartyIds: partyData.platformAdminPartyIds,
+      message:
+        action === "add"
+          ? `${normPid} added as Platform Admin!`
+          : `${normPid} removed from Platform Admins.`,
     });
   });
 
@@ -3701,6 +4432,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             senderDp: actor.dp,
             senderLevel: levelMeta.level,
             senderCountry: actor.country,
+            senderIsHost: actor.partyId === room.hostPartyId,
+            senderIsRoomAdmin: room.roomAdmins.has(actor.partyId),
+            senderIsOfficialAdmin: isOfficialPlatformId(actor.partyId),
+            senderIsPlatformAdmin: isPartyPlatformAdmin(db, actor.partyId),
             entryBadgeTitle: entryBadge.title,
             entryBadgeId: entryBadge.id,
             text: `${entryBadge.icon} [${entryBadge.title}] entered the Party Room!`,
@@ -3831,25 +4566,33 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       const room = liveRooms.get(client.roomId);
       if (!room || !room.isActive) return;
       const isHost = room.hostPartyId === actor.partyId;
+      const isPlatformAdm = isOfficialPlatformId(actor.partyId) || isPartyPlatformAdmin(db, actor.partyId);
       const isRoomAdmin = !isHost && room.roomAdmins.has(actor.partyId);
       const actorLevel = calculatePartyLevel(actor.xp).level;
 
-      // Helper enforcing Host & Room Admin level hierarchy:
-      // - Host can moderate anyone except self.
-      // - Room Admin can NEVER moderate Host, and MUST have strictly higher level than target!
+      // Helper enforcing Host, Platform Admin & Room Admin level hierarchy:
+      // - Official ID TP-501001 & Platform Admins can moderate inside any room (cannot be moderated by regular users).
+      // - Host can moderate anyone except self & Official TP-501001.
+      // - Room Admin can NEVER moderate Host or Official ID, and MUST have strictly higher level than target!
       const checkModerationPermission = (
         targetPartyId: string
       ): { ok: true; targetUser?: PartyUserProfile } | { ok: false; error: string } => {
         if (!targetPartyId || targetPartyId === actor.partyId) {
           return { ok: false, error: "Invalid moderation target." };
         }
-        if (targetPartyId === room.hostPartyId) {
+        if (isOfficialPlatformId(targetPartyId)) {
+          return {
+            ok: false,
+            error: `Official Platform ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is protected.`,
+          };
+        }
+        if (targetPartyId === room.hostPartyId && !isPlatformAdm) {
           return { ok: false, error: "Room Host cannot be muted or kicked!" };
         }
         const targetUser = partyData.users.find(
           (u) => u.partyId.toLowerCase() === targetPartyId.toLowerCase()
         );
-        if (isHost) {
+        if (isHost || isPlatformAdm) {
           return { ok: true, targetUser };
         }
         if (!isRoomAdmin) {
@@ -3902,27 +4645,33 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           sendWs(ws, { type: "error", message: "Only the Room Host can assign Room Admins." });
           return;
         }
-        const targetPartyId = String(msg.targetPartyId || "").trim();
+        const rawTargetPartyId = String(msg.targetPartyId || "").trim();
         const makeAdmin = Boolean(msg.isAdmin);
-        if (!targetPartyId || targetPartyId === room.hostPartyId) {
+        if (!rawTargetPartyId || rawTargetPartyId.toLowerCase() === room.hostPartyId.toLowerCase()) {
           sendWs(ws, { type: "error", message: "Invalid user for Room Admin." });
           return;
         }
         const targetUser = partyData.users.find(
-          (u) => u.partyId.toLowerCase() === targetPartyId.toLowerCase()
+          (u) => u.partyId.toLowerCase() === rawTargetPartyId.toLowerCase()
         );
-        if (!targetUser) {
+        if (!targetUser && makeAdmin) {
           sendWs(ws, { type: "error", message: "User not found." });
           return;
         }
+        const resolvedId = targetUser?.partyId || rawTargetPartyId;
+        const resolvedName = targetUser?.name || resolvedId;
         if (makeAdmin) {
-          if (room.roomAdmins.size >= 10 && !room.roomAdmins.has(targetUser.partyId)) {
+          if (room.roomAdmins.size >= 10 && !room.roomAdmins.has(resolvedId)) {
             sendWs(ws, { type: "error", message: "Maximum 10 Room Admins allowed per room." });
             return;
           }
-          room.roomAdmins.add(targetUser.partyId);
+          room.roomAdmins.add(resolvedId);
         } else {
-          room.roomAdmins.delete(targetUser.partyId);
+          for (const existingAdminId of Array.from(room.roomAdmins)) {
+            if (existingAdminId.toLowerCase() === resolvedId.toLowerCase()) {
+              room.roomAdmins.delete(existingAdminId);
+            }
+          }
         }
         persistRoomMetadata(room, db);
         appendRoomMessage(room, {
@@ -3935,16 +4684,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           senderLevel: actorLevel,
           senderCountry: actor.country,
           text: makeAdmin
-            ? `🛡️ Host promoted ${targetUser.name} to Room Admin! (Can moderate lower-level audience)`
-            : `🛡️ Host removed Room Admin role from ${targetUser.name}.`,
+            ? `🛡️ Host promoted ${resolvedName} to Room Admin! (Can moderate lower-level audience)`
+            : `🛡️ Host removed Room Admin role from ${resolvedName}.`,
           createdAtIso: new Date().toISOString(),
         });
-        sendToPartyUser(targetUser.partyId, {
-          type: "info",
-          message: makeAdmin
-            ? `You are now a Room Admin in "${room.title}"! You can kick/mute users below your level.`
-            : `Your Room Admin role in "${room.title}" was removed by the Host.`,
-        });
+        if (targetUser) {
+          sendToPartyUser(targetUser.partyId, {
+            type: "info",
+            message: makeAdmin
+              ? `You are now a Room Admin in "${room.title}"! You can kick/mute users below your level.`
+              : `Your Room Admin role in "${room.title}" was removed by the Host.`,
+          });
+        }
         broadcastRoomSnapshot(room);
         return;
       }
@@ -4357,6 +5108,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           senderDp: actor.dp,
           senderLevel: levelMeta.level,
           senderCountry: actor.country,
+          senderIsHost: isHost,
+          senderIsRoomAdmin: room.roomAdmins.has(actor.partyId),
+          senderIsPlatformAdmin: isPlatformAdm,
+          senderIsOfficialAdmin: isOfficialPlatformId(actor.partyId),
           text,
           createdAtIso: new Date(nowMs).toISOString(),
         });
@@ -4416,6 +5171,206 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           targetPartyId,
           targetName,
         });
+        return;
+      }
+
+      // Live Party Room Multiplayer Ludo Game Actions (Server-Authoritative)
+      if (type === "ludo_open") {
+        if (!room.ludoGame) {
+          room.ludoGame = {
+            phase: "lobby",
+            players: [
+              {
+                partyId: actor.partyId,
+                name: actor.name,
+                dp: actor.dp,
+                color: LUDO_COLORS[0],
+                tokens: [-1, -1, -1, -1],
+                finishedCount: 0,
+              },
+            ],
+            turnIndex: 0,
+            diceValue: null,
+            hasRolled: false,
+            consecutiveSixes: 0,
+            winnerPartyId: null,
+            winnerName: null,
+            lastEvent: `${actor.name} opened a Room Ludo Table! Tap Join to play.`,
+            updatedAtMs: Date.now(),
+          };
+          broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: room.ludoGame });
+          appendRoomMessage(room, {
+            id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "system",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: actorLevel,
+            senderCountry: actor.country,
+            text: `🎲 ${actor.name} opened a Live Ludo Table in the room! Join now for fun!`,
+            createdAtIso: new Date().toISOString(),
+          });
+        } else {
+          sendWs(ws, { type: "ludo_state", ludoGame: room.ludoGame });
+        }
+        return;
+      }
+
+      if (type === "ludo_join") {
+        if (!room.ludoGame) {
+          sendWs(ws, { type: "error", message: "Open the Ludo table first." });
+          return;
+        }
+        const g = room.ludoGame;
+        if (g.phase !== "lobby") {
+          sendWs(ws, { type: "error", message: "Match already running. Wait for next round!" });
+          return;
+        }
+        if (g.players.some((p) => p.partyId === actor.partyId)) {
+          sendWs(ws, { type: "ludo_state", ludoGame: g });
+          return;
+        }
+        if (g.players.length >= 4) {
+          sendWs(ws, { type: "error", message: "Ludo Table is full (4/4 players)." });
+          return;
+        }
+        const takenColors = new Set(g.players.map((p) => p.color));
+        const nextColor = LUDO_COLORS.find((c) => !takenColors.has(c));
+        if (!nextColor) return;
+        g.players.push({
+          partyId: actor.partyId,
+          name: actor.name,
+          dp: actor.dp,
+          color: nextColor,
+          tokens: [-1, -1, -1, -1],
+          finishedCount: 0,
+        });
+        g.lastEvent = `${actor.name} joined the Ludo table! (${g.players.length}/4)`;
+        g.updatedAtMs = Date.now();
+        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        return;
+      }
+
+      if (type === "ludo_leave") {
+        const g = room.ludoGame;
+        if (!g) return;
+        const idx = g.players.findIndex((p) => p.partyId === actor.partyId);
+        if (idx === -1) return;
+        g.players.splice(idx, 1);
+        if (g.players.length === 0) {
+          room.ludoGame = null;
+          broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: null });
+          return;
+        }
+        if (g.phase === "playing" && g.players.length === 1) {
+          g.phase = "finished";
+          g.winnerPartyId = g.players[0].partyId;
+          g.winnerName = g.players[0].name;
+          g.lastEvent = `👑 ${g.players[0].name} won by walkover after ${actor.name} left!`;
+        } else {
+          if (g.turnIndex >= g.players.length) g.turnIndex = 0;
+          g.lastEvent = `${actor.name} left the Ludo table.`;
+        }
+        g.updatedAtMs = Date.now();
+        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        return;
+      }
+
+      if (type === "ludo_start") {
+        const g = room.ludoGame;
+        if (!g || g.phase !== "lobby") return;
+        const inTable = g.players.some((p) => p.partyId === actor.partyId);
+        if (!inTable && !isHost) {
+          sendWs(ws, { type: "error", message: "Join the Ludo table to start the game." });
+          return;
+        }
+        if (g.players.length < 2) {
+          sendWs(ws, { type: "error", message: "Need at least 2 room players (or play Solo vs Bots!)." });
+          return;
+        }
+        g.phase = "playing";
+        g.turnIndex = 0;
+        g.diceValue = null;
+        g.hasRolled = false;
+        g.consecutiveSixes = 0;
+        g.winnerPartyId = null;
+        g.winnerName = null;
+        for (const p of g.players) {
+          p.tokens = [-1, -1, -1, -1];
+          p.finishedCount = 0;
+        }
+        g.lastEvent = `🎲 Match started! ${g.players[0].name}'s turn to roll.`;
+        g.updatedAtMs = Date.now();
+        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        return;
+      }
+
+      if (type === "ludo_roll") {
+        const g = room.ludoGame;
+        if (!g || g.phase !== "playing" || g.hasRolled) return;
+        const turnPlayer = g.players[g.turnIndex];
+        if (!turnPlayer || turnPlayer.partyId !== actor.partyId) {
+          sendWs(ws, { type: "error", message: "Wait for your turn in Ludo!" });
+          return;
+        }
+        const rolled = crypto.randomInt(1, 7);
+        const res = applyLudoDiceRoll(g, rolled);
+        room.ludoGame = res.nextState;
+        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: room.ludoGame });
+        return;
+      }
+
+      if (type === "ludo_move") {
+        const g = room.ludoGame;
+        if (!g || g.phase !== "playing" || !g.hasRolled) return;
+        const turnPlayer = g.players[g.turnIndex];
+        if (!turnPlayer || turnPlayer.partyId !== actor.partyId) return;
+        const tokenIndex = Number(msg.tokenIndex);
+        const res = applyLudoTokenMove(g, tokenIndex);
+        if (!res.ok) return;
+        room.ludoGame = res.nextState;
+        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: room.ludoGame });
+        if (res.nextState.phase === "finished" && res.nextState.winnerName) {
+          appendRoomMessage(room, {
+            id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "system",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: actorLevel,
+            senderCountry: actor.country,
+            text: `🏆 ${res.nextState.winnerName} won the Room Ludo Match!`,
+            createdAtIso: new Date().toISOString(),
+          });
+        }
+        return;
+      }
+
+      if (type === "ludo_reset") {
+        const closeTable = Boolean(msg.close);
+        if (closeTable && isHost) {
+          room.ludoGame = null;
+          broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: null });
+          return;
+        }
+        if (!room.ludoGame) return;
+        const g = room.ludoGame;
+        g.phase = "lobby";
+        g.turnIndex = 0;
+        g.diceValue = null;
+        g.hasRolled = false;
+        g.consecutiveSixes = 0;
+        g.winnerPartyId = null;
+        g.winnerName = null;
+        for (const p of g.players) {
+          p.tokens = [-1, -1, -1, -1];
+          p.finishedCount = 0;
+        }
+        g.lastEvent = `${actor.name} reset the Ludo table for a fresh match!`;
+        g.updatedAtMs = Date.now();
+        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
         return;
       }
 

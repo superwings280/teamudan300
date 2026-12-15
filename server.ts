@@ -15,7 +15,9 @@ import {
   calculateAgeFromDob,
   calculatePartyLevel,
   getXpThresholdForLevel,
+  isOfficialPlatformId,
   isTimeRestrictionActive,
+  resolvePlatformAdminIds,
 } from "./src/lib/partyEngine.ts";
 import type {
   PartyDirectMessage,
@@ -1035,6 +1037,17 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
   out.PARTY_CLOSED_ROOMS =
     Object.keys(closedRoomsMap).length > 0 ? JSON.stringify(closedRoomsMap) : "";
 
+  const platAdmins = resolvePlatformAdminIds(party.platformAdminPartyIds);
+  out.PARTY_PLATFORM_ADMINS = JSON.stringify(platAdmins);
+
+  const roomAdminsMap: Record<string, string[]> = {};
+  for (const rm of party.rooms || []) {
+    if (Array.isArray(rm.roomAdmins) && rm.roomAdmins.length > 0) {
+      roomAdminsMap[rm.roomId] = rm.roomAdmins;
+    }
+  }
+  writeChunkedSetting(out, "PARTY_ROOM_ADMINS_CHUNK", JSON.stringify(roomAdminsMap));
+
   return out;
 }
 
@@ -1516,6 +1529,48 @@ function applyPulledSheetState(
     }
   } catch {
     // Ignore malformed closed room timestamps
+  }
+
+  // Hydrate persistent Platform Admins list (Official TP-501001 + Portal Admin Portal additions)
+  const pulledPlatformAdminsRaw = String(pulledSettingsObj.PARTY_PLATFORM_ADMINS || "").trim().replace(/^'+/, "");
+  if (pulledPlatformAdminsRaw.startsWith("[")) {
+    try {
+      const parsedPlatAdmins = JSON.parse(pulledPlatformAdminsRaw) as unknown[];
+      if (Array.isArray(parsedPlatAdmins)) {
+        const partyData = getPartySlice(db);
+        const normalizedLocal = JSON.stringify(resolvePlatformAdminIds(partyData.platformAdminPartyIds));
+        const normalizedPulled = JSON.stringify(
+          resolvePlatformAdminIds(parsedPlatAdmins.map((x) => String(x || "")))
+        );
+        const baselinePlat = snap.settings.PARTY_PLATFORM_ADMINS;
+        const localUnpushed = baselinePlat !== undefined && normalizedLocal !== baselinePlat;
+        const changedInSheet =
+          isInitialSheetHydration || baselinePlat === undefined || normalizedPulled !== baselinePlat;
+        if (!localUnpushed && changedInSheet && normalizedPulled !== normalizedLocal) {
+          partyData.platformAdminPartyIds = resolvePlatformAdminIds(
+            parsedPlatAdmins.map((x) => String(x || ""))
+          );
+          changes++;
+        }
+      }
+    } catch {
+      // Ignore malformed platform admins JSON
+    }
+  }
+
+  const roomAdminsBackupMap: Record<string, string[]> = {};
+  const roomAdminsChunkRaw = readChunkedSetting(pulledSettingsObj, "PARTY_ROOM_ADMINS_CHUNK");
+  if (roomAdminsChunkRaw && roomAdminsChunkRaw.startsWith("{")) {
+    try {
+      const parsedRoomAdmins = JSON.parse(roomAdminsChunkRaw) as Record<string, unknown>;
+      for (const [rid, list] of Object.entries(parsedRoomAdmins)) {
+        if (rid && Array.isArray(list)) {
+          roomAdminsBackupMap[rid] = list.map((x) => String(x || "").trim()).filter(Boolean);
+        }
+      }
+    } catch {
+      // Ignore malformed room admins chunk
+    }
   }
 
   // 2. NocPolicy tiers edited in Sheet (only apply if changed vs last-synced snapshot and not dirty locally)
@@ -2985,6 +3040,10 @@ function applyPulledSheetState(
     );
     const deletedPartyKeys = new Set<string>();
     for (const u of partyData.users) {
+      if (isOfficialPlatformId(u.partyId)) {
+        u.sheetSynced = false;
+        continue;
+      }
       const k = normalizePoppoIdKey(u.partyId);
       if (!pulledPartyKeys.has(k) && !isTombstoned(snap, "partyUsers", k)) {
         if (snap.initialized && previouslySyncedPartyKeys.has(k) && u.sheetSynced !== false) {
@@ -3036,6 +3095,10 @@ function applyPulledSheetState(
           ? (rawRoom.mutedUsers as Record<string, PartyRoomMuteRecord>)
           : {};
 
+      const backedUpAdmins = Array.isArray(rawRoom.roomAdmins)
+        ? (rawRoom.roomAdmins as unknown[]).map((x) => String(x || "").trim()).filter(Boolean)
+        : roomAdminsBackupMap[roomId] || [];
+
       const sheetCreatedIso = String(rawRoom.createdAtIso || "").trim();
       const sheetCreatedTs = Date.parse(sheetCreatedIso);
       const existing = partyData.rooms.find((r) => r.roomId === roomId);
@@ -3050,6 +3113,7 @@ function applyPulledSheetState(
           isLocked: Boolean(rawRoom.isLocked),
           theme: sheetTheme,
           seatLocks: [],
+          roomAdmins: backedUpAdmins,
           mutedUsers: sheetMutes,
           createdAtIso: sheetCreatedIso || nowIso,
           isActive: sheetActive,
@@ -3062,6 +3126,14 @@ function applyPulledSheetState(
 
       const base = roomBaselines[roomId];
       let rmChanged = false;
+      if (
+        existing.sheetSynced !== false &&
+        (!Array.isArray(existing.roomAdmins) || existing.roomAdmins.length === 0) &&
+        backedUpAdmins.length > 0
+      ) {
+        existing.roomAdmins = backedUpAdmins;
+        rmChanged = true;
+      }
       let localCreatedTs = Date.parse(existing.createdAtIso || "");
       const hasPendingLocalRoomPush = existing.sheetSynced === false;
       const sheetCreatedNewerThanLocal =

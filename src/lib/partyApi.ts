@@ -684,3 +684,138 @@ export async function adminClosePartyRoom(
     adminToken
   );
 }
+
+export async function adminUpdatePlatformAdmins(
+  adminToken: string,
+  payload: { partyId: string; action: "add" | "remove" }
+): Promise<{
+  success: boolean;
+  platformAdminPartyIds: string[];
+  message: string;
+  adminData: AdminDashboardData;
+}> {
+  return partyRequest(
+    "/api/admin/party/platform-admins",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
+/* ==================== IN-APP OFFICIAL / PLATFORM ADMIN CONSOLE API ==================== */
+
+export async function platformAdminFetchOverview(partyToken?: string): Promise<{
+  success: boolean;
+  platformAdminPartyIds: string[];
+  users: PartyUserProfile[];
+  activeRooms: PartyRoomSummary[];
+  reports: PartyReportRecord[];
+  systemMessages: PartySystemMessage[];
+}> {
+  return partyRequest("/api/party/platform-admin/overview", { method: "GET" }, partyToken);
+}
+
+export async function platformAdminBanUser(
+  payload: {
+    partyId: string;
+    duration: string;
+    customHours?: number;
+    customDays?: number;
+    reason?: string;
+  },
+  partyToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/user/ban",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminMicBanUser(
+  payload: {
+    partyId: string;
+    duration: string;
+    customHours?: number;
+    customDays?: number;
+    reason?: string;
+  },
+  partyToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/user/mic-ban",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminMuteUser(
+  payload: {
+    partyId: string;
+    duration: string;
+    customHours?: number;
+    customDays?: number;
+    reason?: string;
+  },
+  partyToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/user/mute",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminCloseRoom(
+  payload: { roomId: string; reason?: string },
+  partyToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/room/close",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminSendSystemMessage(
+  payload: { title?: string; message: string; priority?: "normal" | "important" | "urgent" },
+  partyToken?: string
+): Promise<{ success: boolean; message: string; systemMessage: PartySystemMessage }> {
+  return partyRequest(
+    "/api/party/platform-admin/system-message",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminActOnReport(
+  payload: {
+    reportId: string;
+    actionType: PartyReportPenaltyType | "dismiss";
+    duration?: string;
+    customHours?: number;
+    customDays?: number;
+    reason?: string;
+  },
+  partyToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/report/action",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminUpdatePlatformAdmins(
+  payload: { partyId: string; action: "add" | "remove" },
+  partyToken?: string
+): Promise<{ success: boolean; platformAdminPartyIds: string[]; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/admins",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+

@@ -20,6 +20,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserPlus,
   Users,
 } from "lucide-react";
 import appsScriptRaw from "../../google-apps-script/Code.gs?raw";
@@ -34,13 +35,18 @@ import {
   adminMicBanPartyUser,
   adminMutePartyUser,
   adminUpdatePartyUserCountry,
+  adminUpdatePlatformAdmins,
 } from "../lib/partyApi";
 import {
+  OFFICIAL_PLATFORM_ADMIN_ID,
   PARTY_COUNTRIES,
   calculateAgeFromDob,
   formatRemainingRestriction,
   getCountryMeta,
+  isOfficialPlatformId,
   isTimeRestrictionActive,
+  normalizePartyIdInput,
+  resolvePlatformAdminIds,
 } from "../lib/partyEngine";
 import type {
   PartyDatabaseSlice,
@@ -121,8 +127,15 @@ export function AdminPartyManagerTab({
   );
   const [reportActionDrafts, setReportActionDrafts] = useState<Record<string, ReportActionDraft>>({});
 
+  // Platform Admins management
+  const [newPlatformAdminId, setNewPlatformAdminId] = useState("");
+
   const systemMessages = partyData.systemMessages || [];
   const reports = partyData.reports || [];
+  const platformAdminIds = useMemo(
+    () => resolvePlatformAdminIds(partyData.platformAdminPartyIds),
+    [partyData.platformAdminPartyIds]
+  );
 
   const filteredReports = useMemo(() => {
     if (reportFilter === "all") return reports;
@@ -376,6 +389,25 @@ export function AdminPartyManagerTab({
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to close room");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handlePlatformAdminToggle = async (rawPartyId: string, action: "add" | "remove") => {
+    const clean = normalizePartyIdInput(rawPartyId);
+    if (!clean) {
+      onToast("Enter a valid Team Party ID (e.g. 501002 or TP-501002).");
+      return;
+    }
+    setBusyId(`platadmin:${clean}`);
+    try {
+      const res = await adminUpdatePlatformAdmins(token, { partyId: clean, action });
+      if (action === "add") setNewPlatformAdminId("");
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
+      onToast(res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to update Platform Admins");
     } finally {
       setBusyId("");
     }
@@ -948,6 +980,108 @@ export function AdminPartyManagerTab({
         )}
       </div>
 
+      {/* Official Platform ID (TP-501001) & Dynamic Platform Admins List */}
+      <div className="rounded-2xl border border-[#D4A85B]/70 bg-gradient-to-br from-[#FFFDF7] to-[#FAF0DA] p-5 dark:border-amber-400/25 dark:from-[#1F1B24] dark:to-[#16131D]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display flex items-center gap-2 text-base font-extrabold text-stone-950 dark:text-white">
+              <Crown className="h-4 w-4 text-amber-600 dark:text-amber-300" />
+              <span>Official ID ({OFFICIAL_PLATFORM_ADMIN_ID}) &amp; Platform Admins</span>
+            </h3>
+            <p className="mt-0.5 text-xs text-stone-600 dark:text-stone-400">
+              {OFFICIAL_PLATFORM_ADMIN_ID} is the permanent built-in Official Platform Admin with full in-app moderation, room control, broadcast &amp; protected profile card powers. Add extra Party IDs below to grant them Platform Admin powers.
+            </p>
+          </div>
+          <span className="font-mono-tabular rounded-lg border border-amber-400/45 bg-amber-100/80 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
+            {platformAdminIds.length} Platform Admin{platformAdminIds.length === 1 ? "" : "s"}
+          </span>
+        </div>
+
+        <div className="mt-3.5 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={newPlatformAdminId}
+            onChange={(e) => setNewPlatformAdminId(e.target.value)}
+            placeholder="Enter Party ID to make Platform Admin (e.g. 501002 or TP-501002)..."
+            className="min-w-[230px] flex-1 rounded-xl border border-[#D9C7AD] bg-white px-3 py-2 text-xs font-semibold text-stone-900 placeholder:text-stone-400 focus:border-amber-600 focus:outline-none dark:border-white/15 dark:bg-[#141219] dark:text-white"
+          />
+          <button
+            type="button"
+            disabled={busyId.startsWith("platadmin:") || !newPlatformAdminId.trim()}
+            onClick={() => void handlePlatformAdminToggle(newPlatformAdminId, "add")}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#8E1E3B] to-[#C8923E] px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            <span>Add Platform Admin</span>
+          </button>
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {platformAdminIds.map((pid) => {
+            const matchedUser = (partyData.users || []).find(
+              (u) => normalizePartyIdInput(u.partyId) === pid
+            );
+            const isOfficial = isOfficialPlatformId(pid);
+            return (
+              <div
+                key={pid}
+                className={`flex items-center justify-between gap-2.5 rounded-xl border p-3 ${
+                  isOfficial
+                    ? "border-amber-400/70 bg-amber-50/90 dark:border-amber-400/35 dark:bg-amber-500/10"
+                    : "border-[#E5D7C6] bg-white dark:border-white/10 dark:bg-[#141219]"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <PartyAvatar
+                    dp={matchedUser?.dp || "avatar:champagne-crown"}
+                    name={matchedUser?.name || pid}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 truncate text-xs font-extrabold text-stone-950 dark:text-white">
+                      <span className="truncate">
+                        {matchedUser?.name || (isOfficial ? "TEAM PARTY Official" : pid)}
+                      </span>
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono-tabular text-[11px] font-bold text-[#9F1239] dark:text-amber-300">
+                        {pid}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                          isOfficial
+                            ? "bg-amber-500 text-stone-950"
+                            : "bg-indigo-600 text-white"
+                        }`}
+                      >
+                        {isOfficial ? "Official Built-In" : "Platform Admin"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {!isOfficial ? (
+                  <button
+                    type="button"
+                    disabled={busyId === `platadmin:${pid}`}
+                    onClick={() => void handlePlatformAdminToggle(pid, "remove")}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Remove</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/50 bg-white/80 px-2 py-1 text-[10px] font-extrabold text-amber-800 dark:bg-black/30 dark:text-amber-200">
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>Locked</span>
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Active Live Party Rooms Monitor */}
       <div className="rounded-2xl border border-[#E5D7C6] bg-white/95 p-5 dark:border-white/10 dark:bg-[#1D1A22]">
         <div className="flex items-center justify-between gap-2">
@@ -1037,10 +1171,17 @@ export function AdminPartyManagerTab({
               const micCustom = getCustomDraft(micCustomDrafts, user.partyId);
               const muteCustom = getCustomDraft(muteCustomDrafts, user.partyId);
 
+              const isOfficial = isOfficialPlatformId(user.partyId);
+              const isPlatAdmin = isOfficial || platformAdminIds.includes(normalizePartyIdInput(user.partyId));
+
               return (
                 <div
                   key={user.partyId}
-                  className="rounded-xl border border-[#E5D7C6] bg-[#FCF9F4] p-4 dark:border-white/10 dark:bg-[#141219]"
+                  className={`rounded-xl border p-4 ${
+                    isOfficial
+                      ? "border-amber-400/75 bg-gradient-to-br from-[#FFFDF7] to-[#FAF1DC] dark:border-amber-400/35 dark:bg-[#1A161F]"
+                      : "border-[#E5D7C6] bg-[#FCF9F4] dark:border-white/10 dark:bg-[#141219]"
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -1054,6 +1195,17 @@ export function AdminPartyManagerTab({
                           <span className="font-mono-tabular text-xs font-bold text-[#9F1239] dark:text-rose-300">
                             {user.partyId}
                           </span>
+                          {isOfficial ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-amber-500 to-yellow-400 px-2 py-0.5 text-[10px] font-extrabold text-stone-950">
+                              <Crown className="h-3 w-3" />
+                              <span>Official Admin · 501001</span>
+                            </span>
+                          ) : isPlatAdmin ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              <ShieldCheck className="h-3 w-3" />
+                              <span>Platform Admin</span>
+                            </span>
+                          ) : null}
                         </div>
                         <p className="mt-0.5 text-[11px] text-stone-500">
                           {user.email || "Google Verified"} · {user.gender}
@@ -1086,8 +1238,28 @@ export function AdminPartyManagerTab({
                       </div>
                     </div>
 
-                    {/* Admin-Only Country Changer */}
-                    <div className="flex items-center gap-2">
+                    {/* Admin-Only Country Changer + Platform Admin Role Toggle */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isOfficial && (
+                        <button
+                          type="button"
+                          disabled={busyId === `platadmin:${normalizePartyIdInput(user.partyId)}`}
+                          onClick={() =>
+                            void handlePlatformAdminToggle(
+                              user.partyId,
+                              isPlatAdmin ? "remove" : "add"
+                            )
+                          }
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                            isPlatAdmin
+                              ? "border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200"
+                              : "border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200"
+                          }`}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <span>{isPlatAdmin ? "Remove Admin" : "Make Admin"}</span>
+                        </button>
+                      )}
                       <Globe className="h-3.5 w-3.5 text-stone-400" />
                       <select
                         value={selectedCountry}
@@ -1116,7 +1288,15 @@ export function AdminPartyManagerTab({
                     </div>
                   </div>
 
-                  {/* 3-Column Moderation Controls: Account Suspend | Global Mic Ban | Global Comment Ban */}
+                  {/* 3-Column Moderation Controls (Protected for Official ID 501001) */}
+                  {isOfficial ? (
+                    <div className="mt-3.5 flex items-center gap-2 rounded-xl border border-amber-300/70 bg-amber-50/70 px-3.5 py-2.5 text-xs font-bold text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                      <span>
+                        Official Built-In Platform Admin ({OFFICIAL_PLATFORM_ADMIN_ID}) is permanently protected from Account Suspension, Mic Ban, and Comment Ban.
+                      </span>
+                    </div>
+                  ) : (
                   <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-[#EAE0D2] pt-3 dark:border-white/8 lg:grid-cols-3">
                     {/* 1. Account Suspension */}
                     <div className="space-y-2 rounded-xl border border-rose-200/70 bg-white/80 p-3 dark:border-rose-500/20 dark:bg-[#1D1A22]">
@@ -1480,6 +1660,7 @@ export function AdminPartyManagerTab({
                       )}
                     </div>
                   </div>
+                  )}
                 </div>
               );
             })}

@@ -13,6 +13,7 @@ import {
   Copy,
   Copyright,
   Crown,
+  Dices,
   Edit3,
   ExternalLink,
   FileText,
@@ -132,7 +133,9 @@ import {
   getDailyShareUsage,
   getPartyEntryBadge,
   getPartyProfileFrame,
+  isOfficialPlatformId,
   isTimeRestrictionActive,
+  normalizePartyIdInput,
 } from "../lib/partyEngine";
 import type {
   PartyChatMessage,
@@ -156,7 +159,9 @@ import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
 import { PartyLevelRulesModal } from "./PartyLevelRulesModal";
 import { PartyLobbySlideBanner } from "./PartyLobbySlideBanner";
+import { PartyLudoGameModal } from "./PartyLudoGameModal";
 import { PartyMusicDeckModal } from "./PartyMusicDeckModal";
+import { PartyPlatformAdminConsoleModal } from "./PartyPlatformAdminConsoleModal";
 import { PartyPmModal } from "./PartyPmModal";
 import {
   PartyReactionGraphic,
@@ -461,6 +466,14 @@ export function LivePartyRoomView({
   const [showViewersModal, setShowViewersModal] = useState(false);
   const [showLevelRulesModal, setShowLevelRulesModal] = useState(false);
   const [showMusicDeckModal, setShowMusicDeckModal] = useState(false);
+  const [showRoomAdminsModal, setShowRoomAdminsModal] = useState(false);
+  const [newRoomAdminIdInput, setNewRoomAdminIdInput] = useState("");
+  const [roomAdminProfileCache, setRoomAdminProfileCache] = useState<
+    Record<string, PartyPublicUserCard>
+  >({});
+  const [showLudoModal, setShowLudoModal] = useState(false);
+  const [ludoDefaultMode, setLudoDefaultMode] = useState<"solo" | "room">("solo");
+  const [showPlatformAdminModal, setShowPlatformAdminModal] = useState(false);
   const [baggageOpen, setBaggageOpen] = useState(false);
   const [baggageCategory, setBaggageCategory] = useState<"frames" | "badges">("frames");
   const [legalModalTab, setLegalModalTab] = useState<LegalTabId | null>(null);
@@ -1065,6 +1078,17 @@ export function LivePartyRoomView({
           return;
         }
 
+        if (type === "ludo_state") {
+          const nextLudo = (msg.ludoGame ?? null) as PartyRoomSnapshot["ludoGame"];
+          const targetRoomId = msg.roomId ? String(msg.roomId) : "";
+          setActiveRoom((prev) => {
+            if (!prev) return prev;
+            if (targetRoomId && prev.roomId !== targetRoomId) return prev;
+            return { ...prev, ludoGame: nextLudo };
+          });
+          return;
+        }
+
         if (type === "chat_message") {
           const chatMsg = msg.message as PartyChatMessage;
           if (!chatMsg) return;
@@ -1431,6 +1455,8 @@ export function LivePartyRoomView({
           setShowRoomMenu(false);
           setShowInviteModal(false);
           setShowRoomStyleModal(false);
+          setShowRoomAdminsModal(false);
+          setShowLudoModal(false);
           setShowViewersModal(false);
           onToastRef.current(String(msg.reason || "Party Room closed."));
           void loadLobbyStateRef.current();
@@ -1443,6 +1469,9 @@ export function LivePartyRoomView({
           setSeatReactions({});
           setActiveRoom(null);
           setShowRoomMenu(false);
+          setShowRoomAdminsModal(false);
+          setShowLudoModal(false);
+          setShowPlatformAdminModal(false);
           onToastRef.current(String(msg.reason || "Your account has been suspended."));
           void loadLobbyStateRef.current();
           return;
@@ -1707,6 +1736,9 @@ export function LivePartyRoomView({
   const handleLogout = async () => {
     manualLogoutRef.current = true;
     setInRoomSlotMode("closed");
+    setShowRoomAdminsModal(false);
+    setShowLudoModal(false);
+    setShowPlatformAdminModal(false);
     setSeatReactions({});
     if (activeRoom) {
       sendWsMessage({ type: "leave_room", roomId: activeRoom.roomId });
@@ -1875,6 +1907,8 @@ export function LivePartyRoomView({
     setShowInviteModal(false);
     setHostSeatMenuTarget(null);
     setShowRoomStyleModal(false);
+    setShowRoomAdminsModal(false);
+    setShowLudoModal(false);
     setShowReactionsPopover(false);
     setShowViewersModal(false);
     setInspectedUser(null);
@@ -1903,6 +1937,8 @@ export function LivePartyRoomView({
       setShowInviteModal(false);
       setHostSeatMenuTarget(null);
       setShowRoomStyleModal(false);
+      setShowRoomAdminsModal(false);
+      setShowLudoModal(false);
       setShowViewersModal(false);
       setInspectedUser(null);
       setInspectedSeat(null);
@@ -2208,9 +2244,11 @@ export function LivePartyRoomView({
           if (fsMatches[0]) {
             setInspectedUser(fsMatches[0]);
             setInspectedSeat(seat || null);
+            return;
           }
+          onToast(`Could not load profile card for ${partyId}`);
         } catch {
-          // Keep closed if neither server nor Firestore has the card
+          onToast(`Could not load profile card for ${partyId}`);
         }
       }
     }
@@ -2340,7 +2378,15 @@ export function LivePartyRoomView({
     activeRoom &&
       profile &&
       !amIHost &&
-      (activeRoom.roomAdmins || []).includes(profile.partyId)
+      (activeRoom.roomAdmins || []).some(
+        (id) => id.toLowerCase() === profile.partyId.toLowerCase()
+      )
+  );
+  const amIOfficialAdmin = Boolean(
+    profile && (profile.isOfficialAdmin || isOfficialPlatformId(profile.partyId))
+  );
+  const amIPlatformAdmin = Boolean(
+    profile && (amIOfficialAdmin || profile.isPlatformAdmin)
   );
   const allSeatsLocked = Boolean(
     activeRoom && activeRoom.seats.slice(1, 9).every((s) => s.isLocked)
@@ -2501,6 +2547,41 @@ export function LivePartyRoomView({
     },
     [activeRoom, amIHost, sendWsMessage]
   );
+
+  // Hydrate saved Room Admin profiles (including offline admins) whenever the modal opens
+  useEffect(() => {
+    if (!showRoomAdminsModal || !activeRoom) return;
+    const adminIds = activeRoom.roomAdmins || [];
+    if (adminIds.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      adminIds.map(async (pid) => {
+        const lower = pid.toLowerCase();
+        const inRoom =
+          activeRoom.viewers.find((v) => v.partyId.toLowerCase() === lower) ||
+          activeRoom.seats.find((s) => s.occupant?.partyId.toLowerCase() === lower)?.occupant;
+        if (inRoom) return [lower, inRoom] as const;
+        try {
+          const res = await fetchPartyUserCard(pid, tokenRef.current || undefined);
+          return [lower, res.user] as const;
+        } catch {
+          return null;
+        }
+      })
+    ).then((pairs) => {
+      if (cancelled) return;
+      const next: Record<string, PartyPublicUserCard> = {};
+      for (const pair of pairs) {
+        if (pair) next[pair[0]] = pair[1];
+      }
+      if (Object.keys(next).length > 0) {
+        setRoomAdminProfileCache((prev) => ({ ...prev, ...next }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoom, showRoomAdminsModal]);
 
   const handleKickFromRoom = useCallback(
     (targetPartyId: string) => {
@@ -2936,7 +3017,14 @@ export function LivePartyRoomView({
     const occ = seat.occupant;
     const isMe = Boolean(occ && profile && occ.partyId === profile.partyId);
     const isOccAdmin = Boolean(
-      occ && activeRoom && (activeRoom.roomAdmins || []).includes(occ.partyId)
+      occ &&
+        activeRoom &&
+        (activeRoom.roomAdmins || []).some(
+          (id) => id.toLowerCase() === occ.partyId.toLowerCase()
+        )
+    );
+    const isOccOfficial = Boolean(
+      occ && (occ.isOfficialAdmin || isOfficialPlatformId(occ.partyId))
     );
     const effectivelyMuted = seat.isSelfMuted || seat.isMutedByHost;
     const isVoiceActive = Boolean(
@@ -3103,6 +3191,16 @@ export function LivePartyRoomView({
               </span>
             )}
 
+            {/* Official 501001 Crown Dot */}
+            {occ && isOccOfficial && (
+              <span
+                className="absolute -top-0.5 -left-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#FEF08A] bg-gradient-to-br from-[#FDE047] to-[#D97706] text-[#1E0B0E] shadow-sm"
+                title="Official Platform Admin (501001)"
+              >
+                <Crown className="h-2.5 w-2.5" />
+              </span>
+            )}
+
             {/* Mic Status Dot — blinks emerald ONLY when voice sound is detected */}
             {occ && (
               <span
@@ -3132,21 +3230,35 @@ export function LivePartyRoomView({
             )}
           </div>
 
-          {/* Seat Name & Compact Level */}
+          {/* Seat Name (with Room Admin / Official Logo) & Compact Level */}
           <div
             className={`mt-0.5 flex flex-col items-center text-center ${
-              compact ? "max-w-[68px] sm:max-w-[82px]" : "max-w-[82px] sm:max-w-[96px]"
+              compact ? "max-w-[72px] sm:max-w-[86px]" : "max-w-[86px] sm:max-w-[100px]"
             }`}
           >
-            <p className="w-full truncate text-[10px] sm:text-[11px] font-extrabold text-[#FFFDF7] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-              {occ
-                ? occ.name
-                : isHostThrone
-                  ? "Host Throne"
-                  : seat.isLocked
-                    ? `🔒 #${seat.seatIndex}`
-                    : `Seat ${seat.seatIndex}`}
-            </p>
+            <div className="flex w-full items-center justify-center gap-0.5">
+              {occ && isOccOfficial && (
+                <Crown
+                  className="h-3 w-3 shrink-0 text-[#FDE047]"
+                  aria-label="Official 501001"
+                />
+              )}
+              {occ && isOccAdmin && (
+                <ShieldCheck
+                  className="h-3 w-3 shrink-0 text-cyan-300 drop-shadow"
+                  aria-label="Room Admin"
+                />
+              )}
+              <p className="truncate text-[10px] sm:text-[11px] font-extrabold text-[#FFFDF7] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                {occ
+                  ? occ.name
+                  : isHostThrone
+                    ? "Host Throne"
+                    : seat.isLocked
+                      ? `🔒 #${seat.seatIndex}`
+                      : `Seat ${seat.seatIndex}`}
+              </p>
+            </div>
             {occ && (
               <div className="mt-0.5 flex items-center gap-0.5">
                 <PartyLevelBadge level={occ.level} size="xs" />
@@ -3205,18 +3317,7 @@ export function LivePartyRoomView({
                   <h1 className="font-display truncate text-sm font-extrabold text-white sm:text-base">
                     {activeRoom.title}
                   </h1>
-                  <span className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-md bg-rose-600/85 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
-                    {formatElapsedClock(roomLiveElapsedSec)}
-                  </span>
                 </div>
-                {!isSplitSlot && (
-                  <p className="font-mono-tabular truncate text-[10px] font-medium text-amber-100/80 sm:text-[11px]">
-                    Live {formatWatchDuration(profile.liveMinutesTotal || 0)} · ID{" "}
-                    {activeRoom.roomId} · {activeRoom.hostName} ·{" "}
-                    {getCountryMeta(activeRoom.hostCountry).flag}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -3494,8 +3595,53 @@ export function LivePartyRoomView({
                                 <Palette className="h-4 w-4 text-fuchsia-300" />
                                 <span>Theme &amp; Stage Map</span>
                               </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowRoomMenu(false);
+                                  setShowRoomAdminsModal(true);
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-cyan-200 hover:bg-white/10"
+                              >
+                                <span className="flex items-center gap-2.5">
+                                  <ShieldCheck className="h-4 w-4 text-cyan-300" />
+                                  <span>Saved Room Admins</span>
+                                </span>
+                                <span className="font-mono-tabular rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-cyan-200">
+                                  {(activeRoom.roomAdmins || []).length}
+                                </span>
+                              </button>
                             </>
                           )}
+
+                          {amIPlatformAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowRoomMenu(false);
+                                setShowPlatformAdminModal(true);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl border border-[#FDE047]/40 bg-amber-950/50 px-3 py-2 text-left text-xs font-extrabold text-[#FDE047] hover:bg-amber-900/60"
+                            >
+                              <Crown className="h-4 w-4" />
+                              <span>Platform Admin Powers</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRoomMenu(false);
+                              unlockRoomAudio();
+                              setLudoDefaultMode("room");
+                              setShowLudoModal(true);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl bg-gradient-to-r from-emerald-900/75 to-amber-800/55 px-3 py-2 text-left text-xs font-extrabold text-emerald-100 hover:brightness-110"
+                          >
+                            <Dices className="h-4 w-4 text-[#FDE047]" />
+                            <span>Play Royal Ludo (Fun)</span>
+                          </button>
 
                           <button
                             type="button"
@@ -3680,6 +3826,15 @@ export function LivePartyRoomView({
                     <Palette className="h-3 w-3 text-[#FDE047]" />
                     <span>Theme &amp; Map</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowRoomAdminsModal(true)}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-950/60 px-2.5 text-[10px] font-extrabold text-cyan-200 hover:bg-cyan-900/70"
+                  >
+                    <ShieldCheck className="h-3 w-3 text-cyan-300" />
+                    <span>Admins ({(activeRoom.roomAdmins || []).length})</span>
+                  </button>
                 </div>
               )}
 
@@ -3757,13 +3912,65 @@ export function LivePartyRoomView({
               {/* STAGE MAP RENDERER: Split Upper Stage OR 4 Full Stage Maps */}
               {isSplitSlot ? (
                 <div className="flex w-full max-w-xl flex-col items-center justify-center gap-1">
-                  {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true, true)}
+                  <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 px-1">
+                    <div className="flex justify-end">
+                      <div className="rounded-lg border border-[#E2B257]/30 bg-black/50 px-2 py-1 text-right backdrop-blur-sm">
+                        <p className="truncate text-[9px] font-extrabold text-[#FDE68A]">
+                          {getCountryMeta(activeRoom.hostCountry).flag} {activeRoom.hostName.split(" ")[0]}
+                        </p>
+                        <p className="font-mono-tabular text-[8.5px] font-bold text-amber-100/80">
+                          ID {activeRoom.roomId}
+                        </p>
+                      </div>
+                    </div>
+                    {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true, true)}
+                    <div className="flex justify-start">
+                      <div className="rounded-lg border border-[#E2B257]/30 bg-black/50 px-2 py-1 backdrop-blur-sm">
+                        <span className="font-mono-tabular inline-flex items-center gap-1 text-[10px] font-black text-white">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                          {formatElapsedClock(roomLiveElapsedSec)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                   <div className="grid w-full grid-cols-4 place-items-center gap-1.5 px-1">
                     {activeRoom.seats.slice(1, 5).map((seat) => renderCrownSeat(seat, false, true))}
                   </div>
                 </div>
               ) : activeRoomMap === "heart-stage" ? (
                 <div className="relative mx-auto my-1 h-[304px] w-[332px] shrink-0 sm:h-[364px] sm:w-[420px]">
+                  {/* Left Flanking Host & Room ID Telemetry */}
+                  <div className="absolute top-0 left-0 z-20 rounded-xl border border-[#E2B257]/30 bg-black/50 px-2 py-1 text-left backdrop-blur-sm">
+                    <p className="max-w-[92px] truncate text-[9.5px] font-extrabold text-[#FDE68A]">
+                      {getCountryMeta(activeRoom.hostCountry).flag} {activeRoom.hostName.split(" ")[0]}
+                    </p>
+                    <p className="font-mono-tabular text-[8.5px] font-bold text-amber-100/80">
+                      ID {activeRoom.roomId} · {formatWatchDuration(profile.liveMinutesTotal || 0)}
+                    </p>
+                  </div>
+
+                  {/* Right Flanking Live Timer & Room Admins */}
+                  <div className="absolute top-0 right-0 z-20 flex flex-col items-end rounded-xl border border-[#E2B257]/30 bg-black/50 px-2 py-1 text-right backdrop-blur-sm">
+                    <span className="font-mono-tabular inline-flex items-center gap-1 text-[10px] font-black text-white">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      {formatElapsedClock(roomLiveElapsedSec)}
+                    </span>
+                    {amIHost ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowRoomAdminsModal(true)}
+                        className="inline-flex items-center gap-0.5 text-[8.5px] font-extrabold text-cyan-200 hover:text-white"
+                      >
+                        <ShieldCheck className="h-2.5 w-2.5 text-cyan-300" />
+                        <span>Admins ({(activeRoom.roomAdmins || []).length})</span>
+                      </button>
+                    ) : (
+                      <span className="font-mono-tabular text-[8.5px] font-bold text-amber-100/75">
+                        Watch {formatWatchDuration(profile.watchMinutesTotal || 0)}
+                      </span>
+                    )}
+                  </div>
+
                   {/* Glowing ❤️ Heart Romance Contour */}
                   <svg
                     viewBox="0 0 100 94"
@@ -3823,6 +4030,38 @@ export function LivePartyRoomView({
                 </div>
               ) : activeRoomMap === "imperial-circle" ? (
                 <div className="relative mx-auto my-1 h-[278px] w-[312px] shrink-0 sm:h-[348px] sm:w-[400px]">
+                  {/* Left Flanking Host & Room ID Telemetry */}
+                  <div className="absolute top-0 left-0 z-20 rounded-xl border border-[#E2B257]/30 bg-black/50 px-2 py-1 text-left backdrop-blur-sm">
+                    <p className="max-w-[88px] truncate text-[9.5px] font-extrabold text-[#FDE68A]">
+                      {getCountryMeta(activeRoom.hostCountry).flag} {activeRoom.hostName.split(" ")[0]}
+                    </p>
+                    <p className="font-mono-tabular text-[8.5px] font-bold text-amber-100/80">
+                      ID {activeRoom.roomId} · {formatWatchDuration(profile.liveMinutesTotal || 0)}
+                    </p>
+                  </div>
+
+                  {/* Right Flanking Live Timer & Room Admins */}
+                  <div className="absolute top-0 right-0 z-20 flex flex-col items-end rounded-xl border border-[#E2B257]/30 bg-black/50 px-2 py-1 text-right backdrop-blur-sm">
+                    <span className="font-mono-tabular inline-flex items-center gap-1 text-[10px] font-black text-white">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      {formatElapsedClock(roomLiveElapsedSec)}
+                    </span>
+                    {amIHost ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowRoomAdminsModal(true)}
+                        className="inline-flex items-center gap-0.5 text-[8.5px] font-extrabold text-cyan-200 hover:text-white"
+                      >
+                        <ShieldCheck className="h-2.5 w-2.5 text-cyan-300" />
+                        <span>Admins ({(activeRoom.roomAdmins || []).length})</span>
+                      </button>
+                    ) : (
+                      <span className="font-mono-tabular text-[8.5px] font-bold text-amber-100/75">
+                        Watch {formatWatchDuration(profile.watchMinutesTotal || 0)}
+                      </span>
+                    )}
+                  </div>
+
                   {/* Glowing Royal Orbit Ring */}
                   <div
                     aria-hidden="true"
@@ -3852,8 +4091,42 @@ export function LivePartyRoomView({
                 </div>
               ) : activeRoomMap === "pk-duel" ? (
                 <div className="flex w-full max-w-xl flex-col items-center">
-                  {/* Host Royal Throne (Seat 0) */}
-                  {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true)}
+                  {/* Host Royal Throne with Left & Right Flanking Timing Areas */}
+                  <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
+                    <div className="flex justify-end">
+                      <div className="max-w-full rounded-xl border border-[#E2B257]/30 bg-black/45 px-2.5 py-1.5 text-right backdrop-blur-sm">
+                        <p className="truncate text-[10px] font-extrabold text-[#FDE68A] sm:text-[11px]">
+                          {getCountryMeta(activeRoom.hostCountry).flag} {activeRoom.hostName.split(" ")[0]}
+                        </p>
+                        <p className="font-mono-tabular truncate text-[9px] font-bold text-amber-100/80 sm:text-[10px]">
+                          ID {activeRoom.roomId} · Live {formatWatchDuration(profile.liveMinutesTotal || 0)}
+                        </p>
+                      </div>
+                    </div>
+                    {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true)}
+                    <div className="flex justify-start">
+                      <div className="flex flex-col items-start gap-0.5 rounded-xl border border-[#E2B257]/30 bg-black/45 px-2.5 py-1.5 backdrop-blur-sm">
+                        <span className="font-mono-tabular inline-flex items-center gap-1.5 text-[11px] font-black text-white sm:text-xs">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                          {formatElapsedClock(roomLiveElapsedSec)}
+                        </span>
+                        {amIHost ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowRoomAdminsModal(true)}
+                            className="inline-flex items-center gap-1 text-[9px] font-extrabold text-cyan-200 hover:text-white sm:text-[10px]"
+                          >
+                            <ShieldCheck className="h-3 w-3 text-cyan-300" />
+                            <span>Admins ({(activeRoom.roomAdmins || []).length})</span>
+                          </button>
+                        ) : (
+                          <span className="font-mono-tabular text-[9px] font-bold text-amber-100/75 sm:text-[10px]">
+                            Watch {formatWatchDuration(profile.watchMinutesTotal || 0)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
 
                   {/* Opposing Ruby Wing vs Sapphire Wing Stage */}
                   <div className="relative mt-2 grid w-full grid-cols-2 gap-2.5 sm:gap-4">
@@ -3886,8 +4159,42 @@ export function LivePartyRoomView({
                 </div>
               ) : (
                 <>
-                  {/* Default Royal Darbar Grid: Host Throne + 4×2 Crown Seats */}
-                  {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true)}
+                  {/* Default Royal Darbar Grid: Left/Right Host Flanking Timing + Host Throne + 4×2 Crown Seats */}
+                  <div className="grid w-full max-w-xl grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
+                    <div className="flex justify-end">
+                      <div className="max-w-full rounded-xl border border-[#E2B257]/30 bg-black/45 px-2.5 py-1.5 text-right backdrop-blur-sm">
+                        <p className="truncate text-[10px] font-extrabold text-[#FDE68A] sm:text-[11px]">
+                          {getCountryMeta(activeRoom.hostCountry).flag} {activeRoom.hostName.split(" ")[0]}
+                        </p>
+                        <p className="font-mono-tabular truncate text-[9px] font-bold text-amber-100/80 sm:text-[10px]">
+                          ID {activeRoom.roomId} · Live {formatWatchDuration(profile.liveMinutesTotal || 0)}
+                        </p>
+                      </div>
+                    </div>
+                    {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true)}
+                    <div className="flex justify-start">
+                      <div className="flex flex-col items-start gap-0.5 rounded-xl border border-[#E2B257]/30 bg-black/45 px-2.5 py-1.5 backdrop-blur-sm">
+                        <span className="font-mono-tabular inline-flex items-center gap-1.5 text-[11px] font-black text-white sm:text-xs">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                          {formatElapsedClock(roomLiveElapsedSec)}
+                        </span>
+                        {amIHost ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowRoomAdminsModal(true)}
+                            className="inline-flex items-center gap-1 text-[9px] font-extrabold text-cyan-200 hover:text-white sm:text-[10px]"
+                          >
+                            <ShieldCheck className="h-3 w-3 text-cyan-300" />
+                            <span>Admins ({(activeRoom.roomAdmins || []).length})</span>
+                          </button>
+                        ) : (
+                          <span className="font-mono-tabular text-[9px] font-bold text-amber-100/75 sm:text-[10px]">
+                            Watch {formatWatchDuration(profile.watchMinutesTotal || 0)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
 
                   <div className="mt-1.5 grid w-full max-w-xl grid-cols-4 gap-x-1.5 gap-y-1.5 sm:mt-3 sm:gap-x-3 sm:gap-y-3">
                     {activeRoom.seats.slice(1, 9).map((seat) => renderCrownSeat(seat, false))}
@@ -3945,6 +4252,20 @@ export function LivePartyRoomView({
                     const canReportComment = Boolean(
                       m.type === "chat" && profile && m.senderPartyId !== profile.partyId
                     );
+                    const isSenderOfficial = Boolean(
+                      m.senderIsOfficialAdmin || isOfficialPlatformId(m.senderPartyId)
+                    );
+                    const isSenderPlatformAdmin = Boolean(m.senderIsPlatformAdmin);
+                    const isSenderHost = Boolean(
+                      m.senderIsHost || m.senderPartyId === activeRoom.hostPartyId
+                    );
+                    const isSenderRoomAdmin = Boolean(
+                      !isSenderHost &&
+                        (m.senderIsRoomAdmin ||
+                          (activeRoom.roomAdmins || []).some(
+                            (id) => id.toLowerCase() === m.senderPartyId.toLowerCase()
+                          ))
+                    );
                     return (
                       <div
                         key={m.id}
@@ -3965,6 +4286,41 @@ export function LivePartyRoomView({
                         ) : (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <PartyLevelBadge level={m.senderLevel} size="xs" />
+                            {isSenderOfficial ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded bg-gradient-to-r from-[#FDE047] to-[#D97706] px-1.5 py-0.5 text-[9px] font-black text-[#1E0B0E] shadow-xs"
+                                title="Official Platform Admin 501001"
+                              >
+                                <Crown className="h-2.5 w-2.5" />
+                                <span>501001</span>
+                              </span>
+                            ) : isSenderPlatformAdmin ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded bg-indigo-600/90 px-1.5 py-0.5 text-[9px] font-extrabold text-white"
+                                title="Platform Admin"
+                              >
+                                <ShieldCheck className="h-2.5 w-2.5" />
+                                <span>P-ADMIN</span>
+                              </span>
+                            ) : null}
+                            {isSenderHost && (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded border border-[#FDE047]/60 bg-amber-500/25 px-1 py-0.5 text-[9px] font-extrabold text-[#FDE047]"
+                                title="Room Host"
+                              >
+                                <Crown className="h-2.5 w-2.5" />
+                                <span>HOST</span>
+                              </span>
+                            )}
+                            {isSenderRoomAdmin && (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded border border-cyan-300/60 bg-cyan-700/80 px-1.5 py-0.5 text-[9px] font-extrabold text-cyan-100"
+                                title="Room Admin"
+                              >
+                                <ShieldCheck className="h-2.5 w-2.5 text-cyan-200" />
+                                <span>ADMIN</span>
+                              </span>
+                            )}
                             {entryBadge && (
                               <span
                                 className={`rounded-md bg-black/35 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide ${entryBadge.textClass}`}
@@ -4271,6 +4627,30 @@ export function LivePartyRoomView({
                   </span>
                 </button>
 
+                {/* Play Royal Ludo (Fun Multiplayer / Solo) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockRoomAudio();
+                    setLudoDefaultMode("room");
+                    setShowLudoModal(true);
+                  }}
+                  className={`relative inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold whitespace-nowrap text-white shadow-md transition-transform hover:brightness-110 active:scale-95 ${
+                    activeRoom.ludoGame?.phase === "playing"
+                      ? "border-emerald-300 bg-gradient-to-r from-emerald-700 to-teal-700 ring-2 ring-emerald-300/60"
+                      : "border-[#E2B257]/55 bg-gradient-to-r from-emerald-800 via-teal-800 to-amber-700"
+                  }`}
+                  title="Play Royal Ludo with Party Room users or Smart Bots"
+                >
+                  <Dices className="h-4 w-4 text-[#FDE047]" />
+                  <span className="hidden sm:inline">Ludo</span>
+                  {activeRoom.ludoGame && activeRoom.ludoGame.players.length > 0 && (
+                    <span className="font-mono-tabular rounded bg-black/40 px-1 py-0.5 text-[9px] text-[#FDE047]">
+                      {activeRoom.ludoGame.players.length}
+                    </span>
+                  )}
+                </button>
+
                 {/* Invite Audience / Share Link Button */}
                 <button
                   type="button"
@@ -4337,6 +4717,31 @@ export function LivePartyRoomView({
 
             {profile && (
               <div className="flex items-center gap-2">
+                {amIPlatformAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPlatformAdminModal(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#FDE047]/65 bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-2.5 text-[11px] font-black text-[#1E0B0E] shadow-sm hover:brightness-105"
+                    title="Platform Admin Powers Console"
+                  >
+                    <Crown className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Admin Powers</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLudoDefaultMode("solo");
+                    setShowLudoModal(true);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-900/60 px-2.5 text-[11px] font-extrabold text-emerald-100 hover:bg-emerald-800/80"
+                  title="Play Royal Ludo Game"
+                >
+                  <Dices className="h-4 w-4 text-[#FDE047]" />
+                  <span className="hidden sm:inline">Play Ludo</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => void handleOpenPmInbox()}
@@ -4919,6 +5324,15 @@ export function LivePartyRoomView({
                                   isGlobalCommentMuted: isTimeRestrictionActive(
                                     profile.globalCommentMutedUntilIso
                                   ),
+                                  isOfficialAdmin: amIOfficialAdmin,
+                                  isPlatformAdmin: amIPlatformAdmin,
+                                  officialTitle:
+                                    profile.officialTitle ||
+                                    (amIOfficialAdmin
+                                      ? "Official Platform Founder · Built-In Admin Powers (501001)"
+                                      : amIPlatformAdmin
+                                        ? "Authorized Platform Admin"
+                                        : undefined),
                                   followersCount: profile.followers?.length || 0,
                                   followingCount: profile.following?.length || 0,
                                   friendsCount: myFriendsCount,
@@ -4961,6 +5375,17 @@ export function LivePartyRoomView({
                                     {profile.name}
                                   </h2>
                                   <PartyLevelBadge xp={profile.xp} size="sm" />
+                                  {amIOfficialAdmin ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#FDE047] bg-[#2C101D] px-2 py-0.5 text-[10px] font-black text-[#FDE047] shadow-xs">
+                                      <Crown className="h-3 w-3" />
+                                      <span>OFFICIAL ID · 501001</span>
+                                    </span>
+                                  ) : amIPlatformAdmin ? (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-xs">
+                                      <ShieldCheck className="h-3 w-3" />
+                                      <span>PLATFORM ADMIN</span>
+                                    </span>
+                                  ) : null}
                                 </div>
                                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-[#6E4D59]">
                                   <button
@@ -5076,6 +5501,17 @@ export function LivePartyRoomView({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                                {amIPlatformAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowPlatformAdminModal(true)}
+                                    className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#C8923E] bg-[#2C101D] px-3 text-xs font-black text-[#FDE047] shadow-sm hover:brightness-110 sm:flex-none"
+                                  >
+                                    <ShieldCheck className="h-4 w-4" />
+                                    <span>Admin Powers</span>
+                                  </button>
+                                )}
+
                                 <button
                                   type="button"
                                   onClick={() => setLobbyTab("settings")}
@@ -5255,11 +5691,22 @@ export function LivePartyRoomView({
                                         size="md"
                                       />
                                       <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5">
+                                        <div className="flex flex-wrap items-center gap-1.5">
                                           <p className="truncate text-xs font-extrabold text-[#240F19]">
                                             {u.name}
                                           </p>
                                           <PartyLevelBadge level={u.level} size="xs" />
+                                          {(u.isOfficialAdmin || isOfficialPlatformId(u.partyId)) ? (
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-[#2C101D] px-1.5 py-0.5 text-[9px] font-black text-[#FDE047]">
+                                              <Crown className="h-2.5 w-2.5" />
+                                              <span>501001</span>
+                                            </span>
+                                          ) : u.isPlatformAdmin ? (
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-700 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                                              <ShieldCheck className="h-2.5 w-2.5" />
+                                              <span>P-ADMIN</span>
+                                            </span>
+                                          ) : null}
                                         </div>
                                         <p className="font-mono-tabular mt-0.5 text-[11px] font-bold text-[#8E1E3B]">
                                           {u.partyId} · {getCountryMeta(u.country).flag}
@@ -6191,8 +6638,15 @@ export function LivePartyRoomView({
       {/* ================================================================= */}
       <AnimatePresence>
         {inspectedUser && (() => {
-          const lv = calculatePartyLevel(inspectedUser.xp);
-          const palette = getProfileCardPalette(lv.level);
+          const safeXp = Number(inspectedUser.xp ?? 0) || 0;
+          const lv = calculatePartyLevel(safeXp);
+          const isInspectedOfficial = Boolean(
+            inspectedUser.isOfficialAdmin || isOfficialPlatformId(inspectedUser.partyId)
+          );
+          const isInspectedPlatformAdmin = Boolean(
+            isInspectedOfficial || inspectedUser.isPlatformAdmin
+          );
+          const palette = getProfileCardPalette(isInspectedOfficial ? Math.max(50, lv.level) : lv.level);
           const genderGlyph =
             inspectedUser.gender === "female"
               ? "♀"
@@ -6202,6 +6656,7 @@ export function LivePartyRoomView({
 
           return (
             <motion.div
+              key="inspected-user-card-modal"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -6216,11 +6671,11 @@ export function LivePartyRoomView({
                 animate={{ scale: 1, y: 0 }}
                 exit={{ scale: 0.93, opacity: 0 }}
                 onClick={(e) => e.stopPropagation()}
-                className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 ${palette.cardBorder} bg-gradient-to-b from-[#230B15] via-[#17070F] to-[#0F050A] text-white ${palette.glowShadow}`}
+                className={`flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border-2 ${palette.cardBorder} bg-gradient-to-b from-[#230B15] via-[#17070F] to-[#0F050A] text-white ${palette.glowShadow}`}
               >
                 {/* Clean Tier-Matched Metallic Banner — Zero Text Crossing Over DP! */}
                 <div
-                  className={`relative h-24 bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4`}
+                  className={`relative h-24 shrink-0 bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4`}
                 >
                   <div
                     aria-hidden="true"
@@ -6230,7 +6685,20 @@ export function LivePartyRoomView({
                     aria-hidden="true"
                     className="pointer-events-none absolute -right-2 bottom-1 h-20 w-20 rotate-12 text-white/12"
                   />
-                  <div className="relative z-10 flex items-center justify-end">
+                  <div className="relative z-10 flex items-center justify-between gap-2">
+                    {isInspectedOfficial ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-[#FEF08A]/75 bg-black/45 px-2.5 py-1 text-[10px] font-black tracking-wide text-[#FEF08A] backdrop-blur-sm">
+                        <Crown className="h-3 w-3" />
+                        <span>OFFICIAL ID · 501001</span>
+                      </span>
+                    ) : isInspectedPlatformAdmin ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/60 bg-indigo-950/60 px-2.5 py-1 text-[10px] font-extrabold text-indigo-100 backdrop-blur-sm">
+                        <ShieldCheck className="h-3 w-3" />
+                        <span>PLATFORM ADMIN</span>
+                      </span>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -6244,9 +6712,9 @@ export function LivePartyRoomView({
                   </div>
                 </div>
 
-                <div className="-mt-12 px-5 pb-5">
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
                   {/* Animated Level-Framed Portrait Avatar + 3D Level Emblem */}
-                  <div className="relative z-10 flex items-end justify-between gap-3">
+                  <div className="relative z-10 -mt-12 flex items-end justify-between gap-3">
                     <div className="relative">
                       <PartyAvatar
                         dp={inspectedUser.dp}
@@ -6264,7 +6732,7 @@ export function LivePartyRoomView({
                     </div>
 
                     <div className="flex flex-col items-end gap-1 pb-0.5">
-                      <PartyLevelBadge xp={inspectedUser.xp} size="lg" />
+                      <PartyLevelBadge xp={safeXp} size="lg" />
                       {inspectedUser.liveRoomId && (
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
                           <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
@@ -6280,6 +6748,18 @@ export function LivePartyRoomView({
                       <h3 className="font-display text-2xl leading-tight font-extrabold text-white">
                         {inspectedUser.name}
                       </h3>
+                      {isInspectedOfficial && (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-[#FEF08A] bg-gradient-to-r from-[#FDE047] to-[#D97706] px-2 py-0.5 text-[10px] font-black text-[#1E0B0E] shadow-sm">
+                          <Crown className="h-3 w-3" />
+                          <span>OFFICIAL PLATFORM ADMIN</span>
+                        </span>
+                      )}
+                      {!isInspectedOfficial && isInspectedPlatformAdmin && (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/60 bg-indigo-700/80 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          <ShieldCheck className="h-3 w-3" />
+                          <span>PLATFORM ADMIN</span>
+                        </span>
+                      )}
                       {inspectedUser.isFriendWithMe && (
                         <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-300/55 bg-emerald-900/55 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
                           <UserCheck className="h-3 w-3" />
@@ -6294,13 +6774,28 @@ export function LivePartyRoomView({
                       )}
                       {activeRoom &&
                         inspectedUser.partyId !== activeRoom.hostPartyId &&
-                        (activeRoom.roomAdmins || []).includes(inspectedUser.partyId) && (
+                        (activeRoom.roomAdmins || []).some(
+                          (id) => id.toLowerCase() === inspectedUser.partyId.toLowerCase()
+                        ) && (
                           <span className="inline-flex items-center gap-1 rounded-lg border border-cyan-300/55 bg-cyan-900/55 px-2 py-0.5 text-[10px] font-extrabold text-cyan-200">
                             <ShieldCheck className="h-3 w-3" />
                             <span>ROOM ADMIN</span>
                           </span>
                         )}
                     </div>
+
+                    {isInspectedOfficial && (
+                      <div className="mt-2.5 rounded-2xl border border-[#FDE047]/60 bg-gradient-to-r from-[#3D1D06]/90 via-[#5C240E]/85 to-[#2D0E1B]/90 px-3.5 py-2.5 shadow-md">
+                        <p className="flex items-center gap-1.5 text-[11px] font-black text-[#FEF08A]">
+                          <Crown className="h-3.5 w-3.5 text-[#FDE047]" />
+                          <span>Official TEAM PARTY Platform ID (501001)</span>
+                        </p>
+                        <p className="mt-0.5 text-[10px] font-semibold text-amber-100/90">
+                          {inspectedUser.officialTitle ||
+                            "All Platform Admin Powers Built-In · Permanently Protected Founder Account"}
+                        </p>
+                      </div>
+                    )}
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-100/85">
                       <button
                         type="button"
@@ -6450,7 +6945,7 @@ export function LivePartyRoomView({
                           Level {lv.level} · {lv.tierTitle}
                         </span>
                         <span className="font-mono-tabular text-amber-100/85">
-                          {inspectedUser.xp.toLocaleString("en-IN")} /{" "}
+                          {safeXp.toLocaleString("en-IN")} /{" "}
                           {lv.nextLevelXp.toLocaleString("en-IN")} XP
                         </span>
                       </div>
@@ -6835,8 +7330,8 @@ export function LivePartyRoomView({
                   </p>
                 </div>
               </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
           );
         })()}
       </AnimatePresence>
@@ -8520,6 +9015,163 @@ export function LivePartyRoomView({
               </div>
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 12: HOST PERSISTENT SAVED ROOM ADMINS MANAGER               */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {showRoomAdminsModal && activeRoom && amIHost && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowRoomAdminsModal(false)}
+            className="fixed inset-0 z-[176] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.94, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-cyan-400/45 bg-[#1B0A12] text-white shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className="h-5 w-5 text-cyan-300" />
+                  <div>
+                    <h3 className="font-display text-base font-extrabold text-white">
+                      Room Admin List ({(activeRoom.roomAdmins || []).length})
+                    </h3>
+                    <p className="text-[11px] text-amber-100/75">
+                      Saved permanently until you remove them
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRoomAdminsModal(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-amber-200 hover:bg-white/15"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = normalizePartyIdInput(newRoomAdminIdInput);
+                    if (!clean || clean === "TP-") return;
+                    handleToggleRoomAdmin(clean, true);
+                    setNewRoomAdminIdInput("");
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={newRoomAdminIdInput}
+                    onChange={(e) => setNewRoomAdminIdInput(e.target.value)}
+                    placeholder="Add Room Admin by ID (e.g. 501002)..."
+                    className="h-10 flex-1 rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-white/40 focus:border-cyan-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newRoomAdminIdInput.trim()}
+                    className="inline-flex h-10 items-center gap-1 rounded-xl bg-cyan-600 px-3 text-xs font-extrabold text-white hover:bg-cyan-500 disabled:opacity-45"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>Add</span>
+                  </button>
+                </form>
+
+                {(activeRoom.roomAdmins || []).length === 0 ? (
+                  <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-center text-xs text-amber-100/75">
+                    No Room Admins added yet. Add by Party ID above or tap any user in your room to Make Room Admin.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {(activeRoom.roomAdmins || []).map((adminPid) => {
+                      const lower = adminPid.toLowerCase();
+                      const liveOcc =
+                        activeRoom.seats.find((s) => s.occupant?.partyId.toLowerCase() === lower)
+                          ?.occupant ||
+                        activeRoom.viewers.find((v) => v.partyId.toLowerCase() === lower);
+                      const cached = liveOcc || roomAdminProfileCache[lower];
+                      return (
+                        <div
+                          key={adminPid}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-cyan-400/30 bg-cyan-950/25 p-3"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <PartyAvatar
+                              dp={cached?.dp || "avatar:champagne-crown"}
+                              name={cached?.name || adminPid}
+                              level={cached?.level || 1}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                                <p className="truncate text-xs font-extrabold text-white">
+                                  {cached?.name || adminPid}
+                                </p>
+                              </div>
+                              <p className="font-mono-tabular text-[11px] font-bold text-[#FDE047]">
+                                {adminPid}{" "}
+                                <span className="text-[10px] text-emerald-300">
+                                  {liveOcc ? "· In Room Now" : "· Saved Admin"}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRoomAdmin(adminPid, false)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-rose-600/85 px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-rose-600"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 13: TEAM PARTY ROYAL LUDO GAME (SOLO & LIVE ROOM TABLE)     */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {showLudoModal && profile && (
+          <PartyLudoGameModal
+            profile={profile}
+            activeRoom={activeRoom}
+            defaultMode={ludoDefaultMode}
+            sendWsMessage={sendWsMessage}
+            onClose={() => setShowLudoModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 14: OFFICIAL 501001 & PLATFORM ADMIN POWERS CONSOLE         */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {showPlatformAdminModal && profile && amIPlatformAdmin && (
+          <PartyPlatformAdminConsoleModal
+            profile={profile}
+            sessionToken={tokenRef.current || undefined}
+            onToast={onToast}
+            onRefreshLobby={() => void loadLobbyState()}
+            onClose={() => setShowPlatformAdminModal(false)}
+          />
         )}
       </AnimatePresence>
     </div>
