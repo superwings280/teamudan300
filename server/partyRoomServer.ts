@@ -509,6 +509,28 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   const liveRooms = new Map<string, LiveRoomRuntime>();
   const connectedClients = new Set<PartySocketClient>();
 
+  interface PendingRoomReconnectGrace {
+    partyId: string;
+    roomId: string;
+    seatIndex: number | null;
+    isSelfMuted: boolean;
+    isMutedByHost: boolean;
+    timer: ReturnType<typeof setTimeout>;
+  }
+  const WS_RECONNECT_GRACE_MS = 45_000;
+  const pendingRoomGrace = new Map<string, PendingRoomReconnectGrace>();
+
+  function clearPendingRoomGrace(partyId: string): PendingRoomReconnectGrace | undefined {
+    const key = String(partyId || "").trim().toLowerCase();
+    if (!key) return undefined;
+    const existing = pendingRoomGrace.get(key);
+    if (existing) {
+      clearTimeout(existing.timer);
+      pendingRoomGrace.delete(key);
+    }
+    return existing;
+  }
+
   // Coalesced background Sheet push so Party logins, profile edits, room opens, and moderation reflect in Sheet immediately
   let partySheetPushTimer: ReturnType<typeof setTimeout> | null = null;
   function schedulePartySheetPush(immediate = false): void {
@@ -1065,22 +1087,23 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     broadcastToRoom(room.roomId, { type: "chat_message", message: msg });
   }
 
-  function removeUserFromRoom(client: PartySocketClient, reason?: string): void {
-    const roomId = client.roomId;
-    if (!roomId) return;
-    client.roomId = null;
-
+  function finalizeUserDepartureFromRoom(
+    partyId: string,
+    roomId: string,
+    notifyWs?: WebSocket,
+    reason?: string
+  ): void {
     const room = liveRooms.get(roomId);
     if (!room) return;
 
     // Only remove from viewers/seats if no other open tab of the same user is in this room
     const stillConnectedInRoom = Array.from(connectedClients).some(
-      (c) => c !== client && c.partyId === client.partyId && c.roomId === roomId
+      (c) => c.partyId === partyId && c.roomId === roomId
     );
     if (!stillConnectedInRoom) {
-      room.viewers.delete(client.partyId);
+      room.viewers.delete(partyId);
       for (const seat of room.seats) {
-        if (seat.occupantPartyId === client.partyId) {
+        if (seat.occupantPartyId === partyId) {
           seat.occupantPartyId = null;
           seat.isSpeaking = false;
           seat.isMutedByHost = false;
@@ -1090,7 +1113,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       if (room.ludoGame && room.ludoGame.phase === "lobby") {
         const beforeCount = room.ludoGame.players.length;
         room.ludoGame.players = room.ludoGame.players.filter(
-          (p) => p.partyId.toLowerCase() !== client.partyId.toLowerCase()
+          (p) => p.partyId.toLowerCase() !== partyId.toLowerCase()
         );
         if (room.ludoGame.players.length !== beforeCount) {
           if (room.ludoGame.players.length === 0) {
@@ -1101,17 +1124,71 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
       broadcastToRoom(roomId, {
         type: "webrtc_peer_left",
-        partyId: client.partyId,
+        partyId,
       });
-      if (reason) {
-        sendWs(client.ws, { type: "kicked", roomId, reason });
+      if (reason && notifyWs) {
+        sendWs(notifyWs, { type: "kicked", roomId, reason });
       }
       broadcastRoomSnapshot(room);
       broadcastRoomsUpdated();
     }
   }
 
+  function removeUserFromRoom(client: PartySocketClient, reason?: string): void {
+    clearPendingRoomGrace(client.partyId);
+    const roomId = client.roomId;
+    if (!roomId) return;
+    client.roomId = null;
+    finalizeUserDepartureFromRoom(client.partyId, roomId, client.ws, reason);
+  }
+
+  function deferUserDisconnectWithGrace(client: PartySocketClient): void {
+    const roomId = client.roomId;
+    const partyId = client.partyId;
+    if (!roomId || !partyId) {
+      client.roomId = null;
+      return;
+    }
+    client.roomId = null;
+
+    const stillConnectedInRoom = Array.from(connectedClients).some(
+      (c) => c !== client && c.partyId === partyId && c.roomId === roomId
+    );
+    if (stillConnectedInRoom) return;
+
+    const room = liveRooms.get(roomId);
+    if (!room || !room.isActive) return;
+
+    clearPendingRoomGrace(partyId);
+    const occupiedSeat = room.seats.find((s) => s.occupantPartyId === partyId) || null;
+    if (occupiedSeat) {
+      occupiedSeat.isSpeaking = false;
+    }
+
+    const key = partyId.toLowerCase();
+    const timer = setTimeout(() => {
+      pendingRoomGrace.delete(key);
+      finalizeUserDepartureFromRoom(partyId, roomId);
+    }, WS_RECONNECT_GRACE_MS);
+
+    pendingRoomGrace.set(key, {
+      partyId,
+      roomId,
+      seatIndex: occupiedSeat ? occupiedSeat.seatIndex : null,
+      isSelfMuted: occupiedSeat ? occupiedSeat.isSelfMuted : true,
+      isMutedByHost: occupiedSeat ? occupiedSeat.isMutedByHost : false,
+      timer,
+    });
+  }
+
   function kickUserFromAllRooms(targetPartyId: string, reason: string, onlyHostPartyId?: string): void {
+    const grace = clearPendingRoomGrace(targetPartyId);
+    if (grace) {
+      const graceRoom = liveRooms.get(grace.roomId);
+      if (!onlyHostPartyId || (graceRoom && graceRoom.hostPartyId === onlyHostPartyId)) {
+        finalizeUserDepartureFromRoom(targetPartyId, grace.roomId);
+      }
+    }
     for (const client of connectedClients) {
       if (client.partyId !== targetPartyId || !client.roomId) continue;
       const room = liveRooms.get(client.roomId);
@@ -1124,6 +1201,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const cleanId = String(roomId || "").trim();
     if (!cleanId) return false;
     const cleanLower = cleanId.toLowerCase();
+
+    for (const [graceKey, grace] of Array.from(pendingRoomGrace.entries())) {
+      if (grace.roomId.trim().toLowerCase() === cleanLower) {
+        clearTimeout(grace.timer);
+        pendingRoomGrace.delete(graceKey);
+      }
+    }
 
     const db = ensureDatabase();
     const partyData = getPartySlice(db);
@@ -4402,6 +4486,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           }
         }
 
+        const prevGrace = clearPendingRoomGrace(actor.partyId);
+        if (prevGrace && prevGrace.roomId !== room.roomId) {
+          finalizeUserDepartureFromRoom(actor.partyId, prevGrace.roomId);
+        }
+
         if (client.roomId && client.roomId !== roomId) {
           removeUserFromRoom(client);
         }
@@ -4410,7 +4499,29 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         const alreadyIn = room.viewers.has(actor.partyId);
         room.viewers.add(actor.partyId);
 
-        // If host rejoins, place them back on Throne Seat 0 automatically if vacant
+        // Restore seat + Mic ON/OFF state if reconnecting within the 45s grace window
+        const actorMicBanned = isTimeRestrictionActive(actor.globalMicBannedUntilIso);
+        if (
+          prevGrace &&
+          prevGrace.roomId === room.roomId &&
+          prevGrace.seatIndex !== null &&
+          prevGrace.seatIndex >= 0 &&
+          prevGrace.seatIndex < SEAT_COUNT
+        ) {
+          const prevSeat = room.seats[prevGrace.seatIndex];
+          if (!prevSeat.occupantPartyId) {
+            prevSeat.occupantPartyId = actor.partyId;
+            prevSeat.isMutedByHost = actorMicBanned ? true : prevGrace.isMutedByHost;
+            prevSeat.isSelfMuted = actorMicBanned ? true : prevGrace.isSelfMuted;
+            prevSeat.isSpeaking = false;
+          } else if (prevSeat.occupantPartyId === actor.partyId && actorMicBanned) {
+            prevSeat.isMutedByHost = true;
+            prevSeat.isSelfMuted = true;
+            prevSeat.isSpeaking = false;
+          }
+        }
+
+        // If host joins/rejoins, place them back on Throne Seat 0 automatically if vacant
         if (room.hostPartyId === actor.partyId && !room.seats[0].occupantPartyId) {
           room.seats[0].occupantPartyId = actor.partyId;
         }
@@ -4419,6 +4530,16 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           type: "room_joined",
           room: buildRoomSnapshot(room, db, actor),
         });
+
+        // Notify peers in room so WebRTC audio tracks immediately re-negotiate on mobile reconnect
+        for (const peer of connectedClients) {
+          if (peer !== client && peer.roomId === room.roomId && peer.ws.readyState === WebSocket.OPEN) {
+            sendWs(peer.ws, {
+              type: "webrtc_peer_ready",
+              fromPartyId: actor.partyId,
+            });
+          }
+        }
 
         if (!alreadyIn) {
           const levelMeta = calculatePartyLevel(actor.xp);
@@ -4448,6 +4569,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
 
       if (type === "leave_room") {
+        clearPendingRoomGrace(actor.partyId);
         removeUserFromRoom(client);
         return;
       }
@@ -5374,6 +5496,22 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return;
       }
 
+      if (type === "webrtc_resync") {
+        for (const peer of connectedClients) {
+          if (
+            peer !== client &&
+            peer.roomId === room.roomId &&
+            peer.ws.readyState === WebSocket.OPEN
+          ) {
+            sendWs(peer.ws, {
+              type: "webrtc_peer_ready",
+              fromPartyId: actor.partyId,
+            });
+          }
+        }
+        return;
+      }
+
       // Free Peer-to-Peer WebRTC Voice Signaling strictly scoped to participants in the same room
       if (type === "webrtc_offer" || type === "webrtc_answer" || type === "webrtc_ice") {
         if (type === "webrtc_offer" && isTimeRestrictionActive(actor.globalMicBannedUntilIso)) {
@@ -5400,12 +5538,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     ws.on("close", () => {
       connectedClients.delete(client);
-      removeUserFromRoom(client);
+      deferUserDisconnectWithGrace(client);
     });
 
     ws.on("error", () => {
       connectedClients.delete(client);
-      removeUserFromRoom(client);
+      deferUserDisconnectWithGrace(client);
     });
   });
 

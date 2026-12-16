@@ -47,6 +47,7 @@ import {
   ShieldCheck,
   Smile,
   Sparkles,
+  Sun,
   Trash2,
   Trophy,
   Unlock,
@@ -458,6 +459,10 @@ export function LivePartyRoomView({
   const [liveClockNowMs, setLiveClockNowMs] = useState(() => Date.now());
   const [showRoomStyleModal, setShowRoomStyleModal] = useState(false);
   const [closingRoom, setClosingRoom] = useState(false);
+  const [keepScreenAwake, setKeepScreenAwake] = useState(false);
+  const keepScreenAwakeRef = useRef(false);
+  keepScreenAwakeRef.current = keepScreenAwake;
+  const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
 
   // Modals / Sheets
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -570,6 +575,7 @@ export function LivePartyRoomView({
     setSpeakerMutedAll,
     requestMicPermission,
     unlockRoomAudio,
+    recoverAudioAndPeers,
     handleIncomingSignal,
     stopVoice,
     musicPlaylist,
@@ -599,6 +605,9 @@ export function LivePartyRoomView({
 
   const handleIncomingSignalRef = useRef(handleIncomingSignal);
   const stopVoiceRef = useRef(stopVoice);
+  const recoverAudioAndPeersRef = useRef(recoverAudioAndPeers);
+  const micActiveRef = useRef(micActive);
+  micActiveRef.current = micActive;
   const onToastRef = useRef(onToast);
   useEffect(() => {
     handleIncomingSignalRef.current = handleIncomingSignal;
@@ -607,8 +616,81 @@ export function LivePartyRoomView({
     stopVoiceRef.current = stopVoice;
   }, [stopVoice]);
   useEffect(() => {
+    recoverAudioAndPeersRef.current = recoverAudioAndPeers;
+  }, [recoverAudioAndPeers]);
+  useEffect(() => {
     onToastRef.current = onToast;
   }, [onToast]);
+
+  const releaseScreenWakeLock = useCallback(() => {
+    const sentinel = wakeLockSentinelRef.current;
+    wakeLockSentinelRef.current = null;
+    if (sentinel) {
+      void sentinel.release().catch(() => {});
+    }
+  }, []);
+
+  const requestScreenWakeLock = useCallback(async (silent = false): Promise<boolean> => {
+    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) {
+      if (!silent) {
+        onToastRef.current(
+          "Keep Screen On is not supported on this browser — lock-screen audio & mic still stay active."
+        );
+      }
+      return false;
+    }
+    try {
+      if (wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released) {
+        return true;
+      }
+      const sentinel = await navigator.wakeLock.request("screen");
+      wakeLockSentinelRef.current = sentinel;
+      sentinel.addEventListener("release", () => {
+        if (wakeLockSentinelRef.current === sentinel) {
+          wakeLockSentinelRef.current = null;
+        }
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleToggleKeepScreenAwake = useCallback(async () => {
+    if (keepScreenAwakeRef.current) {
+      setKeepScreenAwake(false);
+      releaseScreenWakeLock();
+      onToastRef.current("Auto screen sleep restored. Lock-screen audio continues working.");
+      return;
+    }
+    const acquired = await requestScreenWakeLock(false);
+    if (acquired) {
+      setKeepScreenAwake(true);
+      onToastRef.current("Keep Screen On enabled for this Party session.");
+    } else {
+      setKeepScreenAwake(false);
+    }
+  }, [releaseScreenWakeLock, requestScreenWakeLock]);
+
+  // Re-acquire Screen Wake Lock on returning to foreground when enabled, and release on room exit
+  useEffect(() => {
+    if (!activeRoom?.roomId || !keepScreenAwake) {
+      releaseScreenWakeLock();
+      if (!activeRoom?.roomId && keepScreenAwake) {
+        setKeepScreenAwake(false);
+      }
+      return;
+    }
+    const reacquire = () => {
+      if (document.visibilityState === "visible" && keepScreenAwakeRef.current && activeRoomIdRef.current) {
+        void requestScreenWakeLock(true);
+      }
+    };
+    document.addEventListener("visibilitychange", reacquire);
+    return () => {
+      document.removeEventListener("visibilitychange", reacquire);
+    };
+  }, [activeRoom?.roomId, keepScreenAwake, releaseScreenWakeLock, requestScreenWakeLock]);
 
   const fireBrowserNotification = useCallback((title: string, body: string) => {
     try {
@@ -998,9 +1080,60 @@ export function LivePartyRoomView({
     let cancelled = false;
     let reconnectTimer: number | null = null;
     let heartbeatTimer: number | null = null;
+    let heartbeatWorker: Worker | null = null;
+    let heartbeatWorkerUrl: string | null = null;
+
+    function clearHeartbeat() {
+      if (heartbeatTimer !== null) {
+        window.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (heartbeatWorker) {
+        heartbeatWorker.terminate();
+        heartbeatWorker = null;
+      }
+      if (heartbeatWorkerUrl) {
+        URL.revokeObjectURL(heartbeatWorkerUrl);
+        heartbeatWorkerUrl = null;
+      }
+    }
+
+    function sendHeartbeatPing() {
+      const sock = wsRef.current;
+      if (sock && sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: "ping" }));
+      }
+    }
+
+    function startHeartbeat() {
+      clearHeartbeat();
+      try {
+        const blob = new Blob(["setInterval(() => postMessage('tick'), 12000);"], {
+          type: "application/javascript",
+        });
+        heartbeatWorkerUrl = URL.createObjectURL(blob);
+        heartbeatWorker = new Worker(heartbeatWorkerUrl);
+        heartbeatWorker.onmessage = () => {
+          sendHeartbeatPing();
+        };
+      } catch {
+        heartbeatTimer = window.setInterval(sendHeartbeatPing, 12000);
+      }
+    }
 
     function connect() {
       if (cancelled) return;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      const existing = wsRef.current;
+      if (
+        existing &&
+        (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
       const ws = new WebSocket(getWsUrl());
       wsRef.current = ws;
       wsAuthedRef.current = false;
@@ -1012,11 +1145,7 @@ export function LivePartyRoomView({
         }
         setWsConnected(true);
         ws.send(JSON.stringify({ type: "auth", token: tokenRef.current }));
-        heartbeatTimer = window.setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "ping" }));
-          }
-        }, 25000);
+        startHeartbeat();
       };
 
       ws.onmessage = (event) => {
@@ -1027,6 +1156,9 @@ export function LivePartyRoomView({
           return;
         }
         const type = String(msg.type || "");
+        if (type === "pong") {
+          return;
+        }
 
         if (type === "auth_ok") {
           wsAuthedRef.current = true;
@@ -1071,9 +1203,14 @@ export function LivePartyRoomView({
         if (type === "room_joined" || type === "room_snapshot") {
           const room = msg.room as PartyRoomSnapshot;
           if (room) {
+            const wasAlreadyInSameRoom =
+              type === "room_joined" && activeRoomIdRef.current === room.roomId;
             setActiveRoom(room);
             setPinPromptRoom(null);
             setPinInput("");
+            if (wasAlreadyInSameRoom) {
+              window.setTimeout(() => recoverAudioAndPeersRef.current(), 120);
+            }
           }
           return;
         }
@@ -1481,7 +1618,8 @@ export function LivePartyRoomView({
           type === "webrtc_offer" ||
           type === "webrtc_answer" ||
           type === "webrtc_ice" ||
-          type === "webrtc_peer_left"
+          type === "webrtc_peer_left" ||
+          type === "webrtc_peer_ready"
         ) {
           void handleIncomingSignalRef.current(msg);
         }
@@ -1489,21 +1627,40 @@ export function LivePartyRoomView({
 
       ws.onclose = () => {
         wsAuthedRef.current = false;
-        if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+        clearHeartbeat();
         setWsConnected(false);
         if (!cancelled) {
-          reconnectTimer = window.setTimeout(connect, 2000);
+          reconnectTimer = window.setTimeout(connect, 1200);
         }
       };
     }
 
+    const ensureConnectedNow = () => {
+      if (cancelled) return;
+      const cur = wsRef.current;
+      if (!cur || cur.readyState === WebSocket.CLOSED || cur.readyState === WebSocket.CLOSING) {
+        connect();
+      } else if (cur.readyState === WebSocket.OPEN) {
+        sendHeartbeatPing();
+        if (document.visibilityState === "visible" && activeRoomIdRef.current) {
+          recoverAudioAndPeersRef.current();
+        }
+      }
+    };
+
     connect();
+    document.addEventListener("visibilitychange", ensureConnectedNow);
+    window.addEventListener("pageshow", ensureConnectedNow);
+    window.addEventListener("online", ensureConnectedNow);
 
     return () => {
       cancelled = true;
       wsAuthedRef.current = false;
+      document.removeEventListener("visibilitychange", ensureConnectedNow);
+      window.removeEventListener("pageshow", ensureConnectedNow);
+      window.removeEventListener("online", ensureConnectedNow);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+      clearHeartbeat();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -1545,12 +1702,16 @@ export function LivePartyRoomView({
     return () => window.clearInterval(id);
   }, [activeRoom?.roomId]);
 
-  // Strict Watch / Live Time XP Heartbeat (active visible tab only)
+  // Watch / Live Time XP Heartbeat (active tab OR active live mic in background)
   useEffect(() => {
     if (!activeRoom || !profile) return;
     const roomId = activeRoom.roomId;
     const id = window.setInterval(async () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden" &&
+        !micActiveRef.current
+      ) {
         return;
       }
       try {
@@ -3491,7 +3652,7 @@ export function LivePartyRoomView({
                               setShowRoomMenu(false);
                               setShowMusicDeckModal(true);
                             }}
-                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
                           >
                             <span className="flex items-center gap-2.5">
                               <Music2 className="h-4 w-4 text-emerald-300" />
@@ -3502,6 +3663,28 @@ export function LivePartyRoomView({
                                 Live
                               </span>
                             )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleToggleKeepScreenAwake();
+                            }}
+                            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-amber-100 hover:bg-white/10"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Sun
+                                className={`h-4 w-4 ${keepScreenAwake ? "text-[#FDE047]" : "text-amber-200/70"}`}
+                              />
+                              <span>Keep Screen On</span>
+                            </span>
+                            <span
+                              className={`text-[10px] font-extrabold uppercase ${
+                                keepScreenAwake ? "text-emerald-300" : "text-white/50"
+                              }`}
+                            >
+                              {keepScreenAwake ? "Active" : "Off"}
+                            </span>
                           </button>
 
                           <button
@@ -4579,6 +4762,25 @@ export function LivePartyRoomView({
                   ) : (
                     <Volume2 className="h-4 w-4 text-emerald-300" />
                   )}
+                </button>
+
+                {/* Keep Screen On Quick Toggle (wider viewports; also inside 3-dot Menu on mobile) */}
+                <button
+                  type="button"
+                  onClick={() => void handleToggleKeepScreenAwake()}
+                  className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors md:flex ${
+                    keepScreenAwake
+                      ? "border-[#FDE047]/65 bg-[#C8923E]/30 text-[#FDE047]"
+                      : "border-white/15 bg-white/10 text-amber-100 hover:bg-white/20"
+                  }`}
+                  title={
+                    keepScreenAwake
+                      ? "Keep Screen On: Active (Tap to allow auto sleep)"
+                      : "Keep Screen On while hosting or listening"
+                  }
+                  aria-label="Keep Screen On"
+                >
+                  <Sun className="h-4 w-4" />
                 </button>
 
                 {/* Phone Storage Music & Song Player Trigger */}

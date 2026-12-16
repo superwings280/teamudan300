@@ -76,6 +76,49 @@ interface UsePartyVoiceOptions {
  * - Broadcasts live voice activity (`seat_speaking`) via Web Audio AnalyserNode without UI lag.
  * - Plays downloaded audio/songs directly from phone storage & mixes live into WebRTC peer audio when Broadcast is ON.
  */
+function createSilentWavDataUrl(): string {
+  // 1-second silent 8kHz 16-bit mono PCM WAV so Chrome Android treats Party Audio as an active MediaSession
+  const sampleRate = 8000;
+  const numSamples = sampleRate;
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+let cachedSilentWavUrl: string | null = null;
+function getSilentWavDataUrl(): string {
+  if (!cachedSilentWavUrl) {
+    cachedSilentWavUrl = createSilentWavDataUrl();
+  }
+  return cachedSilentWavUrl;
+}
+
 export function usePartyVoice({
   myPartyId,
   activeRoom,
@@ -84,9 +127,12 @@ export function usePartyVoice({
 }: UsePartyVoiceOptions) {
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const peerRecoveryTimersRef = useRef<Map<string, number>>(new Map());
   const remoteAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const keepaliveElRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const vadTimerRef = useRef<number | null>(null);
+  const micRecoveryTimerRef = useRef<number | null>(null);
   const lastSpeakingRef = useRef<boolean>(false);
   const speakerMutedRef = useRef<boolean>(false);
   const activeRoomRef = useRef<PartyRoomSnapshot | null>(activeRoom);
@@ -127,6 +173,8 @@ export function usePartyVoice({
   const currentTrackIdRef = useRef<string | null>(null);
   currentTrackIdRef.current = currentTrackId;
   const [musicPlaying, setMusicPlaying] = useState(false);
+  const musicPlayingRef = useRef(false);
+  musicPlayingRef.current = musicPlaying;
   const [musicCurrentTime, setMusicCurrentTime] = useState(0);
   const [musicDuration, setMusicDuration] = useState(0);
   const [musicVolume, setMusicVolume] = useState(0.75);
@@ -235,6 +283,14 @@ export function usePartyVoice({
       if (!mixCtxRef.current || mixCtxRef.current.state === "closed") {
         const ctx = new AudioCtx();
         const dest = ctx.createMediaStreamDestination();
+        ctx.onstatechange = () => {
+          if (
+            activeRoomRef.current &&
+            (ctx.state === "suspended" || (ctx.state as string) === "interrupted")
+          ) {
+            void ctx.resume().catch(() => {});
+          }
+        };
         mixCtxRef.current = ctx;
         mixDestRef.current = dest;
         musicSourceRef.current = null;
@@ -247,7 +303,7 @@ export function usePartyVoice({
 
       const ctx = mixCtxRef.current;
       const dest = mixDestRef.current!;
-      if (ctx.state === "suspended") {
+      if (ctx.state === "suspended" || (ctx.state as string) === "interrupted") {
         void ctx.resume().catch(() => {});
       }
 
@@ -300,16 +356,32 @@ export function usePartyVoice({
   }, []);
 
   const getOutgoingStream = useCallback((): MediaStream | null => {
-    if (mixDestRef.current && (musicSourceRef.current || attachedMicStreamRef.current)) {
+    const musicMixingActive = Boolean(
+      musicPlayingRef.current && broadcastMusicRef.current && musicSourceRef.current
+    );
+    if (musicMixingActive && mixDestRef.current) {
       return mixDestRef.current.stream;
     }
-    if (localStreamRef.current) {
+    // Fast-path: stream the raw hardware mic MediaStreamTrack directly into WebRTC so Android
+    // screen lock never freezes outgoing voice via a suspended Web Audio AudioContext.
+    if (
+      localStreamRef.current &&
+      localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
+    ) {
       return localStreamRef.current;
+    }
+    if (mixDestRef.current && (musicSourceRef.current || attachedMicStreamRef.current)) {
+      return mixDestRef.current.stream;
     }
     return null;
   }, []);
 
   const closePeer = useCallback((remotePartyId: string) => {
+    const recTimer = peerRecoveryTimersRef.current.get(remotePartyId);
+    if (recTimer !== undefined) {
+      window.clearTimeout(recTimer);
+      peerRecoveryTimersRef.current.delete(remotePartyId);
+    }
     const pc = peersRef.current.get(remotePartyId);
     if (pc) {
       try {
@@ -432,8 +504,17 @@ export function usePartyVoice({
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         const ctx = new AudioCtx();
+        ctx.onstatechange = () => {
+          if (
+            activeRoomRef.current &&
+            shouldTransmitMicRef.current &&
+            (ctx.state === "suspended" || (ctx.state as string) === "interrupted")
+          ) {
+            void ctx.resume().catch(() => {});
+          }
+        };
         audioCtxRef.current = ctx;
-        if (ctx.state === "suspended") {
+        if (ctx.state === "suspended" || (ctx.state as string) === "interrupted") {
           void ctx.resume().catch(() => {});
         }
         const src = ctx.createMediaStreamSource(stream);
@@ -541,8 +622,55 @@ export function usePartyVoice({
       };
 
       pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") {
+          const prevT = peerRecoveryTimersRef.current.get(remotePartyId);
+          if (prevT !== undefined) {
+            window.clearTimeout(prevT);
+            peerRecoveryTimersRef.current.delete(remotePartyId);
+          }
+          return;
+        }
+        if (pc.connectionState === "disconnected") {
+          if (!peerRecoveryTimersRef.current.has(remotePartyId)) {
+            const t = window.setTimeout(() => {
+              peerRecoveryTimersRef.current.delete(remotePartyId);
+              const cur = peersRef.current.get(remotePartyId);
+              if (
+                !cur ||
+                (cur.connectionState !== "disconnected" && cur.connectionState !== "failed")
+              ) {
+                return;
+              }
+              if (getOutgoingStream()?.getAudioTracks()[0]) {
+                void (async () => {
+                  try {
+                    const offer = await cur.createOffer({
+                      iceRestart: true,
+                      offerToReceiveAudio: true,
+                    });
+                    await cur.setLocalDescription(offer);
+                    sendSignalRef.current({
+                      type: "webrtc_offer",
+                      toPartyId: remotePartyId,
+                      sdp: offer,
+                    });
+                  } catch {
+                    closePeer(remotePartyId);
+                  }
+                })();
+              } else {
+                sendSignalRef.current({ type: "webrtc_resync" });
+              }
+            }, 2200);
+            peerRecoveryTimersRef.current.set(remotePartyId, t);
+          }
+          return;
+        }
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
           closePeer(remotePartyId);
+          if (activeRoomRef.current) {
+            sendSignalRef.current({ type: "webrtc_resync" });
+          }
         }
       };
 
@@ -552,51 +680,71 @@ export function usePartyVoice({
     [closePeer, getOutgoingStream]
   );
 
-  const pushOffersToCurrentPeers = useCallback(async () => {
-    const stream = getOutgoingStream();
-    const room = activeRoomRef.current;
-    if (!stream || !room || !myPartyId) return;
+  const pushOffersToCurrentPeers = useCallback(
+    async (onlyTargetPartyId?: string) => {
+      const stream = getOutgoingStream();
+      const room = activeRoomRef.current;
+      if (!stream || !room || !myPartyId) return;
 
-    const outgoingTrack = stream.getAudioTracks()[0] || null;
-    if (!outgoingTrack) return;
+      const outgoingTrack = stream.getAudioTracks()[0] || null;
+      if (!outgoingTrack) return;
 
-    const targets = room.viewers
-      .map((v) => v.partyId)
-      .filter((pid) => pid !== myPartyId);
+      const targets = room.viewers
+        .map((v) => v.partyId)
+        .filter((pid) => pid !== myPartyId && (!onlyTargetPartyId || pid === onlyTargetPartyId));
 
-    for (const targetId of targets) {
-      try {
-        const existing = peersRef.current.get(targetId);
-        if (existing && existing.signalingState === "stable") {
-          const audioSender = existing.getSenders().find((s) => s.track?.kind === "audio");
+      for (const targetId of targets) {
+        try {
+          const existing = peersRef.current.get(targetId);
+          if (
+            existing &&
+            existing.signalingState === "stable" &&
+            existing.connectionState !== "failed" &&
+            existing.connectionState !== "closed"
+          ) {
+            const audioSender = existing.getSenders().find((s) => s.track?.kind === "audio" || s.track === null);
+            if (audioSender) {
+              if (audioSender.track !== outgoingTrack) {
+                await audioSender.replaceTrack(outgoingTrack);
+              }
+              if (existing.connectionState === "disconnected") {
+                const offer = await existing.createOffer({
+                  iceRestart: true,
+                  offerToReceiveAudio: true,
+                });
+                await existing.setLocalDescription(offer);
+                sendSignalRef.current({
+                  type: "webrtc_offer",
+                  toPartyId: targetId,
+                  sdp: offer,
+                });
+              }
+              continue;
+            }
+          }
+          const pc = getOrCreatePeer(targetId);
+          const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
           if (audioSender) {
             if (audioSender.track !== outgoingTrack) {
               await audioSender.replaceTrack(outgoingTrack);
             }
-            continue;
+          } else {
+            pc.addTrack(outgoingTrack, stream);
           }
+          const offer = await pc.createOffer({ offerToReceiveAudio: true });
+          await pc.setLocalDescription(offer);
+          sendSignalRef.current({
+            type: "webrtc_offer",
+            toPartyId: targetId,
+            sdp: offer,
+          });
+        } catch {
+          // Ignore single peer failure
         }
-        const pc = getOrCreatePeer(targetId);
-        const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
-        if (audioSender) {
-          if (audioSender.track !== outgoingTrack) {
-            await audioSender.replaceTrack(outgoingTrack);
-          }
-        } else {
-          pc.addTrack(outgoingTrack, stream);
-        }
-        const offer = await pc.createOffer({ offerToReceiveAudio: true });
-        await pc.setLocalDescription(offer);
-        sendSignalRef.current({
-          type: "webrtc_offer",
-          toPartyId: targetId,
-          sdp: offer,
-        });
-      } catch {
-        // Ignore single peer failure
       }
-    }
-  }, [getOrCreatePeer, getOutgoingStream, myPartyId]);
+    },
+    [getOrCreatePeer, getOutgoingStream, myPartyId]
+  );
 
   /**
    * Call DIRECTLY inside user click handlers (Unmute / Take Seat / Accept Seat Invite)
@@ -652,16 +800,47 @@ export function usePartyVoice({
           // transient user gesture activation and avoid Android/OEM constraint rejections.
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           const primaryTrack = stream.getAudioTracks()[0];
-          if (primaryTrack?.applyConstraints) {
-            void primaryTrack
-              .applyConstraints({
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true,
-              })
-              .catch(() => {
-                // Keep plain audio stream if device does not support optional DSP constraints
-              });
+          if (primaryTrack) {
+            primaryTrack.onended = () => {
+              if (localStreamRef.current !== stream) return;
+              localStreamRef.current = null;
+              setMicActive(false);
+              if (
+                activeRoomRef.current &&
+                shouldTransmitMicRef.current &&
+                micPermissionRef.current === "granted"
+              ) {
+                if (micRecoveryTimerRef.current !== null) {
+                  window.clearTimeout(micRecoveryTimerRef.current);
+                }
+                micRecoveryTimerRef.current = window.setTimeout(() => {
+                  micRecoveryTimerRef.current = null;
+                  if (
+                    activeRoomRef.current &&
+                    shouldTransmitMicRef.current &&
+                    micPermissionRef.current === "granted"
+                  ) {
+                    void requestMicPermission({ silentToast: true });
+                  }
+                }, 400);
+              }
+            };
+            primaryTrack.onunmute = () => {
+              if (activeRoomRef.current && shouldTransmitMicRef.current) {
+                void pushOffersToCurrentPeers();
+              }
+            };
+            if (primaryTrack.applyConstraints) {
+              void primaryTrack
+                .applyConstraints({
+                  echoCancellation: true,
+                  noiseSuppression: true,
+                  autoGainControl: true,
+                })
+                .catch(() => {
+                  // Keep plain audio stream if device does not support optional DSP constraints
+                });
+            }
           }
 
           localStreamRef.current = stream;
@@ -954,8 +1133,10 @@ export function usePartyVoice({
     if (musicBroadcastGainRef.current) {
       musicBroadcastGainRef.current.gain.value = broadcastMusicToRoom ? musicVolume : 0;
     }
-    if (musicPlaying && broadcastMusicToRoom && activeRoom?.roomId) {
-      ensureAudioMixer();
+    if (activeRoom?.roomId) {
+      if (musicPlaying && broadcastMusicToRoom) {
+        ensureAudioMixer();
+      }
       void pushOffersToCurrentPeers();
     }
   }, [
@@ -968,16 +1149,52 @@ export function usePartyVoice({
     pushOffersToCurrentPeers,
   ]);
 
+  const ensureKeepaliveAudio = useCallback((shouldRun: boolean) => {
+    if (typeof document === "undefined") return;
+    if (!shouldRun) {
+      if (keepaliveElRef.current && !keepaliveElRef.current.paused) {
+        try {
+          keepaliveElRef.current.pause();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    let el = keepaliveElRef.current;
+    if (!el) {
+      el = document.createElement("audio");
+      el.loop = true;
+      el.volume = 0.01;
+      el.setAttribute("playsinline", "true");
+      el.style.display = "none";
+      el.src = getSilentWavDataUrl();
+      document.body.appendChild(el);
+      keepaliveElRef.current = el;
+    }
+    if (el.paused) {
+      void el.play().catch(() => {
+        // Requires user tap first; unlockRoomAudio() will start it
+      });
+    }
+  }, []);
+
   /**
-   * Call on any user click inside the room to guarantee remote speakers are unlocked
+   * Call on any user click inside the room to guarantee remote speakers & lock-screen keepalive are unlocked
    * from browser autoplay restrictions.
    */
   const unlockRoomAudio = useCallback(() => {
-    if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+    if (audioCtxRef.current && audioCtxRef.current.state !== "running") {
       void audioCtxRef.current.resume().catch(() => {});
     }
-    if (mixCtxRef.current && mixCtxRef.current.state === "suspended") {
+    if (mixCtxRef.current && mixCtxRef.current.state !== "running") {
       void mixCtxRef.current.resume().catch(() => {});
+    }
+    if (
+      activeRoomRef.current &&
+      (shouldTransmitMicRef.current || !speakerMutedRef.current || musicPlayingRef.current)
+    ) {
+      ensureKeepaliveAudio(true);
     }
     for (const audioEl of remoteAudioElsRef.current.values()) {
       audioEl.muted = speakerMutedRef.current;
@@ -985,7 +1202,199 @@ export function usePartyVoice({
         void audioEl.play().catch(() => {});
       }
     }
-  }, []);
+  }, [ensureKeepaliveAudio]);
+
+  /**
+   * Recover audio contexts, live microphone track, and any stalled WebRTC peers after screen lock/unlock or OS focus changes.
+   */
+  const recoverAudioAndPeers = useCallback(() => {
+    if (!activeRoomRef.current) return;
+    unlockRoomAudio();
+
+    if (
+      shouldTransmitMicRef.current &&
+      micPermissionRef.current === "granted" &&
+      (!localStreamRef.current ||
+        !localStreamRef.current.getAudioTracks().some((t) => t.readyState === "live"))
+    ) {
+      void requestMicPermission({ silentToast: true });
+    } else if (shouldTransmitMicRef.current && localStreamRef.current) {
+      for (const t of localStreamRef.current.getAudioTracks()) {
+        t.enabled = true;
+      }
+    }
+
+    let needsResync = false;
+    for (const [peerId, pc] of peersRef.current.entries()) {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        closePeer(peerId);
+        needsResync = true;
+      } else if (
+        pc.connectionState === "disconnected" ||
+        pc.iceConnectionState === "disconnected"
+      ) {
+        needsResync = true;
+      }
+    }
+    if (getOutgoingStream()?.getAudioTracks()[0]) {
+      void pushOffersToCurrentPeers();
+    } else if (needsResync || peersRef.current.size === 0) {
+      sendSignalRef.current({ type: "webrtc_resync" });
+    }
+  }, [
+    closePeer,
+    getOutgoingStream,
+    pushOffersToCurrentPeers,
+    requestMicPermission,
+    unlockRoomAudio,
+  ]);
+
+  const recoverAudioAndPeersRef = useRef(recoverAudioAndPeers);
+  recoverAudioAndPeersRef.current = recoverAudioAndPeers;
+
+  // Bind Android Lock-Screen MediaSession & Silent Keepalive Audio so Chrome keeps voice & mic alive on screen off
+  useEffect(() => {
+    const keepRunning = Boolean(
+      activeRoom?.roomId && (shouldTransmitMic || !speakerMutedAll || musicPlaying)
+    );
+    ensureKeepaliveAudio(keepRunning);
+
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+
+    if (!activeRoom?.roomId) {
+      try {
+        ms.playbackState = "none";
+        ms.metadata = null;
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    try {
+      const hostLabel = activeRoom.hostName ? `Host: ${activeRoom.hostName}` : "TEAM PARTY Live";
+      const statusArtist = musicPlaying && currentTrack
+        ? `${currentTrack.name} · ${activeRoom.title}`
+        : shouldTransmitMic
+          ? `Mic Live · ${hostLabel}`
+          : speakerMutedAll
+            ? `Muted · ${hostLabel}`
+            : `Listening Live · ${hostLabel}`;
+
+      ms.metadata = new MediaMetadata({
+        title: musicPlaying && currentTrack ? currentTrack.name : activeRoom.title,
+        artist: statusArtist,
+        album: "TEAM PARTY Live Audio Room",
+      });
+      ms.playbackState = keepRunning ? "playing" : "paused";
+
+      ms.setActionHandler("play", () => {
+        unlockRoomAudio();
+        setSpeakerMutedAll(false);
+        if (currentTrackIdRef.current && musicElRef.current?.paused) {
+          void playLocalTrack(currentTrackIdRef.current);
+        }
+        try {
+          ms.playbackState = "playing";
+        } catch {
+          // ignore
+        }
+      });
+
+      ms.setActionHandler("pause", () => {
+        if (musicPlayingRef.current && musicElRef.current && !musicElRef.current.paused) {
+          musicElRef.current.pause();
+          setMusicPlaying(false);
+        } else {
+          setSpeakerMutedAll(true);
+        }
+        try {
+          ms.playbackState = "paused";
+        } catch {
+          // ignore
+        }
+      });
+
+      ms.setActionHandler("stop", () => {
+        if (musicElRef.current && !musicElRef.current.paused) {
+          musicElRef.current.pause();
+          setMusicPlaying(false);
+        }
+        setSpeakerMutedAll(true);
+        try {
+          ms.playbackState = "paused";
+        } catch {
+          // ignore
+        }
+      });
+
+      ms.setActionHandler(
+        "nexttrack",
+        musicPlaylist.length > 1 ? () => nextLocalTrack() : null
+      );
+      ms.setActionHandler(
+        "previoustrack",
+        musicPlaylist.length > 1 ? () => prevLocalTrack() : null
+      );
+    } catch {
+      // Ignore partial MediaSession support on older browsers
+    }
+  }, [
+    activeRoom?.roomId,
+    activeRoom?.title,
+    activeRoom?.hostName,
+    shouldTransmitMic,
+    speakerMutedAll,
+    musicPlaying,
+    currentTrack,
+    musicPlaylist.length,
+    ensureKeepaliveAudio,
+    unlockRoomAudio,
+    playLocalTrack,
+    nextLocalTrack,
+    prevLocalTrack,
+  ]);
+
+  // Monitor visibility, focus, pageshow & audio device changes to auto-heal voice/mic after lock/unlock
+  useEffect(() => {
+    if (!activeRoom?.roomId) return;
+    const onResume = () => {
+      recoverAudioAndPeersRef.current();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        recoverAudioAndPeersRef.current();
+      } else {
+        // Keep AudioContexts & keepalive alive right as screen locks/backgrounds
+        if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
+        if (mixCtxRef.current && mixCtxRef.current.state === "suspended") {
+          void mixCtxRef.current.resume().catch(() => {});
+        }
+        if (
+          shouldTransmitMicRef.current ||
+          !speakerMutedRef.current ||
+          musicPlayingRef.current
+        ) {
+          ensureKeepaliveAudio(true);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onResume);
+    window.addEventListener("pageshow", onResume);
+    navigator.mediaDevices?.addEventListener?.("devicechange", onResume);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("pageshow", onResume);
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onResume);
+    };
+  }, [activeRoom?.roomId, ensureKeepaliveAudio]);
 
   // Sync speaker mute toggle across all remote audio elements
   useEffect(() => {
@@ -1003,6 +1412,7 @@ export function usePartyVoice({
       releaseLocalMic();
       stopAndClearLocalMusic();
       cleanupAllPeers();
+      ensureKeepaliveAudio(false);
       return;
     }
 
@@ -1039,6 +1449,7 @@ export function usePartyVoice({
     musicPlaying,
     broadcastMusicToRoom,
     ensureAudioMixer,
+    ensureKeepaliveAudio,
     pushOffersToCurrentPeers,
     requestMicPermission,
     startVadMonitor,
@@ -1060,16 +1471,35 @@ export function usePartyVoice({
         return;
       }
 
+      if (type === "webrtc_peer_ready") {
+        if (getOutgoingStream()?.getAudioTracks()[0]) {
+          void pushOffersToCurrentPeers(fromPartyId);
+        }
+        return;
+      }
+
       if (type === "webrtc_offer" && msg.sdp) {
         try {
           const pc = getOrCreatePeer(fromPartyId);
+          if (pc.signalingState !== "stable") {
+            const polite = (myPartyId || "") < fromPartyId;
+            if (!polite) {
+              return;
+            }
+            await pc.setLocalDescription({ type: "rollback" });
+          }
           await pc.setRemoteDescription(
             new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit)
           );
           const outgoing = getOutgoingStream();
           if (outgoing) {
-            const hasAudio = pc.getSenders().some((s) => s.track?.kind === "audio");
-            if (!hasAudio) {
+            const outgoingTrack = outgoing.getAudioTracks()[0];
+            const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
+            if (audioSender && outgoingTrack) {
+              if (audioSender.track !== outgoingTrack) {
+                await audioSender.replaceTrack(outgoingTrack);
+              }
+            } else if (!audioSender) {
               for (const track of outgoing.getTracks()) {
                 pc.addTrack(track, outgoing);
               }
@@ -1115,13 +1545,23 @@ export function usePartyVoice({
         }
       }
     },
-    [myPartyId, closePeer, getOrCreatePeer, getOutgoingStream]
+    [myPartyId, closePeer, getOrCreatePeer, getOutgoingStream, pushOffersToCurrentPeers]
   );
 
   const stopVoice = useCallback(() => {
+    if (micRecoveryTimerRef.current !== null) {
+      window.clearTimeout(micRecoveryTimerRef.current);
+      micRecoveryTimerRef.current = null;
+    }
     releaseLocalMic();
     stopAndClearLocalMusic();
     cleanupAllPeers();
+    ensureKeepaliveAudio(false);
+    if (keepaliveElRef.current) {
+      keepaliveElRef.current.removeAttribute("src");
+      keepaliveElRef.current.remove();
+      keepaliveElRef.current = null;
+    }
     if (mixCtxRef.current && mixCtxRef.current.state !== "closed") {
       void mixCtxRef.current.close().catch(() => {});
       mixCtxRef.current = null;
@@ -1134,7 +1574,7 @@ export function usePartyVoice({
       musicElRef.current.remove();
       musicElRef.current = null;
     }
-  }, [releaseLocalMic, stopAndClearLocalMusic, cleanupAllPeers]);
+  }, [releaseLocalMic, stopAndClearLocalMusic, cleanupAllPeers, ensureKeepaliveAudio]);
 
   const stopVoiceRef = useRef(stopVoice);
   stopVoiceRef.current = stopVoice;
@@ -1155,6 +1595,7 @@ export function usePartyVoice({
     setSpeakerMutedAll,
     requestMicPermission,
     unlockRoomAudio,
+    recoverAudioAndPeers,
     handleIncomingSignal,
     stopVoice,
     // Phone storage music player deck
