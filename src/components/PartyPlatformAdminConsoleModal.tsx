@@ -14,6 +14,7 @@ import {
   Send,
   ShieldCheck,
   Trash2,
+  Trophy,
   UserPlus,
   Users,
   X,
@@ -26,6 +27,7 @@ import {
   platformAdminMicBanUser,
   platformAdminMuteUser,
   platformAdminSendSystemMessage,
+  platformAdminSetUserLevel,
   platformAdminUpdatePlatformAdmins,
 } from "../lib/partyApi";
 import {
@@ -71,6 +73,7 @@ export function PartyPlatformAdminConsoleModal({
 
   const [userSearch, setUserSearch] = useState("");
   const [banReasonById, setBanReasonById] = useState<Record<string, string>>({});
+  const [levelDraftById, setLevelDraftById] = useState<Record<string, string>>({});
   const [sysTitle, setSysTitle] = useState("Official TEAM PARTY Notice");
   const [sysPriority, setSysPriority] = useState<"normal" | "important" | "urgent">("important");
   const [sysBody, setSysBody] = useState("");
@@ -295,6 +298,77 @@ export function PartyPlatformAdminConsoleModal({
                             Comment Ban ({formatRemainingRestriction(u.globalCommentMutedUntilIso)})
                           </span>
                         )}
+                      </div>
+                    </div>
+
+                    {/* Admin Level Promotion Control (Works for any user including 501001) */}
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2B257]/25 bg-black/35 px-3 py-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-200">
+                        <Trophy className="h-3.5 w-3.5 text-[#FDE047]" />
+                        <span>Promote Level (1–120):</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[10, 25, 50, 75, 100].map((presetLv) => (
+                          <button
+                            key={presetLv}
+                            type="button"
+                            disabled={busyKey === `lvl:${u.partyId}`}
+                            onClick={() => {
+                              setLevelDraftById((prev) => ({
+                                ...prev,
+                                [u.partyId]: String(presetLv),
+                              }));
+                              void runAction(`lvl:${u.partyId}`, async () => {
+                                const res = await platformAdminSetUserLevel(
+                                  { partyId: u.partyId, level: presetLv },
+                                  sessionToken
+                                );
+                                return res.message;
+                              });
+                            }}
+                            className={`rounded-lg border px-2 py-1 font-mono-tabular text-[10px] font-extrabold transition ${
+                              u.level === presetLv
+                                ? "border-[#FDE047] bg-[#FDE047] text-[#1E0B0E]"
+                                : "border-white/15 bg-white/5 text-amber-100 hover:bg-white/15"
+                            }`}
+                          >
+                            Lv.{presetLv}
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min={1}
+                          max={120}
+                          value={levelDraftById[u.partyId] ?? String(u.level)}
+                          onChange={(e) =>
+                            setLevelDraftById((prev) => ({
+                              ...prev,
+                              [u.partyId]: e.target.value,
+                            }))
+                          }
+                          className="h-7 w-16 rounded-lg border border-white/20 bg-black/50 px-2 text-center font-mono-tabular text-xs font-extrabold text-white focus:border-[#FDE047] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyKey === `lvl:${u.partyId}`}
+                          onClick={() => {
+                            const targetLv = Number(levelDraftById[u.partyId] ?? u.level);
+                            if (!Number.isFinite(targetLv) || targetLv < 1 || targetLv > 120) {
+                              onToast("Enter a level between 1 and 120.");
+                              return;
+                            }
+                            void runAction(`lvl:${u.partyId}`, async () => {
+                              const res = await platformAdminSetUserLevel(
+                                { partyId: u.partyId, level: targetLv },
+                                sessionToken
+                              );
+                              return res.message;
+                            });
+                          }}
+                          className="rounded-lg bg-gradient-to-r from-[#C8923E] to-[#FDE047] px-2.5 py-1 text-[10px] font-black text-[#1E0B0E] hover:brightness-105 disabled:opacity-50"
+                        >
+                          Set Level
+                        </button>
                       </div>
                     </div>
 

@@ -34,6 +34,7 @@ import {
   adminDeletePartySystemMessage,
   adminMicBanPartyUser,
   adminMutePartyUser,
+  adminSetPartyUserLevel,
   adminUpdatePartyUserCountry,
   adminUpdatePlatformAdmins,
 } from "../lib/partyApi";
@@ -102,6 +103,7 @@ export function AdminPartyManagerTab({
   const [busyId, setBusyId] = useState("");
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [countryDrafts, setCountryDrafts] = useState<Record<string, string>>({});
+  const [levelDrafts, setLevelDrafts] = useState<Record<string, string>>({});
 
   // Account Suspension Drafts
   const [banReasonDrafts, setBanReasonDrafts] = useState<Record<string, string>>({});
@@ -376,6 +378,27 @@ export function AdminPartyManagerTab({
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update country");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handleSetUserLevel = async (partyId: string, levelValue: number) => {
+    const cleanLevel = Math.round(levelValue);
+    if (!Number.isFinite(cleanLevel) || cleanLevel < 1 || cleanLevel > 120) {
+      onToast("Enter a valid level between 1 and 120.");
+      return;
+    }
+    setBusyId(`level:${partyId}`);
+    try {
+      const res = await adminSetPartyUserLevel(token, {
+        partyId,
+        level: cleanLevel,
+      });
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
+      onToast(res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to update level");
     } finally {
       setBusyId("");
     }
@@ -1284,6 +1307,63 @@ export function AdminPartyManagerTab({
                         className="rounded-lg bg-stone-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-stone-800 disabled:opacity-50 dark:bg-white dark:text-stone-950"
                       >
                         Set Country
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Admin Level Promotion (1–120) for Any User (including Official ID 501001) */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/60 px-3.5 py-2 dark:border-amber-400/20 dark:bg-amber-500/[0.08]">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                      <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300" />
+                      <span>Promote / Set Party Level (Lv.1–120):</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[10, 25, 50, 75, 100].map((presetLv) => (
+                        <button
+                          key={presetLv}
+                          type="button"
+                          disabled={busyId === `level:${user.partyId}`}
+                          onClick={() => {
+                            setLevelDrafts((prev) => ({
+                              ...prev,
+                              [user.partyId]: String(presetLv),
+                            }));
+                            void handleSetUserLevel(user.partyId, presetLv);
+                          }}
+                          className={`rounded-lg border px-2 py-1 font-mono-tabular text-[11px] font-bold transition ${
+                            user.level === presetLv
+                              ? "border-amber-600 bg-amber-500 text-stone-950"
+                              : "border-amber-300/70 bg-white text-stone-800 hover:bg-amber-100 dark:border-white/15 dark:bg-[#1D1A22] dark:text-amber-100 dark:hover:bg-white/10"
+                          }`}
+                        >
+                          Lv.{presetLv}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={levelDrafts[user.partyId] ?? String(user.level || 1)}
+                        onChange={(e) =>
+                          setLevelDrafts((prev) => ({
+                            ...prev,
+                            [user.partyId]: e.target.value,
+                          }))
+                        }
+                        className="h-8 w-16 rounded-lg border border-[#E2D4C2] bg-white px-2 text-center font-mono-tabular text-xs font-bold text-stone-900 dark:border-white/15 dark:bg-[#1D1A22] dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === `level:${user.partyId}`}
+                        onClick={() =>
+                          void handleSetUserLevel(
+                            user.partyId,
+                            Number(levelDrafts[user.partyId] ?? (user.level || 1))
+                          )
+                        }
+                        className="rounded-lg bg-gradient-to-r from-[#B45309] to-[#D97706] px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:brightness-105 disabled:opacity-50"
+                      >
+                        Promote Level
                       </button>
                     </div>
                   </div>

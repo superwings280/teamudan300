@@ -792,6 +792,61 @@
   will-change: transform;
 }
 
+@keyframes tpVehicleGlide {
+  0%,
+  100% {
+    transform: translateY(0px) translateX(0px);
+  }
+  50% {
+    transform: translateY(-2.5px) translateX(3px);
+  }
+}
+
+@keyframes tpDomeShimmer {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes tpDiceTumble {
+  0% {
+    transform: perspective(260px) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1);
+  }
+  25% {
+    transform: perspective(260px) rotateX(110deg) rotateY(70deg) rotateZ(-18deg) scale(1.12);
+  }
+  50% {
+    transform: perspective(260px) rotateX(220deg) rotateY(180deg) rotateZ(15deg) scale(1.16);
+  }
+  75% {
+    transform: perspective(260px) rotateX(310deg) rotateY(280deg) rotateZ(-8deg) scale(1.08);
+  }
+  100% {
+    transform: perspective(260px) rotateX(360deg) rotateY(360deg) rotateZ(0deg) scale(1);
+  }
+}
+
+.tp-vehicle-glide {
+  animation: tpVehicleGlide 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.tp-dome-shimmer {
+  animation: tpDomeShimmer 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.tp-dice-tumble {
+  animation: tpDiceTumble 0.45s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
 /* ========================================================================== */
 /* TEAM PARTY — DINO & MASCOT DP-CIRCLE ANIMATIONS (GPU COMPOSITED)           */
 /* ========================================================================== */
@@ -1097,7 +1152,10 @@
   .tp-seat-react-wave,
   .tp-seat-react-crown,
   .tp-dp-shockwave,
-  .tp-dp-particle {
+  .tp-dp-particle,
+  .tp-vehicle-glide,
+  .tp-dome-shimmer,
+  .tp-dice-tumble {
     animation: none !important;
     transition: none !important;
   }

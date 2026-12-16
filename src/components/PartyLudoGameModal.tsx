@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Bot,
+  Box,
   Crown,
   Dices,
   Play,
@@ -48,6 +49,8 @@ const COLOR_STYLES: Record<
   {
     name: string;
     fill: string;
+    dark: string;
+    highlight: string;
     light: string;
     ring: string;
     text: string;
@@ -57,6 +60,8 @@ const COLOR_STYLES: Record<
   red: {
     name: "Ruby Red",
     fill: "#DC2626",
+    dark: "#7F1D1D",
+    highlight: "#FCA5A5",
     light: "#FEE2E2",
     ring: "ring-red-400",
     text: "text-red-200",
@@ -65,6 +70,8 @@ const COLOR_STYLES: Record<
   green: {
     name: "Emerald",
     fill: "#16A34A",
+    dark: "#14532D",
+    highlight: "#86EFAC",
     light: "#DCFCE7",
     ring: "ring-emerald-400",
     text: "text-emerald-200",
@@ -73,6 +80,8 @@ const COLOR_STYLES: Record<
   yellow: {
     name: "Royal Gold",
     fill: "#D97706",
+    dark: "#78350F",
+    highlight: "#FDE68A",
     light: "#FEF3C7",
     ring: "ring-amber-300",
     text: "text-amber-200",
@@ -81,6 +90,8 @@ const COLOR_STYLES: Record<
   blue: {
     name: "Sapphire",
     fill: "#2563EB",
+    dark: "#1E3A8A",
+    highlight: "#93C5FD",
     light: "#DBEAFE",
     ring: "ring-blue-400",
     text: "text-blue-200",
@@ -129,12 +140,22 @@ function createSoloLudoMatch(
     consecutiveSixes: 0,
     winnerPartyId: null,
     winnerName: null,
-    lastEvent: `${profile.name || "You"} starts! Tap Roll Dice (6 opens a token).`,
+    lastEvent: `${profile.name || "You"} starts! Touch Dice or TAP button (6 opens a token).`,
     updatedAtMs: Date.now(),
   };
 }
 
-function DiceFace({ value, rolling }: { value: number | null; rolling: boolean }) {
+function TactileDiceButton({
+  value,
+  rolling,
+  canRoll,
+  onRoll,
+}: {
+  value: number | null;
+  rolling: boolean;
+  canRoll: boolean;
+  onRoll: () => void;
+}) {
   const pipsByVal: Record<number, number[]> = {
     1: [4],
     2: [0, 8],
@@ -145,26 +166,45 @@ function DiceFace({ value, rolling }: { value: number | null; rolling: boolean }
   };
   const activePips = value && pipsByVal[value] ? pipsByVal[value] : [];
   return (
-    <div
-      className={`grid h-11 w-11 grid-cols-3 grid-rows-3 gap-1 rounded-xl border-2 border-[#E2B257] bg-[#FFFDF7] p-1.5 shadow-inner ${
-        rolling ? "animate-spin" : ""
+    <button
+      type="button"
+      onClick={onRoll}
+      disabled={!canRoll}
+      aria-label="Tap dice directly to roll"
+      title={canRoll ? "Touch Dice to Roll" : "Dice locked"}
+      className={`group relative flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl border-2 border-[#E7BC64] border-b-[5px] border-r-[3px] border-b-[#B58225] border-r-[#C89635] p-2 shadow-[0_8px_18px_rgba(0,0,0,0.6),inset_0_2px_2px_rgba(255,255,255,0.95)] transition-transform ${
+        rolling
+          ? "tp-dice-tumble"
+          : canRoll
+            ? "cursor-pointer ring-2 ring-[#FDE047]/80 hover:scale-105 active:translate-y-0.5 active:scale-95"
+            : "cursor-not-allowed opacity-75"
       }`}
+      style={{
+        background:
+          "linear-gradient(145deg, #FFFFFF 0%, #FFF7E2 58%, #EED59F 100%)",
+      }}
     >
-      {Array.from({ length: 9 }, (_, i) => (
-        <span
-          key={i}
-          className={`h-full w-full rounded-full ${
-            activePips.includes(i)
-              ? value === 6
-                ? "bg-rose-600"
-                : "bg-[#2C101D]"
-              : value === null && i === 4
-                ? "bg-amber-400/50"
-                : "bg-transparent"
-          }`}
-        />
-      ))}
-    </div>
+      {/* Ready pulse halo when player can tap dice */}
+      {canRoll && !rolling && (
+        <span className="pointer-events-none absolute -inset-1 rounded-2xl border border-[#FDE047]/70 opacity-75 animate-pulse" />
+      )}
+      <div className="grid h-full w-full grid-cols-3 grid-rows-3 place-items-center gap-[3px]">
+        {Array.from({ length: 9 }, (_, i) => (
+          <span
+            key={i}
+            className={`h-2 w-2 rounded-full transition-transform ${
+              activePips.includes(i)
+                ? value === 6 || value === 1
+                  ? "bg-gradient-to-b from-rose-500 to-rose-700 shadow-[inset_0_1px_1px_rgba(0,0,0,0.5)]"
+                  : "bg-gradient-to-b from-[#3A1626] to-[#12060B] shadow-[inset_0_1px_1px_rgba(0,0,0,0.5)]"
+                : value === null && i === 4
+                  ? "bg-amber-500/70 ring-2 ring-amber-300/60"
+                  : "bg-transparent"
+            }`}
+          />
+        ))}
+      </div>
+    </button>
   );
 }
 
@@ -184,6 +224,7 @@ export function PartyLudoGameModal({
     createSoloLudoMatch(profile, 4)
   );
   const [sfxMuted, setSfxMuted] = useState(false);
+  const [is3DView, setIs3DView] = useState(true);
   const [rollingAnim, setRollingAnim] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
@@ -303,11 +344,14 @@ export function PartyLudoGameModal({
     }
   }, [currentGame.phase, currentGame.winnerPartyId, playSfx]);
 
+  const canRollNow =
+    isMyTurn && currentGame.hasRolled === false && currentGame.phase === "playing" && !rollingAnim;
+
   const handleRollDice = () => {
-    if (!isMyTurn || currentGame.hasRolled || rollingAnim) return;
+    if (!canRollNow) return;
     playSfx("roll");
     setRollingAnim(true);
-    window.setTimeout(() => setRollingAnim(false), 260);
+    window.setTimeout(() => setRollingAnim(false), 380);
     if (mode === "room" && activeRoom && sendWsMessage) {
       sendWsMessage({ type: "ludo_roll", roomId: activeRoom.roomId });
       return;
@@ -441,6 +485,19 @@ export function PartyLudoGameModal({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIs3DView((v) => !v)}
+              className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-black transition-colors ${
+                is3DView
+                  ? "border-[#FDE047]/60 bg-[#FDE047]/15 text-[#FDE047]"
+                  : "border-white/15 bg-white/8 text-amber-100/80 hover:bg-white/15"
+              }`}
+              title="Toggle 3D / 2D Royal Tabletop View"
+            >
+              <Box className="h-3.5 w-3.5" />
+              <span>{is3DView ? "3D" : "2D"}</span>
+            </button>
             <button
               type="button"
               onClick={() => setSfxMuted((m) => !m)}
@@ -622,141 +679,193 @@ export function PartyLudoGameModal({
             </div>
           )}
 
-          {/* Classic 15x15 Ludo Board */}
-          <div className="relative mx-auto aspect-square w-full max-w-[390px] overflow-hidden rounded-2xl border-4 border-[#D4A85B] bg-[#FFFDF8] shadow-[0_12px_40px_rgba(0,0,0,0.6)] select-none">
-            {/* 15x15 Grid Tracks */}
-            <div className="grid h-full w-full grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))]">
-              {Array.from({ length: 15 * 15 }, (_, idx) => {
-                const row = Math.floor(idx / 15);
-                const col = idx % 15;
-                const meta = getCellMeta(row, col);
-                if (meta.kind === "covered") {
-                  return <div key={idx} className="pointer-events-none" />;
-                }
-                let bgHex = "#FFFDF8";
-                let starColor = "#9CA3AF";
-                if (meta.kind === "homelane") {
-                  bgHex = COLOR_STYLES[meta.color].fill;
-                } else if (meta.startColor) {
-                  bgHex = COLOR_STYLES[meta.startColor].fill;
-                  starColor = "#FFFFFF";
-                } else if (meta.isStar) {
-                  bgHex = "#F5EBD6";
-                  starColor = "#B45309";
-                }
-                return (
-                  <div
-                    key={idx}
-                    style={{ backgroundColor: bgHex }}
-                    className="relative flex items-center justify-center border-[0.5px] border-stone-300/85"
-                  >
-                    {meta.isStar && (
-                      <Star
-                        style={{ color: starColor }}
-                        className="h-3 w-3 opacity-85 sm:h-3.5 sm:w-3.5"
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 4 Colored 6x6 Corner Yards */}
-            {(
-              [
-                { color: "red" as const, pos: "top-0 left-0" },
-                { color: "green" as const, pos: "top-0 right-0" },
-                { color: "yellow" as const, pos: "bottom-0 right-0" },
-                { color: "blue" as const, pos: "bottom-0 left-0" },
-              ] as const
-            ).map(({ color, pos }) => {
-              const pl = currentGame.players.find((p) => p.color === color);
-              const isActiveTurn = currentPlayer?.color === color;
-              const style = COLOR_STYLES[color];
-              return (
-                <div
-                  key={color}
-                  style={{ backgroundColor: style.fill }}
-                  className={`absolute ${pos} h-[40%] w-[40%] border border-stone-800/35 p-[7%] ${
-                    isActiveTurn ? "ring-4 ring-inset ring-[#FDE047]" : ""
-                  }`}
-                >
-                  <div className="relative flex h-full w-full flex-col items-center justify-center rounded-2xl border-2 border-black/15 bg-[#FFFDF8] p-2 shadow-inner">
-                    <div className="grid h-full w-full grid-cols-2 grid-rows-2 place-items-center gap-2">
-                      {[0, 1, 2, 3].map((slot) => (
-                        <div
-                          key={slot}
-                          style={{
-                            backgroundColor: style.light,
-                            borderColor: style.fill,
-                          }}
-                          className="h-[72%] w-[72%] rounded-full border-2 shadow-inner"
-                        />
-                      ))}
-                    </div>
-                    {pl && (
-                      <span
-                        style={{ backgroundColor: style.fill }}
-                        className="absolute -bottom-1.5 max-w-[92%] truncate rounded-md px-1.5 py-0.5 text-[8px] font-black text-white shadow"
+          {/* Royal 3D Tabletop 15x15 Ludo Board */}
+          <div
+            className="mx-auto w-full max-w-[398px] py-1"
+            style={{ perspective: "920px" }}
+          >
+            <div
+              style={{
+                transform: is3DView
+                  ? "rotateX(14deg) scale(0.97)"
+                  : "rotateX(0deg) scale(1)",
+                transformStyle: "preserve-3d",
+              }}
+              className="relative aspect-square w-full overflow-hidden rounded-[22px] border-t-[5px] border-x-[6px] border-b-[13px] border-[#4A220E] bg-[#FFFDF8] p-[3px] ring-2 ring-[#E2B257]/85 shadow-[0_24px_45px_rgba(0,0,0,0.78),0_0_24px_rgba(226,178,87,0.18)] transition-transform duration-300 select-none"
+            >
+              <div className="relative h-full w-full overflow-hidden rounded-[15px] border border-[#D4A85B] bg-[#FFFDF8] shadow-inner">
+                {/* 15x15 Grid Tracks */}
+                <div className="grid h-full w-full grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))]">
+                  {Array.from({ length: 15 * 15 }, (_, idx) => {
+                    const row = Math.floor(idx / 15);
+                    const col = idx % 15;
+                    const meta = getCellMeta(row, col);
+                    if (meta.kind === "covered") {
+                      return <div key={idx} className="pointer-events-none" />;
+                    }
+                    let bgStyle = "#FFFDF8";
+                    let starColor = "#9CA3AF";
+                    if (meta.kind === "homelane") {
+                      const s = COLOR_STYLES[meta.color];
+                      bgStyle = `linear-gradient(155deg, ${s.highlight}55 0%, ${s.fill} 55%, ${s.dark} 100%)`;
+                    } else if (meta.startColor) {
+                      const s = COLOR_STYLES[meta.startColor];
+                      bgStyle = `linear-gradient(155deg, ${s.highlight}44 0%, ${s.fill} 60%, ${s.dark} 100%)`;
+                      starColor = "#FFFFFF";
+                    } else if (meta.isStar) {
+                      bgStyle = "linear-gradient(155deg, #FEF3C7 0%, #F5E1B0 100%)";
+                      starColor = "#92400E";
+                    } else {
+                      bgStyle = "linear-gradient(180deg, #FFFFFF 0%, #F6EFE2 100%)";
+                    }
+                    return (
+                      <div
+                        key={idx}
+                        style={{ background: bgStyle }}
+                        className="relative flex items-center justify-center border-[0.5px] border-stone-400/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),inset_0_-1px_1px_rgba(0,0,0,0.12)]"
                       >
-                        {pl.name.split(" ")[0]}
-                      </span>
-                    )}
-                  </div>
+                        {meta.isStar && (
+                          <Star
+                            style={{ color: starColor }}
+                            className="h-3 w-3 opacity-90 drop-shadow-sm sm:h-3.5 sm:w-3.5"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
 
-            {/* Center 3x3 Home Crown Triangles */}
-            <div className="pointer-events-none absolute top-[40%] left-[40%] h-[20%] w-[20%] border border-stone-700/50 bg-white">
-              <svg viewBox="0 0 100 100" className="h-full w-full">
-                <polygon points="0,0 50,50 0,100" fill={COLOR_STYLES.red.fill} />
-                <polygon points="0,0 100,0 50,50" fill={COLOR_STYLES.green.fill} />
-                <polygon points="100,0 100,100 50,50" fill={COLOR_STYLES.yellow.fill} />
-                <polygon points="0,100 100,100 50,50" fill={COLOR_STYLES.blue.fill} />
-                <circle cx="50" cy="50" r="18" fill="#1B0A12" stroke="#FDE047" strokeWidth="3" />
-              </svg>
-              <Crown className="absolute top-1/2 left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 text-[#FDE047]" />
+                {/* 4 Sculpted 3D Corner Yards */}
+                {(
+                  [
+                    { color: "red" as const, pos: "top-0 left-0" },
+                    { color: "green" as const, pos: "top-0 right-0" },
+                    { color: "yellow" as const, pos: "bottom-0 right-0" },
+                    { color: "blue" as const, pos: "bottom-0 left-0" },
+                  ] as const
+                ).map(({ color, pos }) => {
+                  const pl = currentGame.players.find((p) => p.color === color);
+                  const isActiveTurn = currentPlayer?.color === color;
+                  const style = COLOR_STYLES[color];
+                  return (
+                    <div
+                      key={color}
+                      style={{
+                        background: `linear-gradient(145deg, ${style.highlight}35 0%, ${style.fill} 55%, ${style.dark} 100%)`,
+                      }}
+                      className={`absolute ${pos} h-[40%] w-[40%] border border-stone-900/45 p-[7%] shadow-[inset_0_2px_4px_rgba(255,255,255,0.28),inset_0_-3px_6px_rgba(0,0,0,0.35)] ${
+                        isActiveTurn ? "ring-4 ring-inset ring-[#FDE047]" : ""
+                      }`}
+                    >
+                      <div className="relative flex h-full w-full flex-col items-center justify-center rounded-2xl border-2 border-amber-200/75 bg-gradient-to-b from-[#FFFDF9] to-[#F4E9D2] p-2 shadow-[inset_0_4px_10px_rgba(0,0,0,0.22),0_4px_10px_rgba(0,0,0,0.28)]">
+                        <div className="grid h-full w-full grid-cols-2 grid-rows-2 place-items-center gap-2">
+                          {[0, 1, 2, 3].map((slot) => (
+                            <div
+                              key={slot}
+                              style={{
+                                background: `radial-gradient(circle at 35% 30%, #FFFFFF 0%, ${style.light} 48%, ${style.fill}44 100%)`,
+                                borderColor: style.fill,
+                              }}
+                              className="h-[74%] w-[74%] rounded-full border-2 shadow-[inset_0_3px_5px_rgba(0,0,0,0.28),0_1px_2px_rgba(255,255,255,0.85)]"
+                            />
+                          ))}
+                        </div>
+                        {pl && (
+                          <span
+                            style={{ backgroundColor: style.fill }}
+                            className="absolute -bottom-2 max-w-[94%] truncate rounded-md border border-white/60 px-2 py-0.5 text-[8.5px] font-black text-white shadow-md"
+                          >
+                            {pl.name.split(" ")[0]}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Center 3x3 Faceted 3D Crown Goal */}
+                <div className="pointer-events-none absolute top-[40%] left-[40%] h-[20%] w-[20%] border border-stone-800/60 bg-white shadow-[inset_0_0_8px_rgba(0,0,0,0.35)]">
+                  <svg viewBox="0 0 100 100" className="h-full w-full">
+                    <defs>
+                      <linearGradient id="ludo3dRed" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor={COLOR_STYLES.red.highlight} />
+                        <stop offset="55%" stopColor={COLOR_STYLES.red.fill} />
+                        <stop offset="100%" stopColor={COLOR_STYLES.red.dark} />
+                      </linearGradient>
+                      <linearGradient id="ludo3dGreen" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor={COLOR_STYLES.green.highlight} />
+                        <stop offset="55%" stopColor={COLOR_STYLES.green.fill} />
+                        <stop offset="100%" stopColor={COLOR_STYLES.green.dark} />
+                      </linearGradient>
+                      <linearGradient id="ludo3dYellow" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor={COLOR_STYLES.yellow.highlight} />
+                        <stop offset="55%" stopColor={COLOR_STYLES.yellow.fill} />
+                        <stop offset="100%" stopColor={COLOR_STYLES.yellow.dark} />
+                      </linearGradient>
+                      <linearGradient id="ludo3dBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor={COLOR_STYLES.blue.highlight} />
+                        <stop offset="55%" stopColor={COLOR_STYLES.blue.fill} />
+                        <stop offset="100%" stopColor={COLOR_STYLES.blue.dark} />
+                      </linearGradient>
+                    </defs>
+                    <polygon points="0,0 50,50 0,100" fill="url(#ludo3dRed)" />
+                    <polygon points="0,0 100,0 50,50" fill="url(#ludo3dGreen)" />
+                    <polygon points="100,0 100,100 50,50" fill="url(#ludo3dYellow)" />
+                    <polygon points="0,100 100,100 50,50" fill="url(#ludo3dBlue)" />
+                    <line x1="0" y1="0" x2="100" y2="100" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" />
+                    <line x1="100" y1="0" x2="0" y2="100" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" />
+                    <circle cx="50" cy="50" r="20" fill="#180810" stroke="#FDE047" strokeWidth="3.5" />
+                  </svg>
+                  <Crown className="absolute top-1/2 left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 text-[#FDE047] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
+                </div>
+
+                {/* Sculpted 3D Glossy Pawns */}
+                {Array.from(boardTokensByCoord.values()).map((stack) =>
+                  stack.map((item, sIdx) => {
+                    const spreadRadius = stack.length > 1 ? 1.18 : 0;
+                    const angle = (sIdx / Math.max(1, stack.length)) * Math.PI * 2;
+                    const leftPct = ((item.col + 0.5) / 15) * 100 + Math.cos(angle) * spreadRadius;
+                    const topPct = ((item.row + 0.5) / 15) * 100 + Math.sin(angle) * spreadRadius;
+                    const scaleFactor = stack.length > 1 ? 0.84 : 1;
+                    const pStyle = COLOR_STYLES[item.player.color];
+                    return (
+                      <button
+                        key={`${item.player.color}-${item.tokenIndex}`}
+                        type="button"
+                        disabled={!item.isMovable}
+                        onClick={() => handleMoveToken(item.tokenIndex)}
+                        style={{
+                          left: `${leftPct}%`,
+                          top: `${topPct}%`,
+                          transform: `translate(-50%, -56%) scale(${scaleFactor})`,
+                          background: `radial-gradient(circle at 34% 28%, #FFFFFF 0%, ${pStyle.highlight} 22%, ${pStyle.fill} 60%, ${pStyle.dark} 100%)`,
+                          borderBottomColor: pStyle.dark,
+                        }}
+                        aria-label={`${item.player.color} token ${item.tokenIndex + 1}`}
+                        className={`absolute z-20 flex h-[5.8%] w-[5.8%] items-center justify-center rounded-full border-2 border-white border-b-[3.5px] shadow-[0_5px_8px_rgba(0,0,0,0.68),inset_0_2px_3px_rgba(255,255,255,0.65)] transition-all duration-200 ${
+                          item.isMovable
+                            ? "z-30 cursor-pointer ring-4 ring-[#FDE047] animate-bounce hover:scale-125"
+                            : "cursor-default"
+                        }`}
+                      >
+                        {/* 3D Inner Crown Cap */}
+                        <span
+                          style={{
+                            background: `radial-gradient(circle at 30% 25%, #FFFFFF 0%, ${pStyle.light} 42%, ${pStyle.fill} 100%)`,
+                          }}
+                          className="h-[46%] w-[46%] rounded-full border border-white/85 shadow-inner"
+                        />
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
-
-            {/* Interactive Tokens Overlay */}
-            {Array.from(boardTokensByCoord.values()).map((stack) =>
-              stack.map((item, sIdx) => {
-                const spreadRadius = stack.length > 1 ? 1.15 : 0;
-                const angle = (sIdx / Math.max(1, stack.length)) * Math.PI * 2;
-                const leftPct = ((item.col + 0.5) / 15) * 100 + Math.cos(angle) * spreadRadius;
-                const topPct = ((item.row + 0.5) / 15) * 100 + Math.sin(angle) * spreadRadius;
-                const scaleFactor = stack.length > 1 ? 0.82 : 1;
-                const fillHex = COLOR_STYLES[item.player.color].fill;
-                return (
-                  <button
-                    key={`${item.player.color}-${item.tokenIndex}`}
-                    type="button"
-                    disabled={!item.isMovable}
-                    onClick={() => handleMoveToken(item.tokenIndex)}
-                    style={{
-                      left: `${leftPct}%`,
-                      top: `${topPct}%`,
-                      backgroundColor: fillHex,
-                      transform: `translate(-50%, -50%) scale(${scaleFactor})`,
-                    }}
-                    aria-label={`${item.player.color} token ${item.tokenIndex + 1}`}
-                    className={`absolute z-20 flex h-[5.3%] w-[5.3%] items-center justify-center rounded-full border-2 border-white shadow-[0_2px_6px_rgba(0,0,0,0.65)] transition-all duration-200 ${
-                      item.isMovable
-                        ? "z-30 cursor-pointer ring-4 ring-[#FDE047] animate-bounce hover:scale-125"
-                        : "cursor-default"
-                    }`}
-                  >
-                    <span className="h-[46%] w-[46%] rounded-full border border-white/80 bg-white/35" />
-                  </button>
-                );
-              })
-            )}
           </div>
 
-          {/* Player Cards + Dice Action Bar */}
+          {/* Player Cards + Directly Tappable 3D Dice & TAP Button Bar */}
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-center">
-            <div className="grid grid-cols-2 gap-1.5 sm:col-span-8">
+            <div className="grid grid-cols-2 gap-1.5 sm:col-span-7">
               {currentGame.players.length === 0 ? (
                 <div className="col-span-2 rounded-2xl border border-white/10 bg-white/5 px-3 py-3 text-center text-xs text-amber-100/80">
                   No players seated yet — tap &ldquo;Join Table&rdquo; above to take a color!
@@ -793,23 +902,28 @@ export function PartyLudoGameModal({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#E2B257]/40 bg-black/50 p-2.5 sm:col-span-4">
-              <DiceFace value={currentGame.diceValue} rolling={rollingAnim} />
+            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#E2B257]/55 bg-gradient-to-r from-[#280D18] via-[#1B0911] to-[#260D16] p-2.5 shadow-lg sm:col-span-5">
+              <TactileDiceButton
+                value={currentGame.diceValue}
+                rolling={rollingAnim}
+                canRoll={canRollNow}
+                onRoll={handleRollDice}
+              />
               <button
                 type="button"
-                disabled={!isMyTurn || currentGame.hasRolled || currentGame.phase !== "playing"}
+                disabled={!canRollNow}
                 onClick={handleRollDice}
-                className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-3 text-xs font-black text-[#1E0B0E] shadow-md transition-transform hover:brightness-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-200/60 border-b-[4px] border-b-[#925E12] bg-gradient-to-b from-[#FEF08A] via-[#F5B942] to-[#C8841E] px-3 text-sm font-black tracking-wide text-[#1E0B0E] shadow-lg transition-all hover:brightness-105 active:translate-y-0.5 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Dices className="h-4 w-4" />
+                <Dices className="h-4 w-4 shrink-0" />
                 <span>
                   {currentGame.phase !== "playing"
                     ? "Wait"
                     : !isMyTurn
                       ? "Wait..."
                       : currentGame.hasRolled
-                        ? "Tap Token"
-                        : "Roll Dice"}
+                        ? "Pick Token"
+                        : "TAP"}
                 </span>
               </button>
             </div>

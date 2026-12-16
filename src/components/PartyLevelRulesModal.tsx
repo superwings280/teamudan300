@@ -8,7 +8,7 @@ import {
   getPartyProfileFrame,
   type PartyProfileFrameId,
 } from "../lib/partyEngine";
-import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
+import { PartyAvatar, PartyEntryVehicleArtwork, PartyLevelBadge } from "./PartyLevelBadge";
 
 interface PartyLevelRulesModalProps {
   open: boolean;
@@ -239,12 +239,17 @@ export function PartyLevelRulesModal({
                           ({row.profileFrame.rangeLabel})
                         </span>
                       </p>
-                      <p className="mt-0.5 text-[11px] text-[#E6D4C2]/80">
-                        Entry Badge:{" "}
-                        <span className="font-bold text-amber-200">
-                          {row.entryBadge.icon} {row.entryBadge.title}
-                        </span>{" "}
-                        · {row.profileFrame.subtitle}
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#E6D4C2]/85">
+                        <PartyEntryVehicleArtwork level={row.level} size="sm" />
+                        <span>
+                          Vehicle &amp; Dome:{" "}
+                          <strong className="text-amber-200">{row.entryBadge.vehicleName}</strong>{" "}
+                          <span className="text-white/65">({row.entryBadge.domeLabel})</span>
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-amber-100/75">
+                        Chat Bubble:{" "}
+                        <span className="font-bold text-white">{row.chatBubble.name}</span>
                       </p>
                     </div>
                   </div>

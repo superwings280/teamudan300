@@ -106,6 +106,7 @@ export interface PartyUserProfile {
   lastShareXpAtIso?: string;
   equippedFrameId?: PartyProfileFrameId;
   equippedEntryBadgeId?: string;
+  equippedChatBubbleId?: string;
   privacyAccepted?: boolean;
   profileCompleted: boolean;
   bannedUntilIso: string; // "" | "PERMANENT" | ISO timestamp
@@ -139,6 +140,7 @@ export interface PartyPublicUserCard {
   level: number;
   equippedFrameId?: PartyProfileFrameId;
   equippedEntryBadgeId?: string;
+  equippedChatBubbleId?: string;
   watchMinutesTotal: number;
   liveMinutesTotal?: number;
   sharesCount: number;
@@ -186,6 +188,7 @@ export interface PartyChatMessage {
   text: string;
   entryBadgeTitle?: string;
   entryBadgeId?: string;
+  senderChatBubbleId?: string;
   createdAtIso: string;
 }
 

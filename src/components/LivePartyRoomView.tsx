@@ -120,6 +120,7 @@ import {
   syncPartyUserToFirestore,
 } from "../lib/partyFirestore";
 import {
+  PARTY_CHAT_BUBBLES,
   PARTY_COUNTRIES,
   PARTY_ENTRY_BADGES,
   PARTY_PROFILE_FRAMES,
@@ -132,6 +133,7 @@ import {
   formatRemainingRestriction,
   getCountryMeta,
   getDailyShareUsage,
+  getPartyChatBubble,
   getPartyEntryBadge,
   getPartyProfileFrame,
   isOfficialPlatformId,
@@ -157,7 +159,7 @@ import type {
 } from "../types/party";
 import type { LanguageCode } from "../types/portal";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
-import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
+import { PartyAvatar, PartyEntryVehicleArtwork, PartyLevelBadge } from "./PartyLevelBadge";
 import { PartyLevelRulesModal } from "./PartyLevelRulesModal";
 import { PartyLobbySlideBanner } from "./PartyLobbySlideBanner";
 import { PartyLudoGameModal } from "./PartyLudoGameModal";
@@ -481,7 +483,7 @@ export function LivePartyRoomView({
   const [ludoDefaultMode, setLudoDefaultMode] = useState<"solo" | "room">("solo");
   const [showPlatformAdminModal, setShowPlatformAdminModal] = useState(false);
   const [baggageOpen, setBaggageOpen] = useState(false);
-  const [baggageCategory, setBaggageCategory] = useState<"frames" | "badges">("frames");
+  const [baggageCategory, setBaggageCategory] = useState<"frames" | "badges" | "bubbles">("frames");
   const [legalModalTab, setLegalModalTab] = useState<LegalTabId | null>(null);
   const [dismissedWelcomeId, setDismissedWelcomeId] = useState("");
 
@@ -1882,6 +1884,7 @@ export function LivePartyRoomView({
   const handleEquipBaggage = async (payload: {
     frameId?: PartyProfileFrameId;
     entryBadgeId?: string;
+    chatBubbleId?: string;
   }) => {
     if (equippingBaggage) return;
     setEquippingBaggage(true);
@@ -3799,7 +3802,7 @@ export function LivePartyRoomView({
                 bursts={stageReactionBursts}
               />
 
-              {/* Level-Tiered Room Entry Badge Banner */}
+              {/* Level-Tiered Luxury Vehicle & Glowing Dome Room Entrance */}
               <AnimatePresence>
                 {!isSplitSlot &&
                   entryBanner &&
@@ -3811,22 +3814,31 @@ export function LivePartyRoomView({
                     return (
                       <motion.div
                         key={entryBanner.id}
-                        initial={{ opacity: 0, x: -24, scale: 0.94 }}
+                        initial={{ opacity: 0, x: -48, scale: 0.9 }}
                         animate={{ opacity: 1, x: 0, scale: 1 }}
-                        exit={{ opacity: 0, x: 24, scale: 0.95 }}
-                        className={`mb-1.5 flex max-w-md items-center justify-center gap-2 rounded-2xl border bg-gradient-to-r px-3 py-1.5 text-[11px] font-extrabold text-[#FFFDF7] backdrop-blur-md ${badge.bannerGradient} ${badge.borderClass} ${badge.glowClass}`}
+                        exit={{ opacity: 0, x: 48, scale: 0.92 }}
+                        transition={{ type: "spring", stiffness: 260, damping: 22 }}
+                        className={`relative mb-2 flex w-full max-w-md items-center gap-3 overflow-hidden rounded-2xl border-2 bg-gradient-to-r px-3.5 py-2 text-xs text-[#FFFDF7] backdrop-blur-md ${badge.bannerGradient} ${badge.borderClass} ${badge.glowClass}`}
                       >
-                        <span className="text-sm leading-none">{badge.icon}</span>
-                        <PartyLevelBadge level={entryBanner.senderLevel} size="xs" />
-                        <div className="min-w-0 leading-tight">
-                          <p className="truncate text-[11px] font-extrabold text-white">
-                            {entryBanner.senderName}{" "}
-                            <span className={`font-bold ${badge.textClass}`}>
-                              · {badge.title}
-                            </span>
-                          </p>
-                          <p className="truncate text-[9px] font-semibold text-white/80">
-                            {badge.rangeLabel} Entry Badge · Joined Party Stage
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_50%,rgba(255,255,255,0.2),transparent_55%)]"
+                        />
+                        <PartyEntryVehicleArtwork
+                          level={entryBanner.senderLevel}
+                          entryBadgeId={entryBanner.entryBadgeId}
+                          size="sm"
+                          className="relative z-10"
+                        />
+                        <div className="relative z-10 min-w-0 flex-1 leading-tight">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <PartyLevelBadge level={entryBanner.senderLevel} size="xs" />
+                            <p className="truncate text-xs font-black text-white">
+                              {entryBanner.senderName}
+                            </p>
+                          </div>
+                          <p className={`mt-0.5 truncate text-[10px] font-extrabold ${badge.textClass}`}>
+                            {badge.icon} {badge.vehicleName} · {badge.domeLabel}
                           </p>
                         </div>
                       </motion.div>
@@ -4064,6 +4076,17 @@ export function LivePartyRoomView({
                       m.type === "entry"
                         ? getPartyEntryBadge(m.senderLevel, m.entryBadgeId)
                         : null;
+                    const senderViewer =
+                      activeRoom.viewers.find(
+                        (v) => v.partyId.toLowerCase() === m.senderPartyId.toLowerCase()
+                      ) ||
+                      activeRoom.seats.find(
+                        (s) => s.occupantPartyId?.toLowerCase() === m.senderPartyId.toLowerCase()
+                      )?.occupant;
+                    const chatBubble = getPartyChatBubble(
+                      m.senderLevel,
+                      m.senderChatBubbleId || senderViewer?.equippedChatBubbleId
+                    );
                     const canReportComment = Boolean(
                       m.type === "chat" && profile && m.senderPartyId !== profile.partyId
                     );
@@ -4084,22 +4107,26 @@ export function LivePartyRoomView({
                     return (
                       <div
                         key={m.id}
-                        className={`w-fit max-w-[94%] rounded-xl px-2.5 py-1.5 text-xs leading-snug backdrop-blur-sm ${
+                        className={`relative w-fit max-w-[94%] overflow-hidden rounded-2xl px-3 py-1.5 text-xs leading-snug backdrop-blur-md transition-colors ${
                           m.type === "system"
-                            ? "border border-[#E2B257]/30 bg-[#3B190B]/65 text-amber-100"
+                            ? "border border-[#E2B257]/35 bg-[#3B190B]/75 text-amber-100"
                             : m.type === "share"
-                              ? "border border-emerald-400/35 bg-emerald-950/70 text-emerald-100"
+                              ? "border border-emerald-400/40 bg-emerald-950/75 text-emerald-100"
                               : m.type === "entry" && entryBadge
                                 ? `border bg-gradient-to-r ${entryBadge.bannerGradient} ${entryBadge.borderClass} text-white`
-                                : canReportComment
-                                  ? "bg-black/50 text-white transition-colors hover:bg-black/65"
-                                  : "bg-black/50 text-white"
+                                : `${chatBubble.containerClass} ${chatBubble.bodyTextClass}`
                         }`}
                       >
+                        {m.type === "chat" && (
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent ${chatBubble.topTrimClass} to-transparent opacity-85`}
+                          />
+                        )}
                         {m.type === "system" ? (
                           <p className="font-semibold">{m.text}</p>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="relative z-10 flex flex-wrap items-center gap-1.5">
                             <PartyLevelBadge level={m.senderLevel} size="xs" />
                             {isSenderOfficial ? (
                               <span
@@ -4140,13 +4167,20 @@ export function LivePartyRoomView({
                               <span
                                 className={`rounded-md bg-black/35 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide ${entryBadge.textClass}`}
                               >
-                                {entryBadge.icon} {entryBadge.title}
+                                {entryBadge.icon} {entryBadge.vehicleName}
+                              </span>
+                            )}
+                            {m.type === "chat" && (
+                              <span aria-hidden="true" className="text-[10px]">
+                                {chatBubble.gemEmoji}
                               </span>
                             )}
                             <button
                               type="button"
                               onClick={() => void handleInspectUser(m.senderPartyId)}
-                              className="font-extrabold text-[#FDE68A] hover:underline"
+                              className={`font-extrabold hover:underline ${
+                                m.type === "chat" ? chatBubble.nameTextClass : "text-[#FDE68A]"
+                              }`}
                             >
                               {m.senderName}
                             </button>
@@ -5026,70 +5060,110 @@ export function LivePartyRoomView({
                     return (
                       <div className="relative overflow-hidden rounded-3xl border border-[#D4B48C] bg-white/95 text-[#240F19] shadow-lg">
                         <div
-                          className={`relative h-16 bg-gradient-to-r ${palette.bannerGradient} px-5 sm:h-20`}
+                          className={`relative h-28 overflow-hidden bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4 pb-8 sm:h-32`}
                         >
+                          {/* Royal Arch & Filigree Luxury Backdrop */}
+                          <svg
+                            viewBox="0 0 400 120"
+                            preserveAspectRatio="none"
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 h-full w-full opacity-30"
+                          >
+                            <path
+                              d="M0 110 Q100 35 200 110 T400 110"
+                              fill="none"
+                              stroke="#FDE68A"
+                              strokeWidth="1.5"
+                            />
+                            <path
+                              d="M20 120 Q120 15 200 75 T380 120"
+                              fill="none"
+                              stroke="#FFFFFF"
+                              strokeOpacity="0.6"
+                              strokeWidth="1"
+                            />
+                            <circle cx="320" cy="36" r="24" stroke="#FDE047" strokeOpacity="0.35" strokeWidth="1" fill="none" />
+                            <circle cx="320" cy="36" r="14" stroke="#FDE047" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="3 3" fill="none" />
+                          </svg>
                           <div
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_85%_20%,rgba(254,240,138,0.28),transparent_55%)]"
+                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_25%,rgba(255,255,255,0.22),transparent_50%),radial-gradient(circle_at_85%_25%,rgba(254,240,138,0.32),transparent_55%)]"
                           />
-                          <Crown
-                            aria-hidden="true"
-                            className="pointer-events-none absolute top-2 right-5 h-14 w-14 text-white/12 sm:h-16 sm:w-16"
-                          />
-                          <div className="relative z-10 flex h-full items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setShowLevelRulesModal(true)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#FDE047]/45 bg-black/35 px-3 py-1.5 text-[11px] font-extrabold text-[#FDE68A] backdrop-blur-sm transition-colors hover:bg-black/55"
-                            >
-                              <Trophy className="h-3.5 w-3.5 text-[#FDE047]" />
-                              <span>Level Rules</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleInspectUser(profile.partyId, {
-                                  partyId: profile.partyId,
-                                  name: profile.name,
-                                  dp: profile.dp,
-                                  gender: profile.gender,
-                                  dob: profile.dob,
-                                  age: myAge,
-                                  country: profile.country,
-                                  bio: profile.bio,
-                                  xp: profile.xp,
-                                  level: myLevelMeta.level,
-                                  equippedFrameId: profile.equippedFrameId,
-                                  equippedEntryBadgeId: profile.equippedEntryBadgeId,
-                                  watchMinutesTotal: profile.watchMinutesTotal,
-                                  liveMinutesTotal: profile.liveMinutesTotal || 0,
-                                  sharesCount: profile.sharesCount,
-                                  isBanned,
-                                  isGlobalCommentMuted: isTimeRestrictionActive(
-                                    profile.globalCommentMutedUntilIso
-                                  ),
-                                  isOfficialAdmin: amIOfficialAdmin,
-                                  isPlatformAdmin: amIPlatformAdmin,
-                                  officialTitle:
-                                    profile.officialTitle ||
-                                    (amIOfficialAdmin
-                                      ? "Official Platform Founder · Built-In Admin Powers (501001)"
-                                      : amIPlatformAdmin
-                                        ? "Authorized Platform Admin"
-                                        : undefined),
-                                  followersCount: profile.followers?.length || 0,
-                                  followingCount: profile.following?.length || 0,
-                                  friendsCount: myFriendsCount,
-                                })
-                              }
-                              className="rounded-xl border border-white/25 bg-black/30 px-3 py-1.5 text-[11px] font-extrabold text-white backdrop-blur-sm transition-colors hover:bg-black/50"
-                            >
-                              Preview Card
-                            </button>
+                          <div className="relative z-10 flex items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold text-[#FEF3C7]">
+                                <span>{getCountryMeta(profile.country).flag}</span>
+                                <span>{profile.country}</span>
+                                <span aria-hidden="true" className="text-white/40">·</span>
+                                <span className="text-[#FDE047]">{palette.tierName}</span>
+                              </div>
+                              <p className="truncate text-[11px] font-semibold text-white/85">
+                                {myEntryBadge.vehicleName} · {myEntryBadge.domeLabel}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowLevelRulesModal(true)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-[#FDE047]/45 bg-black/35 px-3 py-1.5 text-[11px] font-extrabold text-[#FDE68A] backdrop-blur-sm transition-colors hover:bg-black/55"
+                              >
+                                <Trophy className="h-3.5 w-3.5 text-[#FDE047]" />
+                                <span>Level Rules</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleInspectUser(profile.partyId, {
+                                    partyId: profile.partyId,
+                                    name: profile.name,
+                                    dp: profile.dp,
+                                    gender: profile.gender,
+                                    dob: profile.dob,
+                                    age: myAge,
+                                    country: profile.country,
+                                    bio: profile.bio,
+                                    xp: profile.xp,
+                                    level: myLevelMeta.level,
+                                    equippedFrameId: profile.equippedFrameId,
+                                    equippedEntryBadgeId: profile.equippedEntryBadgeId,
+                                    equippedChatBubbleId: profile.equippedChatBubbleId,
+                                    watchMinutesTotal: profile.watchMinutesTotal,
+                                    liveMinutesTotal: profile.liveMinutesTotal || 0,
+                                    sharesCount: profile.sharesCount,
+                                    isBanned,
+                                    isGlobalCommentMuted: isTimeRestrictionActive(
+                                      profile.globalCommentMutedUntilIso
+                                    ),
+                                    isOfficialAdmin: amIOfficialAdmin,
+                                    isPlatformAdmin: amIPlatformAdmin,
+                                    officialTitle:
+                                      profile.officialTitle ||
+                                      (amIOfficialAdmin
+                                        ? "Official Platform Founder · Built-In Admin Powers (501001)"
+                                        : amIPlatformAdmin
+                                          ? "Authorized Platform Admin"
+                                          : undefined),
+                                    followersCount: profile.followers?.length || 0,
+                                    followingCount: profile.following?.length || 0,
+                                    friendsCount: myFriendsCount,
+                                  })
+                                }
+                                className="rounded-xl border border-white/25 bg-black/30 px-3 py-1.5 text-[11px] font-extrabold text-white backdrop-blur-sm transition-colors hover:bg-black/50"
+                              >
+                                Preview Card
+                              </button>
+                            </div>
+                          </div>
+                          <div className="pointer-events-none absolute right-5 bottom-1.5 opacity-85">
+                            <PartyEntryVehicleArtwork
+                              level={myLevelMeta.level}
+                              entryBadgeId={profile.equippedEntryBadgeId}
+                              size="sm"
+                            />
                           </div>
                         </div>
 
-                        <div className="-mt-10 px-5 pb-5 sm:-mt-11 sm:px-6 sm:pb-6">
+                        <div className="-mt-11 px-5 pb-5 sm:-mt-12 sm:px-6 sm:pb-6">
                           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-end">
                             <div className="flex flex-col gap-4 sm:flex-row sm:items-end lg:col-span-7">
                               <div className="relative w-fit shrink-0">
@@ -5578,7 +5652,7 @@ export function LivePartyRoomView({
                         >
                           <div className="space-y-3 px-5 py-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="inline-flex rounded-xl border border-[#DEC49E] bg-[#FCF7EF] p-1">
+                              <div className="inline-flex flex-wrap rounded-xl border border-[#DEC49E] bg-[#FCF7EF] p-1">
                                 <button
                                   type="button"
                                   onClick={() => setBaggageCategory("frames")}
@@ -5588,7 +5662,7 @@ export function LivePartyRoomView({
                                       : "text-[#6E4D59] hover:text-[#240F19]"
                                   }`}
                                 >
-                                  Animated Frames ({PARTY_PROFILE_FRAMES.length})
+                                  Royal Frames ({PARTY_PROFILE_FRAMES.length})
                                 </button>
                                 <button
                                   type="button"
@@ -5599,7 +5673,18 @@ export function LivePartyRoomView({
                                       : "text-[#6E4D59] hover:text-[#240F19]"
                                   }`}
                                 >
-                                  Entry Badges ({PARTY_ENTRY_BADGES.length})
+                                  Vehicles &amp; Domes ({PARTY_ENTRY_BADGES.length})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBaggageCategory("bubbles")}
+                                  className={`h-8 rounded-lg px-3 text-xs font-extrabold transition-colors ${
+                                    baggageCategory === "bubbles"
+                                      ? "bg-[#2C101D] text-[#FDE047]"
+                                      : "text-[#6E4D59] hover:text-[#240F19]"
+                                  }`}
+                                >
+                                  Chat Bubbles ({PARTY_CHAT_BUBBLES.length})
                                 </button>
                               </div>
                               <span className="text-[11px] font-bold text-[#8E6A75]">
@@ -5682,7 +5767,7 @@ export function LivePartyRoomView({
                                   );
                                 })}
                               </div>
-                            ) : (
+                            ) : baggageCategory === "badges" ? (
                               <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2">
                                 {PARTY_ENTRY_BADGES.map((badge) => {
                                   const unlocked = myLevelMeta.level >= badge.minLevel;
@@ -5694,7 +5779,7 @@ export function LivePartyRoomView({
                                   return (
                                     <div
                                       key={badge.id}
-                                      className={`flex w-60 shrink-0 snap-start flex-col justify-between gap-2.5 rounded-2xl border p-3 ${
+                                      className={`flex w-64 shrink-0 snap-start flex-col justify-between gap-2.5 rounded-2xl border p-3 ${
                                         isEquipped
                                           ? "border-[#C8923E] bg-[#2C101D] text-white shadow-md"
                                           : unlocked
@@ -5704,13 +5789,20 @@ export function LivePartyRoomView({
                                     >
                                       <div className="flex min-w-0 items-center gap-2.5">
                                         <div
-                                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border bg-gradient-to-br text-lg ${badge.bannerGradient} ${badge.borderClass}`}
+                                          className={`flex shrink-0 items-center justify-center rounded-xl border bg-gradient-to-br p-1 ${badge.bannerGradient} ${badge.borderClass}`}
                                         >
-                                          {badge.icon}
+                                          <PartyEntryVehicleArtwork
+                                            level={badge.minLevel}
+                                            entryBadgeId={badge.id}
+                                            size="sm"
+                                          />
                                         </div>
                                         <div className="min-w-0">
                                           <p className="truncate text-xs font-extrabold">
-                                            {badge.title}
+                                            {badge.vehicleName}
+                                          </p>
+                                          <p className="truncate text-[10px] font-semibold opacity-80">
+                                            {badge.domeLabel}
                                           </p>
                                           <p
                                             className={`text-[10px] font-bold ${
@@ -5740,8 +5832,80 @@ export function LivePartyRoomView({
                                         {isEquipped
                                           ? "Equipped"
                                           : unlocked
-                                            ? "Equip Badge"
+                                            ? "Equip Vehicle"
                                             : `🔒 Lv.${badge.minLevel}`}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2">
+                                {PARTY_CHAT_BUBBLES.map((bubble) => {
+                                  const unlocked = myLevelMeta.level >= bubble.minLevel;
+                                  const activeBubble = getPartyChatBubble(
+                                    myLevelMeta.level,
+                                    profile.equippedChatBubbleId
+                                  );
+                                  const isEquipped = unlocked && activeBubble.id === bubble.id;
+                                  return (
+                                    <div
+                                      key={bubble.id}
+                                      className={`flex w-64 shrink-0 snap-start flex-col justify-between gap-2.5 rounded-2xl border p-3 ${
+                                        isEquipped
+                                          ? "border-[#C8923E] bg-[#2C101D] text-white shadow-md"
+                                          : unlocked
+                                            ? "border-[#DEC49E] bg-[#FCF7EF] text-[#240F19]"
+                                            : "border-[#E6D9C7] bg-[#F5EFE6] text-[#7D5B66] opacity-70"
+                                      }`}
+                                    >
+                                      <div>
+                                        <div
+                                          className={`relative overflow-hidden rounded-xl px-2.5 py-2 text-[11px] ${bubble.containerClass} ${bubble.bodyTextClass}`}
+                                        >
+                                          <span
+                                            aria-hidden="true"
+                                            className={`pointer-events-none absolute inset-x-2 top-0 h-[1.5px] bg-gradient-to-r from-transparent ${bubble.topTrimClass} to-transparent`}
+                                          />
+                                          <span className="mr-1">{bubble.gemEmoji}</span>
+                                          <span className={`font-extrabold ${bubble.nameTextClass}`}>
+                                            {profile.name.split(" ")[0]}
+                                          </span>
+                                          <span>: Welcome to my Royal Party!</span>
+                                        </div>
+                                        <p className="mt-2 truncate text-xs font-extrabold">
+                                          {bubble.name}
+                                        </p>
+                                        <p
+                                          className="font-mono-tabular text-[10px] font-bold"
+                                          style={{
+                                            color: isEquipped ? bubble.accentHex : "#8E1E3B",
+                                          }}
+                                        >
+                                          {unlocked
+                                            ? `Unlocked · ${bubble.rangeLabel}`
+                                            : `🔒 Unlocks at Lv.${bubble.minLevel}`}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={!unlocked || isEquipped || equippingBaggage}
+                                        onClick={() =>
+                                          void handleEquipBaggage({ chatBubbleId: bubble.id })
+                                        }
+                                        className={`h-9 w-full rounded-xl text-[11px] font-extrabold ${
+                                          isEquipped
+                                            ? "bg-emerald-600 text-white"
+                                            : unlocked
+                                              ? "bg-[#2C101D] text-[#FDE047] hover:bg-[#3F1629]"
+                                              : "border border-[#DEC49E] bg-white text-[#7D5B66]"
+                                        }`}
+                                      >
+                                        {isEquipped
+                                          ? "Equipped"
+                                          : unlocked
+                                            ? "Equip Bubble"
+                                            : `🔒 Lv.${bubble.minLevel}`}
                                       </button>
                                     </div>
                                   );
@@ -6417,48 +6581,112 @@ export function LivePartyRoomView({
                 onClick={(e) => e.stopPropagation()}
                 className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 ${palette.cardBorder} bg-gradient-to-b from-[#230B15] via-[#17070F] to-[#0F050A] text-white ${palette.glowShadow}`}
               >
-                {/* Clean Tier-Matched Metallic Banner — Zero Text Crossing Over DP! */}
-                <div
-                  className={`relative h-20 overflow-hidden bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4`}
-                >
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.22),transparent_55%),radial-gradient(circle_at_85%_80%,rgba(254,240,138,0.24),transparent_50%)]"
-                  />
-                  <Crown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -right-2 bottom-1 h-16 w-16 rotate-12 text-white/12"
-                  />
-                  <div className="relative z-10 flex items-center justify-between gap-2">
-                    {isInspectedOfficial ? (
-                      <span className="inline-flex items-center gap-1 rounded-lg border border-[#FEF08A]/75 bg-black/45 px-2.5 py-1 text-[10px] font-black tracking-wide text-[#FEF08A] backdrop-blur-sm">
-                        <Crown className="h-3 w-3" />
-                        <span>OFFICIAL ID · 501001</span>
-                      </span>
-                    ) : isInspectedPlatformAdmin ? (
-                      <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/60 bg-indigo-950/60 px-2.5 py-1 text-[10px] font-extrabold text-indigo-100 backdrop-blur-sm">
-                        <ShieldCheck className="h-3 w-3" />
-                        <span>PLATFORM ADMIN</span>
-                      </span>
-                    ) : (
-                      <span />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInspectedUser(null);
-                        setInspectedSeat(null);
-                      }}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-black/35 text-white backdrop-blur-sm hover:bg-black/60"
+                {/* Rich Royal Profile Card Cover Header — Filigree Arch, Country, Tier Crest & Vehicle Preview */}
+                {(() => {
+                  const inspectedFrame = getPartyProfileFrame(
+                    lv.level,
+                    inspectedUser.equippedFrameId
+                  );
+                  const inspectedEntry = getPartyEntryBadge(
+                    lv.level,
+                    inspectedUser.equippedEntryBadgeId
+                  );
+                  const inspectedBubble = getPartyChatBubble(
+                    lv.level,
+                    inspectedUser.equippedChatBubbleId
+                  );
+                  return (
+                    <div
+                      className={`relative h-32 overflow-hidden bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4 pb-10 sm:h-36`}
                     >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
+                      {/* Royal Filigree Palace Arch & Radial Luxury Spotlight */}
+                      <svg
+                        viewBox="0 0 420 140"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
+                      >
+                        <path
+                          d="M0 125 Q105 40 210 125 T420 125"
+                          fill="none"
+                          stroke="#FDE68A"
+                          strokeWidth="1.6"
+                        />
+                        <path
+                          d="M24 135 Q130 22 210 82 T396 135"
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeOpacity="0.65"
+                          strokeWidth="1.1"
+                        />
+                        <circle cx="330" cy="48" r="32" stroke="#FDE047" strokeOpacity="0.4" strokeWidth="1.2" fill="none" />
+                        <circle cx="330" cy="48" r="20" stroke="#FDE047" strokeOpacity="0.55" strokeWidth="1" strokeDasharray="3 3" fill="none" />
+                      </svg>
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_22%,rgba(255,255,255,0.22),transparent_52%),radial-gradient(circle_at_84%_72%,rgba(254,240,138,0.26),transparent_55%)]"
+                      />
+
+                      <div className="relative z-10 flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-1">
+                          {isInspectedOfficial ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-[#FEF08A]/80 bg-black/50 px-2.5 py-1 text-[10px] font-black tracking-wide text-[#FEF08A] backdrop-blur-sm">
+                              <Crown className="h-3 w-3" />
+                              <span>OFFICIAL FOUNDER · 501001</span>
+                            </span>
+                          ) : isInspectedPlatformAdmin ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/65 bg-indigo-950/65 px-2.5 py-1 text-[10px] font-extrabold text-indigo-100 backdrop-blur-sm">
+                              <ShieldCheck className="h-3 w-3" />
+                              <span>PLATFORM ADMIN</span>
+                            </span>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-black/35 px-2.5 py-1 text-[11px] font-extrabold text-[#FEF3C7] backdrop-blur-sm">
+                              <span>{getCountryMeta(inspectedUser.country).flag}</span>
+                              <span>{inspectedUser.country}</span>
+                              <span aria-hidden="true" className="text-white/40">·</span>
+                              <span className="text-[#FDE047]">{palette.tierName}</span>
+                            </div>
+                          )}
+                          <p className="truncate text-[11px] font-bold text-white/90 drop-shadow-xs">
+                            {inspectedFrame.name} · {inspectedBubble.gemEmoji} {inspectedBubble.name}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInspectedUser(null);
+                            setInspectedSeat(null);
+                          }}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-black/40 text-white backdrop-blur-sm hover:bg-black/65"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {/* Cover Right-Bottom Showcase: User's Entry Vehicle + Dome */}
+                      <div className="pointer-events-none absolute right-5 bottom-2 flex items-center gap-2">
+                        <div className="hidden text-right sm:block">
+                          <p className="text-[10px] font-extrabold text-[#FEF08A]">
+                            {inspectedEntry.vehicleName}
+                          </p>
+                          <p className="text-[9px] font-semibold text-white/80">
+                            {inspectedEntry.domeLabel}
+                          </p>
+                        </div>
+                        <PartyEntryVehicleArtwork
+                          level={lv.level}
+                          entryBadgeId={inspectedUser.equippedEntryBadgeId}
+                          size="sm"
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="px-5 pb-5">
                   {/* Unclipped Level-Framed Portrait Avatar + 3D Level Emblem */}
-                  <div className="relative z-20 -mt-10 flex items-end justify-between gap-3">
+                  <div className="relative z-20 -mt-12 flex items-end justify-between gap-3">
                     <div className="relative">
                       <PartyAvatar
                         dp={inspectedUser.dp}

@@ -292,11 +292,27 @@ export const PARTY_XP_REWARDS = {
   WATCH_TICK_MIN_INTERVAL_MS: 58 * 1000, // Strict ~1 min server anti-cheat guard
 } as const;
 
+export type PartyEntryVehicleType =
+  | "chariot"
+  | "superbike"
+  | "coupe"
+  | "speedboat"
+  | "hyperbike"
+  | "helicopter"
+  | "carriage"
+  | "rolls"
+  | "jet"
+  | "yacht";
+
 export interface PartyEntryBadgeSpec {
   id: string;
   minLevel: number;
   rangeLabel: string;
   title: string;
+  vehicleType: PartyEntryVehicleType;
+  vehicleName: string;
+  domeLabel: string;
+  domeAccentHex: string;
   icon: string;
   bannerGradient: string;
   borderClass: string;
@@ -310,120 +326,160 @@ export const PARTY_ENTRY_BADGES: PartyEntryBadgeSpec[] = [
     id: "bronze-spark",
     minLevel: 1,
     rangeLabel: "Lv.1–4",
-    title: "Bronze Spark",
-    icon: "✦",
+    title: "Bronze Spark Chariot",
+    vehicleType: "chariot",
+    vehicleName: "Bronze Spark Scooter",
+    domeLabel: "Amber Ember Dome",
+    domeAccentHex: "#F59E0B",
+    icon: "🛵",
     bannerGradient: "from-[#451A03] via-[#92400E] to-[#B45309]",
-    borderClass: "border-[#FCD34D]/70",
+    borderClass: "border-[#FCD34D]/75",
     textClass: "text-[#FEF3C7]",
-    glowClass: "shadow-[0_0_12px_rgba(217,119,6,0.28)]",
+    glowClass: "shadow-[0_0_14px_rgba(217,119,6,0.34)]",
     grandEntrance: false,
   },
   {
     id: "silver-wing",
     minLevel: 5,
     rangeLabel: "Lv.5–9",
-    title: "Silver Wing Rider",
-    icon: "🪽",
+    title: "Silver Falcon Bike",
+    vehicleType: "superbike",
+    vehicleName: "Silver Falcon Cruiser",
+    domeLabel: "Lunar Chrome Dome",
+    domeAccentHex: "#E2E8F0",
+    icon: "🏍️",
     bannerGradient: "from-[#1E293B] via-[#475569] to-[#64748B]",
     borderClass: "border-[#CBD5E1]",
     textClass: "text-[#F1F5F9]",
-    glowClass: "shadow-[0_0_14px_rgba(203,213,225,0.32)]",
+    glowClass: "shadow-[0_0_16px_rgba(203,213,225,0.38)]",
     grandEntrance: false,
   },
   {
     id: "emerald-guard",
     minLevel: 10,
     rangeLabel: "Lv.10–14",
-    title: "Emerald Vanguard",
-    icon: "🛡️",
+    title: "Emerald GT Coupe",
+    vehicleType: "coupe",
+    vehicleName: "Emerald Royal GT",
+    domeLabel: "Jade Canopy Dome",
+    domeAccentHex: "#34D399",
+    icon: "🏎️",
     bannerGradient: "from-[#064E3B] via-[#059669] to-[#10B981]",
     borderClass: "border-[#6EE7B7]",
     textClass: "text-[#D1FAE5]",
-    glowClass: "shadow-[0_0_16px_rgba(16,185,129,0.38)]",
+    glowClass: "shadow-[0_0_18px_rgba(16,185,129,0.42)]",
     grandEntrance: true,
   },
   {
     id: "jade-knight",
     minLevel: 15,
     rangeLabel: "Lv.15–19",
-    title: "Jade Star Knight",
-    icon: "⭐",
+    title: "Jade Sea Speedboat",
+    vehicleType: "speedboat",
+    vehicleName: "Jade Wave Speedboat",
+    domeLabel: "Aqua Prism Dome",
+    domeAccentHex: "#2DD4BF",
+    icon: "🚤",
     bannerGradient: "from-[#064E3B] via-[#0F766E] to-[#CA8A04]",
     borderClass: "border-[#5EEAD4]",
     textClass: "text-[#CCFBF1]",
-    glowClass: "shadow-[0_0_18px_rgba(20,184,166,0.4)]",
+    glowClass: "shadow-[0_0_20px_rgba(20,184,166,0.45)]",
     grandEntrance: true,
   },
   {
     id: "sapphire-sovereign",
     minLevel: 20,
     rangeLabel: "Lv.20–29",
-    title: "Sapphire Sovereign",
-    icon: "💎",
+    title: "Sapphire Hyperbike",
+    vehicleType: "hyperbike",
+    vehicleName: "Sapphire Turbo Superbike",
+    domeLabel: "Celestial Blue Dome",
+    domeAccentHex: "#60A5FA",
+    icon: "⚡",
     bannerGradient: "from-[#0F172A] via-[#1D4ED8] to-[#0891B2]",
     borderClass: "border-[#60A5FA]",
     textClass: "text-[#DBEAFE]",
-    glowClass: "shadow-[0_0_20px_rgba(59,130,246,0.45)]",
+    glowClass: "shadow-[0_0_22px_rgba(59,130,246,0.48)]",
     grandEntrance: true,
   },
   {
     id: "ruby-phoenix",
     minLevel: 30,
     rangeLabel: "Lv.30–39",
-    title: "Ruby Phoenix",
-    icon: "🔥",
+    title: "Ruby Flame Chopper",
+    vehicleType: "helicopter",
+    vehicleName: "Ruby Phoenix Helicopter",
+    domeLabel: "Crimson Halo Dome",
+    domeAccentHex: "#FB7185",
+    icon: "🚁",
     bannerGradient: "from-[#4C0519] via-[#BE123C] to-[#EA580C]",
     borderClass: "border-[#FDA4AF]",
     textClass: "text-[#FFE4E6]",
-    glowClass: "shadow-[0_0_22px_rgba(244,63,94,0.48)]",
+    glowClass: "shadow-[0_0_24px_rgba(244,63,94,0.52)]",
     grandEntrance: true,
   },
   {
     id: "amethyst-warlord",
     minLevel: 40,
     rangeLabel: "Lv.40–49",
-    title: "Amethyst Warlord",
-    icon: "⚡",
+    title: "Amethyst Royal Carriage",
+    vehicleType: "carriage",
+    vehicleName: "Amethyst Imperial Carriage",
+    domeLabel: "Royal Nebula Dome",
+    domeAccentHex: "#E879F9",
+    icon: "🎠",
     bannerGradient: "from-[#3B0764] via-[#7E22CE] to-[#C026D3]",
     borderClass: "border-[#E879F9]",
     textClass: "text-[#FAE8FF]",
-    glowClass: "shadow-[0_0_24px_rgba(192,38,211,0.48)]",
+    glowClass: "shadow-[0_0_26px_rgba(192,38,211,0.54)]",
     grandEntrance: true,
   },
   {
     id: "obsidian-emperor",
     minLevel: 50,
     rangeLabel: "Lv.50–59",
-    title: "Obsidian Emperor",
-    icon: "👑",
+    title: "Obsidian Gold Phantom",
+    vehicleType: "rolls",
+    vehicleName: "Sovereign Gold Limousine",
+    domeLabel: "Imperial Sun Dome",
+    domeAccentHex: "#FACC15",
+    icon: "🚘",
     bannerGradient: "from-[#1C1917] via-[#854D0E] to-[#EAB308]",
     borderClass: "border-[#FACC15]",
     textClass: "text-[#FEF08A]",
-    glowClass: "shadow-[0_0_26px_rgba(234,179,8,0.5)]",
+    glowClass: "shadow-[0_0_28px_rgba(234,179,8,0.58)]",
     grandEntrance: true,
   },
   {
     id: "celestial-maharaja",
     minLevel: 60,
     rangeLabel: "Lv.60–74",
-    title: "Celestial Maharaja",
-    icon: "🌟",
+    title: "Celestial Maharaja Jet",
+    vehicleType: "jet",
+    vehicleName: "Maharaja Private Jet",
+    domeLabel: "Golden Star Dome",
+    domeAccentHex: "#FDE047",
+    icon: "🛩️",
     bannerGradient: "from-[#1E1B4B] via-[#4338CA] to-[#D97706]",
     borderClass: "border-[#FDE047]",
     textClass: "text-[#FEF9C3]",
-    glowClass: "shadow-[0_0_28px_rgba(250,204,21,0.5)]",
+    glowClass: "shadow-[0_0_30px_rgba(250,204,21,0.58)]",
     grandEntrance: true,
   },
   {
     id: "mythic-diamond",
     minLevel: 75,
     rangeLabel: "Lv.75+",
-    title: "Mythic Diamond Legend",
-    icon: "💠",
+    title: "Mythic Diamond Yacht",
+    vehicleType: "yacht",
+    vehicleName: "Imperial Diamond Mega-Yacht",
+    domeLabel: "Crystal Celestial Dome",
+    domeAccentHex: "#7DD3FC",
+    icon: "🛳️",
     bannerGradient: "from-[#0C4A6E] via-[#0284C7] to-[#EAB308]",
     borderClass: "border-[#7DD3FC]",
     textClass: "text-[#E0F2FE]",
-    glowClass: "shadow-[0_0_32px_rgba(56,189,248,0.6)]",
+    glowClass: "shadow-[0_0_34px_rgba(56,189,248,0.65)]",
     grandEntrance: true,
   },
 ];
@@ -445,6 +501,154 @@ export function getPartyEntryBadge(rawLevel: number, preferredBadgeId?: string):
     }
   }
   return PARTY_ENTRY_BADGES[0];
+}
+
+export interface PartyChatBubbleSpec {
+  id: string;
+  minLevel: number;
+  rangeLabel: string;
+  name: string;
+  subtitle: string;
+  containerClass: string;
+  accentHex: string;
+  gemEmoji: string;
+  nameTextClass: string;
+  bodyTextClass: string;
+  topTrimClass: string;
+}
+
+export const PARTY_CHAT_BUBBLES: PartyChatBubbleSpec[] = [
+  {
+    id: "bubble-velvet-bronze",
+    minLevel: 1,
+    rangeLabel: "Lv.1–4",
+    name: "Velvet Bronze Scroll",
+    subtitle: "Warm copper glass bubble with hairline gold edge",
+    containerClass:
+      "border border-amber-400/35 bg-gradient-to-r from-[#2D140C]/88 via-[#431F10]/85 to-[#28120B]/88 shadow-[0_3px_12px_rgba(180,83,9,0.22)]",
+    accentHex: "#F59E0B",
+    gemEmoji: "✦",
+    nameTextClass: "text-[#FDE68A]",
+    bodyTextClass: "text-[#FFFBEB]",
+    topTrimClass: "via-amber-300/65",
+  },
+  {
+    id: "bubble-silver-falcon",
+    minLevel: 5,
+    rangeLabel: "Lv.5–9",
+    name: "Silver Falcon Silk",
+    subtitle: "Crisp platinum-slate sheen & lunar corner crest",
+    containerClass:
+      "border border-slate-300/45 bg-gradient-to-r from-[#1E293B]/90 via-[#334155]/88 to-[#1E293B]/90 shadow-[0_3px_14px_rgba(148,163,184,0.25)]",
+    accentHex: "#E2E8F0",
+    gemEmoji: "🪽",
+    nameTextClass: "text-white",
+    bodyTextClass: "text-slate-100",
+    topTrimClass: "via-white/75",
+  },
+  {
+    id: "bubble-emerald-lotus",
+    minLevel: 10,
+    rangeLabel: "Lv.10–19",
+    name: "Emerald Jade Palace",
+    subtitle: "Gilded jade crystal surface & emerald corner shimmer",
+    containerClass:
+      "border border-emerald-300/55 bg-gradient-to-r from-[#042F24]/92 via-[#065F46]/88 to-[#053B2C]/92 shadow-[0_4px_16px_rgba(16,185,129,0.3)]",
+    accentHex: "#34D399",
+    gemEmoji: "❖",
+    nameTextClass: "text-[#A7F3D0]",
+    bodyTextClass: "text-emerald-50",
+    topTrimClass: "via-emerald-300/80",
+  },
+  {
+    id: "bubble-sapphire-darbar",
+    minLevel: 20,
+    rangeLabel: "Lv.20–29",
+    name: "Sapphire Darbar Crest",
+    subtitle: "Midnight royal blue ribbon with golden filigree",
+    containerClass:
+      "border border-sky-300/60 bg-gradient-to-r from-[#0C1D4A]/92 via-[#1E40AF]/88 to-[#0F2A5E]/92 shadow-[0_4px_18px_rgba(59,130,246,0.36)]",
+    accentHex: "#60A5FA",
+    gemEmoji: "💎",
+    nameTextClass: "text-[#BAE6FD]",
+    bodyTextClass: "text-sky-50",
+    topTrimClass: "via-sky-200/85",
+  },
+  {
+    id: "bubble-ruby-phoenix",
+    minLevel: 30,
+    rangeLabel: "Lv.30–39",
+    name: "Ruby Phoenix Flame",
+    subtitle: "Crimson velvet royal banner with rose-gold trim",
+    containerClass:
+      "border border-rose-300/65 bg-gradient-to-r from-[#4C0519]/94 via-[#9F1239]/88 to-[#6B1220]/92 shadow-[0_4px_20px_rgba(244,63,94,0.4)]",
+    accentHex: "#FB7185",
+    gemEmoji: "🔥",
+    nameTextClass: "text-[#FDE68A]",
+    bodyTextClass: "text-rose-50",
+    topTrimClass: "via-amber-300/85",
+  },
+  {
+    id: "bubble-amethyst-imperial",
+    minLevel: 40,
+    rangeLabel: "Lv.40–49",
+    name: "Amethyst Imperial Aura",
+    subtitle: "Deep violet imperial casing & starlight sparkle rim",
+    containerClass:
+      "border border-fuchsia-300/65 bg-gradient-to-r from-[#2E0752]/94 via-[#6B21A8]/88 to-[#4A0D67]/92 shadow-[0_4px_22px_rgba(192,38,211,0.42)]",
+    accentHex: "#E879F9",
+    gemEmoji: "⚡",
+    nameTextClass: "text-[#FAE8FF]",
+    bodyTextClass: "text-fuchsia-50",
+    topTrimClass: "via-fuchsia-200/90",
+  },
+  {
+    id: "bubble-sovereign-gold",
+    minLevel: 50,
+    rangeLabel: "Lv.50–74",
+    name: "Sovereign Maharaja Gold",
+    subtitle: "24K sun-gold bezel with obsidian royal velvet fill",
+    containerClass:
+      "border-2 border-[#FACC15]/80 bg-gradient-to-r from-[#261404]/95 via-[#6B420B]/92 to-[#3A2006]/95 shadow-[0_5px_24px_rgba(234,179,8,0.45)]",
+    accentHex: "#FACC15",
+    gemEmoji: "👑",
+    nameTextClass: "text-[#FEF08A]",
+    bodyTextClass: "text-[#FFFBEB]",
+    topTrimClass: "via-[#FEF08A]",
+  },
+  {
+    id: "bubble-mythic-diamond",
+    minLevel: 75,
+    rangeLabel: "Lv.75+",
+    name: "Mythic Diamond Prism",
+    subtitle: "Celestial crystal bevel & imperial diamond glow",
+    containerClass:
+      "border-2 border-[#7DD3FC]/85 bg-gradient-to-r from-[#082F49]/95 via-[#0369A1]/90 to-[#3B1F0A]/94 shadow-[0_6px_28px_rgba(56,189,248,0.5)]",
+    accentHex: "#7DD3FC",
+    gemEmoji: "💠",
+    nameTextClass: "text-[#FEF08A]",
+    bodyTextClass: "text-white",
+    topTrimClass: "via-[#E0F2FE]",
+  },
+];
+
+export function getPartyChatBubble(
+  rawLevel: number,
+  preferredBubbleId?: string
+): PartyChatBubbleSpec {
+  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  if (preferredBubbleId) {
+    const preferred = PARTY_CHAT_BUBBLES.find((b) => b.id === preferredBubbleId);
+    if (preferred && lv >= preferred.minLevel) {
+      return preferred;
+    }
+  }
+  for (let i = PARTY_CHAT_BUBBLES.length - 1; i >= 0; i--) {
+    if (lv >= PARTY_CHAT_BUBBLES[i].minLevel) {
+      return PARTY_CHAT_BUBBLES[i];
+    }
+  }
+  return PARTY_CHAT_BUBBLES[0];
 }
 
 export const PARTY_ROOM_THEMES = [
@@ -618,96 +822,96 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     id: "bronze-ember",
     minLevel: 1,
     rangeLabel: "Lv.1–4",
-    name: "Bronze Ember Ring",
-    subtitle: "Warm copper shimmer & golden spark orbit",
+    name: "Royal Bronze Garland",
+    subtitle: "Chiseled bronze laurel wreath & twin amber gems",
     primaryHex: "#D97706",
     secondaryHex: "#FDE68A",
     accentHex: "#92400E",
-    glowRgba: "rgba(217,119,6,0.5)",
-    ringGradient: "conic-gradient(from 0deg, #92400E, #F59E0B, #FEF3C7, #B45309, #92400E)",
+    glowRgba: "rgba(217,119,6,0.52)",
+    ringGradient: "conic-gradient(from 0deg, #78350F, #F59E0B, #FEF3C7, #B45309, #78350F)",
   },
   {
     id: "silver-wing",
     minLevel: 5,
     rangeLabel: "Lv.5–9",
-    name: "Silver Falcon Halo",
-    subtitle: "Chrome wings with dual-sweep lunar sheen",
+    name: "Silver Winged Crest",
+    subtitle: "Sculpted falcon wings & platinum tiara jewel",
     primaryHex: "#CBD5E1",
     secondaryHex: "#FFFFFF",
     accentHex: "#64748B",
-    glowRgba: "rgba(203,213,225,0.55)",
-    ringGradient: "conic-gradient(from 0deg, #475569, #E2E8F0, #FFFFFF, #94A3B8, #475569)",
+    glowRgba: "rgba(203,213,225,0.58)",
+    ringGradient: "conic-gradient(from 0deg, #334155, #E2E8F0, #FFFFFF, #94A3B8, #334155)",
   },
   {
     id: "emerald-lotus",
     minLevel: 10,
     rangeLabel: "Lv.10–19",
-    name: "Emerald Lotus Aura",
-    subtitle: "Rotating jade lotus petals & gold gem nodes",
+    name: "Emerald Lotus Diadem",
+    subtitle: "Gilded jade lotus petals, emerald crown & gold filigree",
     primaryHex: "#10B981",
     secondaryHex: "#A7F3D0",
     accentHex: "#FDE047",
-    glowRgba: "rgba(16,185,129,0.6)",
+    glowRgba: "rgba(16,185,129,0.62)",
     ringGradient: "conic-gradient(from 0deg, #064E3B, #10B981, #FDE047, #34D399, #064E3B)",
   },
   {
     id: "sapphire-crown",
     minLevel: 20,
     rangeLabel: "Lv.20–29",
-    name: "Sapphire Sovereign Crown",
-    subtitle: "Celestial starlight orbit & royal top crown",
+    name: "Sapphire Sovereign Halo",
+    subtitle: "Winged royal sapphire bezel & 3-spire golden crown",
     primaryHex: "#3B82F6",
     secondaryHex: "#93C5FD",
     accentHex: "#FCD34D",
-    glowRgba: "rgba(59,130,246,0.68)",
+    glowRgba: "rgba(59,130,246,0.7)",
     ringGradient: "conic-gradient(from 0deg, #1E3A8A, #38BDF8, #FEF08A, #2563EB, #1E3A8A)",
   },
   {
     id: "ruby-phoenix",
     minLevel: 30,
     rangeLabel: "Lv.30–39",
-    name: "Ruby Phoenix Flame",
-    subtitle: "Counter-spinning crimson fire & solar jewels",
+    name: "Ruby Phoenix Majesty",
+    subtitle: "Sweeping golden phoenix wings & crimson crown crest",
     primaryHex: "#F43F5E",
     secondaryHex: "#FDA4AF",
     accentHex: "#F59E0B",
-    glowRgba: "rgba(244,63,94,0.72)",
+    glowRgba: "rgba(244,63,94,0.74)",
     ringGradient: "conic-gradient(from 0deg, #881337, #FB7185, #FDE047, #EA580C, #881337)",
   },
   {
     id: "amethyst-nebula",
     minLevel: 40,
     rangeLabel: "Lv.40–49",
-    name: "Amethyst Nebula Prism",
-    subtitle: "Imperial violet energy ring & twin orbiting stars",
+    name: "Amethyst Imperial Crown",
+    subtitle: "Baroque royal purple plumes, twin wings & gem crown",
     primaryHex: "#A855F7",
     secondaryHex: "#F0ABFC",
     accentHex: "#FACC15",
-    glowRgba: "rgba(168,85,247,0.78)",
+    glowRgba: "rgba(168,85,247,0.8)",
     ringGradient: "conic-gradient(from 0deg, #3B0764, #C084FC, #F472B6, #FDE047, #3B0764)",
   },
   {
     id: "sovereign-gold",
     minLevel: 50,
     rangeLabel: "Lv.50–74",
-    name: "Sovereign Maharaja Gold",
-    subtitle: "Imperial sun-gold halo with radiant crown facets",
+    name: "Sovereign Maharaja Aureole",
+    subtitle: "24K sculpted sunburst wings & imperial 5-jewel crown",
     primaryHex: "#EAB308",
     secondaryHex: "#FEF08A",
     accentHex: "#F97316",
-    glowRgba: "rgba(234,179,8,0.85)",
+    glowRgba: "rgba(234,179,8,0.88)",
     ringGradient: "conic-gradient(from 0deg, #713F12, #FACC15, #FFFFFF, #F59E0B, #B45309, #713F12)",
   },
   {
     id: "mythic-diamond",
     minLevel: 75,
     rangeLabel: "Lv.75+",
-    name: "Mythic Celestial Diamond",
-    subtitle: "Prismatic diamond crown & triple cosmic orbit",
+    name: "Mythic Crystal Celestial",
+    subtitle: "Prism diamond wings, orbital stars & imperial crystal tiara",
     primaryHex: "#38BDF8",
     secondaryHex: "#E0F2FE",
     accentHex: "#FDE047",
-    glowRgba: "rgba(56,189,248,0.92)",
+    glowRgba: "rgba(56,189,248,0.94)",
     ringGradient:
       "conic-gradient(from 0deg, #0284C7, #67E8F9, #FDE047, #E879F9, #FFFFFF, #38BDF8, #0284C7)",
   },
@@ -739,6 +943,7 @@ export interface PartyLevelRuleRow {
   levelMeta: PartyLevelMeta;
   entryBadge: PartyEntryBadgeSpec;
   profileFrame: PartyProfileFrameSpec;
+  chatBubble: PartyChatBubbleSpec;
   unlockNote: string;
 }
 
@@ -749,13 +954,15 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
   const levelMeta = calculatePartyLevel(xpRequired);
   const entryBadge = getPartyEntryBadge(lv);
   const profileFrame = getPartyProfileFrame(lv);
+  const chatBubble = getPartyChatBubble(lv);
 
   const unlocks: string[] = [];
   if (lv === 1) {
-    unlocks.push("Bronze Crest", "Bronze Ember Frame", "Bronze Spark Entry");
+    unlocks.push("Bronze Crest", "Royal Bronze Frame", "Bronze Spark Entry", "Bronze Chat Bubble");
   } else {
     if (profileFrame.minLevel === lv) unlocks.push(`Frame: ${profileFrame.name}`);
-    if (entryBadge.minLevel === lv) unlocks.push(`Entry: ${entryBadge.title}`);
+    if (entryBadge.minLevel === lv) unlocks.push(`Vehicle & Dome: ${entryBadge.vehicleName}`);
+    if (chatBubble.minLevel === lv) unlocks.push(`Bubble: ${chatBubble.name}`);
     if ([5, 10, 20, 35, 50, 75].includes(lv)) unlocks.push(`3D Crest: ${levelMeta.badgeTitle}`);
   }
   return {
@@ -765,6 +972,7 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
     levelMeta,
     entryBadge,
     profileFrame,
+    chatBubble,
     unlockNote: unlocks.length > 0 ? unlocks.join(" • ") : `Level ${lv} Rank Upgrade`,
   };
 }

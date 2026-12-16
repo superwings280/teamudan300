@@ -6,6 +6,7 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   OFFICIAL_PLATFORM_ADMIN_ID,
+  PARTY_CHAT_BUBBLES,
   PARTY_ENTRY_BADGES,
   PARTY_PROFILE_FRAMES,
   PARTY_SEAT_REACTIONS,
@@ -14,8 +15,10 @@ import {
   calculatePartyLevel,
   formatRemainingRestriction,
   getDailyShareUsage,
+  getPartyChatBubble,
   getPartyDailyDateKey,
   getPartyEntryBadge,
+  getXpThresholdForLevel,
   isOfficialPlatformId,
   isTimeRestrictionActive,
   normalizePartyIdInput,
@@ -785,6 +788,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       level: levelMeta.level,
       equippedFrameId: target.equippedFrameId,
       equippedEntryBadgeId: target.equippedEntryBadgeId,
+      equippedChatBubbleId: target.equippedChatBubbleId,
       watchMinutesTotal: Math.max(0, Math.round(target.watchMinutesTotal || 0)),
       liveMinutesTotal: Math.max(0, Math.round(target.liveMinutesTotal || 0)),
       sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
@@ -909,8 +913,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const enrichedMessages = room.messages.slice(-MAX_ROOM_MESSAGES).map((m) => {
       if (m.type === "system") return m;
       const pidLower = m.senderPartyId.toLowerCase();
+      const senderUser = userById.get(m.senderPartyId);
       return {
         ...m,
+        senderLevel: senderUser ? calculatePartyLevel(senderUser.xp).level : m.senderLevel,
+        senderChatBubbleId: m.senderChatBubbleId || senderUser?.equippedChatBubbleId,
         senderIsHost: m.senderPartyId === room.hostPartyId,
         senderIsRoomAdmin: adminSetLower.has(pidLower),
         senderIsOfficialAdmin: isOfficialPlatformId(m.senderPartyId),
@@ -1677,6 +1684,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const body = (req.body || {}) as {
       frameId?: string;
       entryBadgeId?: string;
+      chatBubbleId?: string;
     };
     const myLevel = calculatePartyLevel(user.xp).level;
     let label = "Baggage updated!";
@@ -1708,11 +1716,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       const requestedBadge = body.entryBadgeId.trim();
       if (!requestedBadge) {
         delete user.equippedEntryBadgeId;
-        label = "Entry badge set to auto tier.";
+        label = "Entry vehicle set to auto tier.";
       } else {
         const badgeSpec = PARTY_ENTRY_BADGES.find((b) => b.id === requestedBadge);
         if (!badgeSpec) {
-          res.status(400).json({ success: false, message: "Invalid entry badge selected." });
+          res.status(400).json({ success: false, message: "Invalid entry vehicle selected." });
           return;
         }
         if (myLevel < badgeSpec.minLevel) {
@@ -1723,7 +1731,30 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           return;
         }
         user.equippedEntryBadgeId = badgeSpec.id;
-        label = `Equipped entry badge: ${badgeSpec.title}`;
+        label = `Equipped entry vehicle: ${badgeSpec.vehicleName}`;
+      }
+    }
+
+    if (typeof body.chatBubbleId === "string") {
+      const requestedBubble = body.chatBubbleId.trim();
+      if (!requestedBubble) {
+        delete user.equippedChatBubbleId;
+        label = "Chat bubble set to auto tier.";
+      } else {
+        const bubbleSpec = PARTY_CHAT_BUBBLES.find((b) => b.id === requestedBubble);
+        if (!bubbleSpec) {
+          res.status(400).json({ success: false, message: "Invalid chat bubble selected." });
+          return;
+        }
+        if (myLevel < bubbleSpec.minLevel) {
+          res.status(403).json({
+            success: false,
+            message: `Reach Lv.${bubbleSpec.minLevel} to unlock ${bubbleSpec.name}.`,
+          });
+          return;
+        }
+        user.equippedChatBubbleId = bubbleSpec.id;
+        label = `Equipped chat bubble: ${bubbleSpec.name}`;
       }
     }
 
@@ -1740,7 +1771,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     res.json({
       success: true,
-      profile: user,
+      profile: enrichProfileForClient(db, user),
       message: label,
     });
   });
@@ -3787,6 +3818,54 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.post("/api/admin/party/user/level", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as { partyId?: string; level?: number };
+    const pid = normalizePartyIdInput(body.partyId);
+    const rawLevel = Number(body.level);
+    if (!Number.isFinite(rawLevel) || rawLevel < 1 || rawLevel > 120) {
+      res.status(400).json({ success: false, message: "Enter a valid level between 1 and 120." });
+      return;
+    }
+    const targetLevel = Math.max(1, Math.min(120, Math.round(rawLevel)));
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    user.xp = getXpThresholdForLevel(targetLevel);
+    user.level = calculatePartyLevel(user.xp).level;
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+
+    sendToPartyUser(user.partyId, {
+      type: "user_moderation_updated",
+      profile: enrichProfileForClient(db, user),
+    });
+    sendToPartyUser(user.partyId, {
+      type: "info",
+      message: `👑 Admin promoted your Party Level to Lv.${user.level}! New frames, vehicles & chat bubbles unlocked.`,
+    });
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) {
+      broadcastRoomSnapshot(activeRoom);
+    }
+    broadcastRoomsUpdated(db);
+
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      message: `${user.name} (${user.partyId}) promoted to Lv.${user.level} (${user.xp.toLocaleString("en-IN")} XP).`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
   app.post("/api/admin/party/room/close", requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as { roomId?: string; reason?: string };
     const roomId = String(body.roomId || "").trim();
@@ -4352,6 +4431,55 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.post("/api/party/platform-admin/user/level", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as { partyId?: string; level?: number };
+    const pid = normalizePartyIdInput(body.partyId);
+    const rawLevel = Number(body.level);
+    if (!Number.isFinite(rawLevel) || rawLevel < 1 || rawLevel > 120) {
+      res.status(400).json({ success: false, message: "Enter a valid level between 1 and 120." });
+      return;
+    }
+    const targetLevel = Math.max(1, Math.min(120, Math.round(rawLevel)));
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    user.xp = getXpThresholdForLevel(targetLevel);
+    user.level = calculatePartyLevel(user.xp).level;
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(ctx.db);
+
+    sendToPartyUser(user.partyId, {
+      type: "user_moderation_updated",
+      profile: enrichProfileForClient(ctx.db, user),
+    });
+    if (user.partyId !== ctx.actor.partyId) {
+      sendToPartyUser(user.partyId, {
+        type: "info",
+        message: `👑 Platform Admin (${ctx.actor.partyId}) updated your Party Level to Lv.${user.level}!`,
+      });
+    }
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) {
+      broadcastRoomSnapshot(activeRoom);
+    }
+    broadcastRoomsUpdated(ctx.db);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+
+    res.json({
+      success: true,
+      level: user.level,
+      xp: user.xp,
+      message: `${user.name} (${user.partyId}) set to Lv.${user.level}!`,
+    });
+  });
+
   /* ==================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================== */
 
   const wss = new WebSocketServer({ noServer: true });
@@ -4544,6 +4672,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         if (!alreadyIn) {
           const levelMeta = calculatePartyLevel(actor.xp);
           const entryBadge = getPartyEntryBadge(levelMeta.level, actor.equippedEntryBadgeId);
+          const chatBubble = getPartyChatBubble(levelMeta.level, actor.equippedChatBubbleId);
           appendRoomMessage(room, {
             id: `ENT-${crypto.randomBytes(4).toString("hex")}`,
             roomId: room.roomId,
@@ -4559,7 +4688,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             senderIsPlatformAdmin: isPartyPlatformAdmin(db, actor.partyId),
             entryBadgeTitle: entryBadge.title,
             entryBadgeId: entryBadge.id,
-            text: `${entryBadge.icon} [${entryBadge.title}] entered the Party Room!`,
+            senderChatBubbleId: chatBubble.id,
+            text: `${entryBadge.icon} [${entryBadge.vehicleName} · ${entryBadge.domeLabel}] entered the Party Room!`,
             createdAtIso: new Date().toISOString(),
           });
         }
@@ -5221,6 +5351,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         client.lastChatAtMs = nowMs;
         const levelMeta = calculatePartyLevel(actor.xp);
+        const chatBubble = getPartyChatBubble(levelMeta.level, actor.equippedChatBubbleId);
         appendRoomMessage(room, {
           id: `MSG-${crypto.randomBytes(4).toString("hex")}`,
           roomId: room.roomId,
@@ -5234,6 +5365,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           senderIsRoomAdmin: room.roomAdmins.has(actor.partyId),
           senderIsPlatformAdmin: isPlatformAdm,
           senderIsOfficialAdmin: isOfficialPlatformId(actor.partyId),
+          senderChatBubbleId: chatBubble.id,
           text,
           createdAtIso: new Date(nowMs).toISOString(),
         });

@@ -114,6 +114,7 @@ export async function equipPartyBaggage(
   payload: {
     frameId?: PartyProfileFrameId | "";
     entryBadgeId?: string;
+    chatBubbleId?: string;
   },
   token?: string
 ): Promise<{
@@ -704,6 +705,20 @@ export async function adminUpdatePlatformAdmins(
   );
 }
 
+export async function adminSetPartyUserLevel(
+  adminToken: string,
+  payload: { partyId: string; level: number }
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/user/level",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
 /* ==================== IN-APP OFFICIAL / PLATFORM ADMIN CONSOLE API ==================== */
 
 export async function platformAdminFetchOverview(partyToken?: string): Promise<{
@@ -814,6 +829,17 @@ export async function platformAdminUpdatePlatformAdmins(
 ): Promise<{ success: boolean; platformAdminPartyIds: string[]; message: string }> {
   return partyRequest(
     "/api/party/platform-admin/admins",
+    { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminSetUserLevel(
+  payload: { partyId: string; level: number },
+  partyToken?: string
+): Promise<{ success: boolean; level: number; xp: number; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/user/level",
     { method: "POST", body: JSON.stringify(payload) },
     partyToken
   );
