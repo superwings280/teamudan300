@@ -69,6 +69,8 @@ interface PartyServerDeps {
   ensureInitialSheetHydrated?: () => Promise<void>;
   markPartyMessageDeletedTombstone?: (db: StoredPortalDatabase, messageId: string) => void;
   isPartyMessageTombstoned?: (db: StoredPortalDatabase, messageId: string) => boolean;
+  markPartyUserDeletedTombstone?: (db: StoredPortalDatabase, partyId: string) => void;
+  isPartyUserTombstoned?: (db: StoredPortalDatabase, partyId: string) => boolean;
   markSystemMessageDeletedTombstone?: (db: StoredPortalDatabase, sysId: string) => void;
   markReportDeletedTombstone?: (db: StoredPortalDatabase, reportId: string) => void;
   markPartyRoomClosedState?: (
@@ -161,8 +163,17 @@ async function getGoogleCerts(): Promise<Record<string, string>> {
 interface VerifiedGoogleToken {
   uid: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   picture: string;
+}
+
+function cleanPartyIdentityField(raw: unknown): string {
+  return String(raw || "").trim().replace(/^'+/, "");
+}
+
+function normalizePartyEmail(raw: unknown): string {
+  return cleanPartyIdentityField(raw).toLowerCase();
 }
 
 async function verifyFirebaseGoogleIdToken(idToken: string): Promise<VerifiedGoogleToken> {
@@ -181,6 +192,7 @@ async function verifyFirebaseGoogleIdToken(idToken: string): Promise<VerifiedGoo
     sub?: string;
     user_id?: string;
     email?: string;
+    email_verified?: boolean;
     name?: string;
     picture?: string;
     exp?: number;
@@ -204,7 +216,7 @@ async function verifyFirebaseGoogleIdToken(idToken: string): Promise<VerifiedGoo
   if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
     throw new Error("Google token issuer mismatch.");
   }
-  const uid = String(payload.sub || payload.user_id || "").trim();
+  const uid = cleanPartyIdentityField(payload.sub || payload.user_id || "");
   if (!uid) {
     throw new Error("Google account UID missing.");
   }
@@ -231,7 +243,8 @@ async function verifyFirebaseGoogleIdToken(idToken: string): Promise<VerifiedGoo
 
   return {
     uid,
-    email: String(payload.email || "").trim().toLowerCase(),
+    email: normalizePartyEmail(payload.email || ""),
+    emailVerified: payload.email_verified !== false,
     name: String(payload.name || "").trim().slice(0, 48),
     picture: String(payload.picture || "").trim(),
   };
@@ -503,6 +516,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
     isPartyMessageTombstoned,
+    markPartyUserDeletedTombstone,
+    isPartyUserTombstoned,
     markSystemMessageDeletedTombstone,
     markReportDeletedTombstone,
     markPartyRoomClosedState,
@@ -511,6 +526,106 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
   const liveRooms = new Map<string, LiveRoomRuntime>();
   const connectedClients = new Set<PartySocketClient>();
+
+  // Per-Google-identity async serialization lock so concurrent /api/party/auth/google calls
+  // (e.g. popup finish + window.focus/visibility auto-restore) NEVER mint duplicate TP-IDs.
+  const googleAuthIdentityLocks = new Map<string, Promise<void>>();
+  async function runWithGoogleAuthLock<T>(
+    uid: string,
+    email: string,
+    task: () => Promise<T>
+  ): Promise<T> {
+    const keys = [
+      uid ? `uid:${uid}` : "",
+      email ? `email:${email}` : "",
+    ].filter(Boolean);
+    if (keys.length === 0) return task();
+
+    while (keys.some((k) => googleAuthIdentityLocks.has(k))) {
+      const pending = keys
+        .map((k) => googleAuthIdentityLocks.get(k))
+        .filter((p): p is Promise<void> => Boolean(p));
+      if (pending.length > 0) {
+        await Promise.allSettled(pending);
+      }
+    }
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    for (const k of keys) {
+      googleAuthIdentityLocks.set(k, gate);
+    }
+    try {
+      return await task();
+    } finally {
+      for (const k of keys) {
+        if (googleAuthIdentityLocks.get(k) === gate) {
+          googleAuthIdentityLocks.delete(k);
+        }
+      }
+      release();
+    }
+  }
+
+  function extractNumericTpSequence(partyId: unknown): number {
+    const m = /^TP-(\d+)$/i.exec(String(partyId || "").trim());
+    if (!m) return 0;
+    const num = Number(m[1]);
+    return Number.isFinite(num) ? num : 0;
+  }
+
+  function allocateNextPartyId(db: StoredPortalDatabase): { seq: number; partyId: string } {
+    const partyData = getPartySlice(db);
+    const usedKeys = new Set<string>();
+    let maxExisting = 501001;
+
+    for (const u of partyData.users) {
+      const key = String(u.partyId || "").trim().toLowerCase();
+      if (key) usedKeys.add(key);
+      const seq = extractNumericTpSequence(u.partyId);
+      if (seq > maxExisting) maxExisting = seq;
+    }
+    for (const rm of partyData.rooms || []) {
+      const seq = extractNumericTpSequence(rm.hostPartyId);
+      if (seq > maxExisting) maxExisting = seq;
+    }
+
+    let nextSeq = Math.max(501002, Number(partyData.nextIdSeq) || 501002, maxExisting + 1);
+    while (
+      usedKeys.has(`tp-${nextSeq}`) ||
+      Boolean(isPartyUserTombstoned?.(db, `TP-${nextSeq}`))
+    ) {
+      nextSeq += 1;
+    }
+    partyData.nextIdSeq = nextSeq + 1;
+    return { seq: nextSeq, partyId: `TP-${nextSeq}` };
+  }
+
+  function pickCanonicalMatchedUser(candidates: PartyUserProfile[]): PartyUserProfile | undefined {
+    if (candidates.length <= 1) return candidates[0];
+    return [...candidates].sort((a, b) => {
+      const aOfficial = isOfficialPlatformId(a.partyId) ? 1 : 0;
+      const bOfficial = isOfficialPlatformId(b.partyId) ? 1 : 0;
+      if (aOfficial !== bOfficial) return bOfficial - aOfficial;
+
+      const aCompleted = a.profileCompleted ? 1 : 0;
+      const bCompleted = b.profileCompleted ? 1 : 0;
+      if (aCompleted !== bCompleted) return bCompleted - aCompleted;
+
+      const xpDiff = (Number(b.xp) || 0) - (Number(a.xp) || 0);
+      if (xpDiff !== 0) return xpDiff;
+
+      const aCreated = Date.parse(a.createdAtIso || "") || Number.MAX_SAFE_INTEGER;
+      const bCreated = Date.parse(b.createdAtIso || "") || Number.MAX_SAFE_INTEGER;
+      if (aCreated !== bCreated) return aCreated - bCreated;
+
+      const aSeq = extractNumericTpSequence(a.partyId) || Number.MAX_SAFE_INTEGER;
+      const bSeq = extractNumericTpSequence(b.partyId) || Number.MAX_SAFE_INTEGER;
+      return aSeq - bSeq;
+    })[0];
+  }
 
   interface PendingRoomReconnectGrace {
     partyId: string;
@@ -1270,6 +1385,121 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return true;
   }
 
+  function deletePartyUserPermanently(
+    db: StoredPortalDatabase,
+    rawTargetPartyId: string,
+    actorLabel: string,
+    disallowedActorPartyId?: string
+  ):
+    | { ok: true; deletedUser: PartyUserProfile }
+    | { ok: false; status: number; message: string } {
+    const partyData = getPartySlice(db);
+    const pid = normalizePartyIdInput(rawTargetPartyId);
+    if (!pid) {
+      return { ok: false, status: 400, message: "Valid Team Party ID is required." };
+    }
+    const targetUser = partyData.users.find(
+      (u) => normalizePartyIdInput(u.partyId) === pid
+    );
+    if (!targetUser) {
+      return { ok: false, status: 404, message: "Party user not found." };
+    }
+    if (isOfficialPlatformId(targetUser.partyId)) {
+      return {
+        ok: false,
+        status: 403,
+        message: `Official Platform Admin ID (${OFFICIAL_PLATFORM_ADMIN_ID}) is permanently protected and cannot be deleted.`,
+      };
+    }
+    if (
+      disallowedActorPartyId &&
+      normalizePartyIdInput(disallowedActorPartyId) === normalizePartyIdInput(targetUser.partyId)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        message: "You cannot delete your own active Platform Admin account.",
+      };
+    }
+
+    const targetNorm = normalizePartyIdInput(targetUser.partyId);
+    const targetLower = targetUser.partyId.trim().toLowerCase();
+    const deletedSeq = extractNumericTpSequence(targetUser.partyId);
+    if (deletedSeq > 0 && deletedSeq >= (partyData.nextIdSeq || 501001)) {
+      partyData.nextIdSeq = deletedSeq + 1;
+    }
+
+    // 1. Kick user from any rooms and close all their active WebSocket connections cleanly
+    kickUserFromAllRooms(
+      targetUser.partyId,
+      `Account (${targetUser.partyId}) permanently deleted by ${actorLabel}.`
+    );
+    for (const client of Array.from(connectedClients)) {
+      if (client.partyId.trim().toLowerCase() === targetLower) {
+        sendWs(client.ws, {
+          type: "account_deleted",
+          partyId: targetUser.partyId,
+          reason: `Account (${targetUser.partyId}) permanently deleted by ${actorLabel}.`,
+        });
+        try {
+          client.ws.close(4003, "Account deleted");
+        } catch {
+          // Ignore close errors
+        }
+      }
+    }
+
+    // 2. Force-close any active rooms hosted by this account
+    for (const [roomId, live] of Array.from(liveRooms.entries())) {
+      if (live.hostPartyId.trim().toLowerCase() === targetLower && live.isActive) {
+        forceCloseRoom(roomId, `Room closed because host account was deleted by ${actorLabel}.`);
+      } else if (live.isActive) {
+        for (const adminId of Array.from(live.roomAdmins)) {
+          if (normalizePartyIdInput(adminId) === targetNorm || adminId.toLowerCase() === targetLower) {
+            live.roomAdmins.delete(adminId);
+          }
+        }
+        broadcastRoomSnapshot(live);
+      }
+    }
+
+    // 3. Remove user & clean all references across users, rooms, and platform admins
+    partyData.users = partyData.users.filter(
+      (u) => normalizePartyIdInput(u.partyId) !== targetNorm
+    );
+    partyData.platformAdminPartyIds = resolvePlatformAdminIds(
+      (partyData.platformAdminPartyIds || []).filter(
+        (id) => normalizePartyIdInput(id) !== targetNorm
+      )
+    );
+    partyData.rooms = (partyData.rooms || [])
+      .filter((rm) => normalizePartyIdInput(rm.hostPartyId) !== targetNorm)
+      .map((rm) => ({
+        ...rm,
+        roomAdmins: Array.isArray(rm.roomAdmins)
+          ? rm.roomAdmins.filter((id) => normalizePartyIdInput(id) !== targetNorm)
+          : rm.roomAdmins,
+      }));
+    for (const other of partyData.users) {
+      if (Array.isArray(other.followers) && other.followers.length > 0) {
+        other.followers = other.followers.filter((id) => normalizePartyIdInput(id) !== targetNorm);
+      }
+      if (Array.isArray(other.following) && other.following.length > 0) {
+        other.following = other.following.filter((id) => normalizePartyIdInput(id) !== targetNorm);
+      }
+      if (Array.isArray(other.blacklist) && other.blacklist.length > 0) {
+        other.blacklist = other.blacklist.filter((id) => normalizePartyIdInput(id) !== targetNorm);
+      }
+    }
+
+    // 4. Record permanent deletion tombstone so Sheet pull & reuse NEVER resurrect or recycle ID
+    markPartyUserDeletedTombstone?.(db, targetUser.partyId);
+
+    saveDatabase(db);
+    broadcastRoomsUpdated(db);
+    return { ok: true, deletedUser: targetUser };
+  }
+
   function awardUserXp(user: PartyUserProfile, amount: number): {
     leveledUp: boolean;
     oldLevel: number;
@@ -1337,9 +1567,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     for (const client of Array.from(connectedClients)) {
       if (!activeUserIds.has(client.partyId.toLowerCase())) {
         sendWs(client.ws, {
-          type: "banned",
+          type: "account_deleted",
+          partyId: client.partyId,
           reason: "Your Party account was removed by Agency Admin.",
-          untilIso: "PERMANENT",
         });
         if (client.roomId) {
           removeUserFromRoom(client, "Account removed by Admin.");
@@ -1429,7 +1659,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
   app.post("/api/party/auth/google", async (req, res) => {
     try {
-      const body = (req.body || {}) as { idToken?: string };
+      const body = (req.body || {}) as { idToken?: string; privacyAccepted?: boolean };
       const idToken = String(body.idToken || "").trim();
       if (!idToken) {
         res.status(400).json({ success: false, message: "Google ID token is required." });
@@ -1437,87 +1667,109 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
 
       const verified = await verifyFirebaseGoogleIdToken(idToken);
-      if (ensureInitialSheetHydrated) {
-        await ensureInitialSheetHydrated();
-      }
-      const db = ensureDatabase();
-      ensureOfficialPlatformAccount(db);
-      const partyData = getPartySlice(db);
+      const verifiedUid = cleanPartyIdentityField(verified.uid);
+      const verifiedEmail = normalizePartyEmail(verified.email);
 
-      let user =
-        partyData.users.find((u) => u.googleUid === verified.uid) ||
-        (verified.email
-          ? partyData.users.find((u) => (u.email || "").toLowerCase() === verified.email)
-          : undefined);
-      let isNew = false;
-      const nowIso = new Date().toISOString();
-
-      if (!user) {
-        isNew = true;
-        const nextSeq = Math.max(501001, partyData.nextIdSeq || 501001);
-        const partyId = `TP-${nextSeq}`;
-        partyData.nextIdSeq = nextSeq + 1;
-
-        const bodyPrivacyAccepted = Boolean((req.body as { privacyAccepted?: boolean } | undefined)?.privacyAccepted);
-        user = {
-          partyId,
-          googleUid: verified.uid,
-          email: verified.email,
-          name: verified.name || `Creator ${nextSeq}`,
-          gender: "male",
-          dob: "",
-          country: "India",
-          dp: sanitizePartyDp(verified.picture, "avatar:champagne-crown"),
-          bio: "",
-          xp: 50, // Welcome starter XP
-          level: 1,
-          watchMinutesTotal: 0,
-          liveMinutesTotal: 0,
-          sharesCount: 0,
-          dailyShareDateKey: getPartyDailyDateKey(),
-          dailyShareCount: 0,
-          privacyAccepted: bodyPrivacyAccepted,
-          profileCompleted: false,
-          bannedUntilIso: "",
-          banReason: "",
-          globalCommentMutedUntilIso: "",
-          globalMuteReason: "",
-          blacklist: [],
-          followers: [],
-          following: [],
-          notifications: [
-            {
-              id: `NTF-WELCOME-${partyId}`,
-              type: "system",
-              fromPartyId: "TEAM-PARTY",
-              fromName: "TEAM PARTY Official",
-              fromDp: "avatar:champagne-crown",
-              fromLevel: 75,
-              message: `Welcome ${verified.name || "Creator"}! Aapki permanent ID ${partyId} aur +50 Starter XP ready hai. 9-Seat Live Audio Rooms join karein ya khud Go Live ho, in-room 3D Royal Slot khelein, aur XP se Baggage mein Animated Frames & Grand Entry Badges unlock karein!`,
-              read: false,
-              createdAtIso: nowIso,
-            },
-          ],
-          createdAtIso: nowIso,
-          updatedAtIso: nowIso,
-          sheetSynced: false,
-        };
-        partyData.users.unshift(user);
-        saveDatabase(db);
-        schedulePartySheetPush(false);
-      } else {
-        if (!user.googleUid) user.googleUid = verified.uid;
-        if (!user.email && verified.email) user.email = verified.email;
-        if (Boolean((req.body as { privacyAccepted?: boolean } | undefined)?.privacyAccepted)) {
-          user.privacyAccepted = true;
+      const authResult = await runWithGoogleAuthLock(verifiedUid, verifiedEmail, async () => {
+        if (ensureInitialSheetHydrated) {
+          await ensureInitialSheetHydrated();
         }
-        user.level = calculatePartyLevel(user.xp).level;
-        user.updatedAtIso = nowIso;
-        user.sheetSynced = false;
-        saveDatabase(db);
-        schedulePartySheetPush(false);
-      }
+        const db = ensureDatabase();
+        ensureOfficialPlatformAccount(db);
+        const partyData = getPartySlice(db);
 
+        const uidMatches = partyData.users.filter(
+          (u) => cleanPartyIdentityField(u.googleUid) === verifiedUid
+        );
+        let user = pickCanonicalMatchedUser(uidMatches);
+
+        if (!user && verifiedEmail && verified.emailVerified) {
+          const emailMatches = partyData.users.filter((u) => {
+            if (normalizePartyEmail(u.email) !== verifiedEmail) return false;
+            const existingUid = cleanPartyIdentityField(u.googleUid);
+            // Never allow email-only lookup to hijack Official TP-501001 if bound to another UID
+            if (isOfficialPlatformId(u.partyId) && existingUid && existingUid !== verifiedUid) {
+              return false;
+            }
+            return true;
+          });
+          user = pickCanonicalMatchedUser(emailMatches);
+        }
+
+        let isNew = false;
+        const nowIso = new Date().toISOString();
+
+        if (!user) {
+          isNew = true;
+          const { seq: nextSeq, partyId } = allocateNextPartyId(db);
+          const bodyPrivacyAccepted = Boolean(body.privacyAccepted);
+          user = {
+            partyId,
+            googleUid: verifiedUid,
+            email: verifiedEmail,
+            name: verified.name || `Creator ${nextSeq}`,
+            gender: "male",
+            dob: "",
+            country: "India",
+            dp: sanitizePartyDp(verified.picture, "avatar:champagne-crown"),
+            bio: "",
+            xp: 50, // Welcome starter XP
+            level: 1,
+            watchMinutesTotal: 0,
+            liveMinutesTotal: 0,
+            sharesCount: 0,
+            dailyShareDateKey: getPartyDailyDateKey(),
+            dailyShareCount: 0,
+            privacyAccepted: bodyPrivacyAccepted,
+            profileCompleted: false,
+            bannedUntilIso: "",
+            banReason: "",
+            globalCommentMutedUntilIso: "",
+            globalMuteReason: "",
+            blacklist: [],
+            followers: [],
+            following: [],
+            notifications: [
+              {
+                id: `NTF-WELCOME-${partyId}`,
+                type: "system",
+                fromPartyId: "TEAM-PARTY",
+                fromName: "TEAM PARTY Official",
+                fromDp: "avatar:champagne-crown",
+                fromLevel: 75,
+                message: `Welcome ${verified.name || "Creator"}! Aapki permanent ID ${partyId} aur +50 Starter XP ready hai. 9-Seat Live Audio Rooms join karein ya khud Go Live ho, in-room 3D Royal Slot khelein, aur XP se Baggage mein Animated Frames & Grand Entry Badges unlock karein!`,
+                read: false,
+                createdAtIso: nowIso,
+              },
+            ],
+            createdAtIso: nowIso,
+            updatedAtIso: nowIso,
+            sheetSynced: false,
+          };
+          partyData.users.unshift(user);
+          saveDatabase(db);
+          schedulePartySheetPush(false);
+        } else {
+          if (!cleanPartyIdentityField(user.googleUid) || !isOfficialPlatformId(user.partyId)) {
+            user.googleUid = verifiedUid;
+          }
+          if (verifiedEmail && !normalizePartyEmail(user.email)) {
+            user.email = verifiedEmail;
+          }
+          if (Boolean(body.privacyAccepted)) {
+            user.privacyAccepted = true;
+          }
+          user.level = calculatePartyLevel(user.xp).level;
+          user.updatedAtIso = nowIso;
+          user.sheetSynced = false;
+          saveDatabase(db);
+          schedulePartySheetPush(false);
+        }
+
+        return { db, partyData, user, isNew };
+      });
+
+      const { db, partyData, user, isNew } = authResult;
       const { token } = signPartySessionToken(user.partyId);
       setPartyCookie(req, res, token);
 
@@ -3019,6 +3271,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     liveRooms.set(permanentRoomId, runtime);
     persistRoomMetadata(runtime, db);
+    schedulePartySheetPush(true);
 
     // Notify ALL followers in real time whenever Host opens a Live Party Room
     notifyFollowersHostWentLive(db, user, runtime);
@@ -3866,6 +4119,26 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.post("/api/admin/party/user/delete", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const body = (req.body || {}) as { partyId?: string };
+    const result = deletePartyUserPermanently(db, String(body.partyId || ""), "Agency Admin");
+    if (!result.ok) {
+      res.status(result.status).json({ success: false, message: result.message });
+      return;
+    }
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(db);
+    }
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      message: `Account ${result.deletedUser.name} (${result.deletedUser.partyId}) permanently deleted.`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
   app.post("/api/admin/party/room/close", requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as { roomId?: string; reason?: string };
     const roomId = String(body.roomId || "").trim();
@@ -4477,6 +4750,32 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       level: user.level,
       xp: user.xp,
       message: `${user.name} (${user.partyId}) set to Lv.${user.level}!`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/user/delete", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const body = (req.body || {}) as { partyId?: string };
+    const result = deletePartyUserPermanently(
+      ctx.db,
+      String(body.partyId || ""),
+      `Platform Admin (${ctx.actor.partyId})`,
+      ctx.actor.partyId
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ success: false, message: result.message });
+      return;
+    }
+    if (pushFullStateToSheetNow) {
+      await pushFullStateToSheetNow(ctx.db);
+    } else {
+      schedulePartySheetPush(true);
+    }
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      message: `Account ${result.deletedUser.name} (${result.deletedUser.partyId}) permanently deleted.`,
     });
   });
 

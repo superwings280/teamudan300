@@ -32,6 +32,7 @@ import {
   adminCreatePartySystemMessage,
   adminDeletePartyReport,
   adminDeletePartySystemMessage,
+  adminDeletePartyUser,
   adminMicBanPartyUser,
   adminMutePartyUser,
   adminSetPartyUserLevel,
@@ -104,6 +105,7 @@ export function AdminPartyManagerTab({
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [countryDrafts, setCountryDrafts] = useState<Record<string, string>>({});
   const [levelDrafts, setLevelDrafts] = useState<Record<string, string>>({});
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string>("");
 
   // Account Suspension Drafts
   const [banReasonDrafts, setBanReasonDrafts] = useState<Record<string, string>>({});
@@ -399,6 +401,20 @@ export function AdminPartyManagerTab({
       onToast(res.message);
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Failed to update level");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handleDeleteUserAccount = async (partyId: string) => {
+    setBusyId(`deluser:${partyId}`);
+    try {
+      const res = await adminDeletePartyUser(token, partyId);
+      setDeleteConfirmId("");
+      onAdminDataUpdate(res.adminData, res.adminData.publicData, false);
+      onToast(res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Failed to delete Party account");
     } finally {
       setBusyId("");
     }
@@ -1264,24 +1280,60 @@ export function AdminPartyManagerTab({
                     {/* Admin-Only Country Changer + Platform Admin Role Toggle */}
                     <div className="flex flex-wrap items-center gap-2">
                       {!isOfficial && (
-                        <button
-                          type="button"
-                          disabled={busyId === `platadmin:${normalizePartyIdInput(user.partyId)}`}
-                          onClick={() =>
-                            void handlePlatformAdminToggle(
-                              user.partyId,
-                              isPlatAdmin ? "remove" : "add"
-                            )
-                          }
-                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                            isPlatAdmin
-                              ? "border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200"
-                              : "border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200"
-                          }`}
-                        >
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          <span>{isPlatAdmin ? "Remove Admin" : "Make Admin"}</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyId === `platadmin:${normalizePartyIdInput(user.partyId)}`}
+                            onClick={() =>
+                              void handlePlatformAdminToggle(
+                                user.partyId,
+                                isPlatAdmin ? "remove" : "add"
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                              isPlatAdmin
+                                ? "border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200"
+                                : "border border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/35 dark:bg-indigo-500/15 dark:text-indigo-200"
+                            }`}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>{isPlatAdmin ? "Remove Admin" : "Make Admin"}</span>
+                          </button>
+
+                          {deleteConfirmId === user.partyId ? (
+                            <div className="inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-rose-600/15 px-2 py-1">
+                              <span className="text-[10px] font-extrabold text-rose-700 dark:text-rose-200">
+                                Delete permanently?
+                              </span>
+                              <button
+                                type="button"
+                                disabled={busyId === `deluser:${user.partyId}`}
+                                onClick={() => void handleDeleteUserAccount(user.partyId)}
+                                className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                              >
+                                {busyId === `deluser:${user.partyId}` ? "Deleting..." : "Confirm"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `deluser:${user.partyId}`}
+                                onClick={() => setDeleteConfirmId("")}
+                                className="rounded bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700 hover:bg-stone-300 dark:bg-white/10 dark:text-stone-200"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirmId(user.partyId)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200"
+                              title="Permanently delete this account from app & Google Sheet"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete Account</span>
+                            </button>
+                          )}
+                        </>
                       )}
                       <Globe className="h-3.5 w-3.5 text-stone-400" />
                       <select

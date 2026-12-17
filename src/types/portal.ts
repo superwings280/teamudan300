@@ -249,6 +249,8 @@ export interface SheetPartyRoomSyncBaseline {
   notice: string;
   theme: string;
   isActive: boolean;
+  seenActiveInSheet?: boolean;
+  createdAtIso?: string;
 }
 
 export interface SheetSyncSnapshot {

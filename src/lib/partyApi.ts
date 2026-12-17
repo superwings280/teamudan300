@@ -49,6 +49,16 @@ async function partyRequest<T>(
   return data;
 }
 
+let inFlightGoogleAuthPromise: Promise<{
+  success: boolean;
+  isNew: boolean;
+  sessionToken: string;
+  profile: PartyUserProfile;
+  rooms: PartyRoomSummary[];
+  systemMessages?: PartySystemMessage[];
+  message: string;
+}> | null = null;
+
 export async function authPartyWithGoogle(
   idToken: string,
   privacyAccepted = true
@@ -61,10 +71,27 @@ export async function authPartyWithGoogle(
   systemMessages?: PartySystemMessage[];
   message: string;
 }> {
-  return partyRequest("/api/party/auth/google", {
+  if (inFlightGoogleAuthPromise) {
+    return inFlightGoogleAuthPromise;
+  }
+  const req = partyRequest<{
+    success: boolean;
+    isNew: boolean;
+    sessionToken: string;
+    profile: PartyUserProfile;
+    rooms: PartyRoomSummary[];
+    systemMessages?: PartySystemMessage[];
+    message: string;
+  }>("/api/party/auth/google", {
     method: "POST",
     body: JSON.stringify({ idToken, privacyAccepted }),
+  }).finally(() => {
+    if (inFlightGoogleAuthPromise === req) {
+      inFlightGoogleAuthPromise = null;
+    }
   });
+  inFlightGoogleAuthPromise = req;
+  return req;
 }
 
 export async function fetchPartyMe(token?: string): Promise<{
@@ -719,6 +746,20 @@ export async function adminSetPartyUserLevel(
   );
 }
 
+export async function adminDeletePartyUser(
+  adminToken: string,
+  partyId: string
+): Promise<{ success: boolean; message: string; adminData: AdminDashboardData }> {
+  return partyRequest(
+    "/api/admin/party/user/delete",
+    {
+      method: "POST",
+      body: JSON.stringify({ partyId }),
+    },
+    adminToken
+  );
+}
+
 /* ==================== IN-APP OFFICIAL / PLATFORM ADMIN CONSOLE API ==================== */
 
 export async function platformAdminFetchOverview(partyToken?: string): Promise<{
@@ -841,6 +882,17 @@ export async function platformAdminSetUserLevel(
   return partyRequest(
     "/api/party/platform-admin/user/level",
     { method: "POST", body: JSON.stringify(payload) },
+    partyToken
+  );
+}
+
+export async function platformAdminDeleteUser(
+  partyId: string,
+  partyToken?: string
+): Promise<{ success: boolean; message: string }> {
+  return partyRequest(
+    "/api/party/platform-admin/user/delete",
+    { method: "POST", body: JSON.stringify({ partyId }) },
     partyToken
   );
 }

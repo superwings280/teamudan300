@@ -696,15 +696,23 @@ function readFullState_() {
     } catch (eMute) {
       parsedMutes = {};
     }
+    var rawStatusText = String(rmr[7] === undefined || rmr[7] === null || rmr[7] === "" ? "ACTIVE" : rmr[7])
+      .trim()
+      .toUpperCase();
     partyRooms.push({
       roomId: String(rmr[0] || "").trim(),
       title: String(rmr[1] || "").trim(),
       notice: String(rmr[2] || "").trim(),
       hostPartyId: String(rmr[3] || "").trim(),
       hostName: String(rmr[4] || "").trim(),
-      isLocked: String(rmr[5] || "NO").toUpperCase() === "YES",
+      isLocked: String(rmr[5] || "NO").trim().toUpperCase() === "YES",
       theme: String(rmr[6] || "vanijya-crown").trim(),
-      isActive: String(rmr[7] || "ACTIVE").toUpperCase() === "ACTIVE",
+      isActive:
+        rawStatusText === "ACTIVE" ||
+        rawStatusText === "LIVE" ||
+        rawStatusText === "OPEN" ||
+        rawStatusText === "YES",
+      statusText: rawStatusText,
       mutedUsers: parsedMutes,
       createdAtIso: rmr[9] instanceof Date ? rmr[9].toISOString() : String(rmr[9] || "").trim(),
       updatedAtIso: rmr[10] instanceof Date ? rmr[10].toISOString() : String(rmr[10] || "").trim()
@@ -1242,7 +1250,7 @@ function doPost(e) {
             safeSheetCell_(rmObj.updatedAtIso || nowIso)
           ]);
         }
-        replaceSheetRows_(getOrCreatePartyRoomsSheet_(), PARTY_ROOMS_HEADERS, prmWriteRows, [1, 4]);
+        replaceSheetRows_(getOrCreatePartyRoomsSheet_(), PARTY_ROOMS_HEADERS, prmWriteRows, [1, 4, 10, 11]);
       }
 
       // 11. PartyMessages (merge-safe PM Inbox unless explicitly deleted)

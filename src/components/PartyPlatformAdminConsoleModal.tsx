@@ -23,6 +23,7 @@ import {
   platformAdminActOnReport,
   platformAdminBanUser,
   platformAdminCloseRoom,
+  platformAdminDeleteUser,
   platformAdminFetchOverview,
   platformAdminMicBanUser,
   platformAdminMuteUser,
@@ -74,6 +75,7 @@ export function PartyPlatformAdminConsoleModal({
   const [userSearch, setUserSearch] = useState("");
   const [banReasonById, setBanReasonById] = useState<Record<string, string>>({});
   const [levelDraftById, setLevelDraftById] = useState<Record<string, string>>({});
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string>("");
   const [sysTitle, setSysTitle] = useState("Official TEAM PARTY Notice");
   const [sysPriority, setSysPriority] = useState<"normal" | "important" | "urgent">("important");
   const [sysBody, setSysBody] = useState("");
@@ -468,6 +470,50 @@ export function PartyPlatformAdminConsoleModal({
                             <Ban className="h-3 w-3" />
                             <span>{isBanned ? "Unban Account" : "Suspend 24h"}</span>
                           </button>
+
+                          {normalizePartyIdInput(u.partyId) !== normalizePartyIdInput(profile.partyId) && (
+                            deleteConfirmId === u.partyId ? (
+                              <div className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-rose-950/60 px-2 py-0.5">
+                                <span className="text-[10px] font-extrabold text-rose-200">
+                                  Delete forever?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `del:${u.partyId}`}
+                                  onClick={() =>
+                                    void runAction(`del:${u.partyId}`, async () => {
+                                      const res = await platformAdminDeleteUser(
+                                        u.partyId,
+                                        sessionToken
+                                      );
+                                      setDeleteConfirmId("");
+                                      return res.message;
+                                    })
+                                  }
+                                  className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white hover:bg-rose-500 disabled:opacity-50"
+                                >
+                                  {busyKey === `del:${u.partyId}` ? "Deleting..." : "Confirm"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `del:${u.partyId}`}
+                                  onClick={() => setDeleteConfirmId("")}
+                                  className="rounded bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-white/25"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteConfirmId(u.partyId)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-900/60 px-2.5 py-1 text-[11px] font-bold text-rose-100 hover:bg-rose-700"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Delete Account</span>
+                              </button>
+                            )
+                          )}
                         </div>
                       </div>
                     )}

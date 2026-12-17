@@ -361,6 +361,7 @@ export function LivePartyRoomView({
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const autoJoinedInitialRef = useRef(false);
   const manualLogoutRef = useRef(false);
+  const signingInRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
@@ -987,9 +988,9 @@ export function LivePartyRoomView({
         void refreshNotifications();
         void refreshDmThreads();
       } else {
-        if (!manualLogoutRef.current) {
+        if (!manualLogoutRef.current && !signingInRef.current) {
           const fbIdToken = await getSavedFirebaseIdToken(false);
-          if (fbIdToken) {
+          if (fbIdToken && !manualLogoutRef.current && !signingInRef.current) {
             try {
               const restored = await authPartyWithGoogle(fbIdToken, true);
               if (restored.profile) {
@@ -1604,7 +1605,7 @@ export function LivePartyRoomView({
           return;
         }
 
-        if (type === "banned") {
+        if (type === "banned" || type === "account_deleted") {
           stopVoiceRef.current();
           setInRoomSlotMode("closed");
           setSeatReactions({});
@@ -1614,6 +1615,22 @@ export function LivePartyRoomView({
           setShowRoomAdminsModal(false);
           setShowLudoModal(false);
           setShowPlatformAdminModal(false);
+          if (type === "account_deleted") {
+            manualLogoutRef.current = true;
+            updateToken("");
+            setProfile(null);
+            setBlacklistedUsers([]);
+            setNotifications([]);
+            setUnreadNotifCount(0);
+            setDmThreads([]);
+            setDmMessages([]);
+            setDmTotalUnread(0);
+            void signOutFirebaseGoogle();
+            onToastRef.current(
+              String(msg.reason || "Your account was permanently deleted by Admin.")
+            );
+            return;
+          }
           onToastRef.current(String(msg.reason || "Your account has been suspended."));
           void loadLobbyStateRef.current();
           return;
@@ -1839,11 +1856,13 @@ export function LivePartyRoomView({
   }, [profile, roomSearchQuery]);
 
   const handleGoogleLogin = async () => {
+    if (signingInRef.current) return;
     if (!agreedToPrivacy) {
       onToast("Please accept the Privacy Policy, Terms & Copyright before continuing.");
       return;
     }
     manualLogoutRef.current = false;
+    signingInRef.current = true;
     setSigningIn(true);
     setAuthDomainError(null);
     try {
@@ -1877,6 +1896,7 @@ export function LivePartyRoomView({
         );
       }
     } finally {
+      signingInRef.current = false;
       setSigningIn(false);
     }
   };

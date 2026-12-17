@@ -1008,6 +1008,11 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     : [];
   out.PARTY_DELETED_REPORT_IDS = deletedReportIds.length > 0 ? JSON.stringify(deletedReportIds) : "";
 
+  const deletedPartyUserIds = snap?.deletedTombstones?.partyUsers
+    ? Object.keys(snap.deletedTombstones.partyUsers).slice(-350)
+    : [];
+  out.PARTY_DELETED_USER_IDS = deletedPartyUserIds.length > 0 ? JSON.stringify(deletedPartyUserIds) : "";
+
   // Persistent deletion tombstones & closed-room timestamps in PortalSettings so deleted/closed items NEVER resurrect across restarts or concurrent pulls
   const delRedemptionIds = snap?.deletedTombstones?.redemptions
     ? Object.keys(snap.deletedTombstones.redemptions).slice(-250)
@@ -1343,13 +1348,19 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       privacyAccepted: Boolean(u.privacyAccepted),
     };
   }
+  const prevRoomBaselines = snap.partyRoomBaselines || {};
   snap.partyRoomBaselines = {};
   for (const rm of partyData.rooms) {
+    const prevBase = prevRoomBaselines[rm.roomId];
+    const sameCreated =
+      Boolean(prevBase?.createdAtIso) && prevBase?.createdAtIso === (rm.createdAtIso || "");
     snap.partyRoomBaselines[rm.roomId] = {
       title: rm.title,
       notice: rm.notice,
       theme: rm.theme,
       isActive: rm.sheetSynced === false ? false : Boolean(rm.isActive),
+      seenActiveInSheet: Boolean(rm.isActive && sameCreated && prevBase?.seenActiveInSheet),
+      createdAtIso: rm.createdAtIso || "",
     };
   }
 
@@ -1463,6 +1474,7 @@ function applyPulledSheetState(
   hydrateDeletionBucket("NOC_DELETED_IDS", "nocRequests");
   hydrateDeletionBucket("FB_DELETED_IDS", "feedback");
   hydrateDeletionBucket("AGENCY_DELETED_IDS", "agencyApplications");
+  hydrateDeletionBucket("PARTY_DELETED_USER_IDS", "partyUsers");
 
   try {
     const hasClosedRoomsSetting = Object.prototype.hasOwnProperty.call(
@@ -1513,7 +1525,8 @@ function applyPulledSheetState(
       const reopenedLocally =
         Boolean(localRoom?.isActive) &&
         (localRoom?.sheetSynced === false ||
-          (Number.isFinite(localCreatedMs) && localCreatedMs > tsNum));
+          !Number.isFinite(localCreatedMs) ||
+          localCreatedMs >= tsNum - 5000);
       const reopenedInSheet =
         Boolean(pulledRoom?.isActive) &&
         Number.isFinite(pulledCreatedMs) &&
@@ -2460,14 +2473,32 @@ function applyPulledSheetState(
       );
     };
 
-    for (const rawUser of pulled.partyUsers as Array<Record<string, unknown>>) {
-      const partyId = String(rawUser.partyId || "").trim().slice(0, 24);
-      if (!partyId) continue;
-      if (isTombstoned(snap, "partyUsers", partyId)) continue;
-      const partyKey = normalizePoppoIdKey(partyId);
-      pulledPartyKeys.add(partyKey);
+    // Ensure nextIdSeq never falls behind any live OR tombstoned TP-XXXXXX sequence
+    for (const u of partyData.users) {
+      const m = /^TP-(\d+)$/i.exec(String(u.partyId || "").trim());
+      if (m) {
+        const seqNum = Number(m[1]);
+        if (Number.isFinite(seqNum) && seqNum >= (partyData.nextIdSeq || 501001)) {
+          partyData.nextIdSeq = seqNum + 1;
+        }
+      }
+    }
+    if (snap.deletedTombstones.partyUsers) {
+      for (const tKey of Object.keys(snap.deletedTombstones.partyUsers)) {
+        const m = /^tp-(\d+)$/i.exec(tKey.trim());
+        if (m) {
+          const seqNum = Number(m[1]);
+          if (Number.isFinite(seqNum) && seqNum >= (partyData.nextIdSeq || 501001)) {
+            partyData.nextIdSeq = seqNum + 1;
+          }
+        }
+      }
+    }
 
-      // Keep nextIdSeq strictly ahead of any restored TP-XXXXXX sequence
+    for (const rawUser of pulled.partyUsers as Array<Record<string, unknown>>) {
+      const partyId = String(rawUser.partyId || "").trim().replace(/^'+/, "").slice(0, 24);
+      if (!partyId) continue;
+      // Keep nextIdSeq strictly ahead of any restored or tombstoned TP-XXXXXX sequence
       const seqMatch = /^TP-(\d+)$/i.exec(partyId);
       if (seqMatch) {
         const seqNum = Number(seqMatch[1]);
@@ -2475,10 +2506,16 @@ function applyPulledSheetState(
           partyData.nextIdSeq = seqNum + 1;
         }
       }
+      if (isTombstoned(snap, "partyUsers", partyId)) continue;
+      const partyKey = normalizePoppoIdKey(partyId);
+      pulledPartyKeys.add(partyKey);
 
       let existing = partyData.users.find(
         (u) => normalizePoppoIdKey(u.partyId) === partyKey
       );
+
+      const cleanSheetUid = String(rawUser.googleUid || "").replace(/^'+/, "").trim();
+      const cleanSheetEmail = String(rawUser.email || "").replace(/^'+/, "").trim().toLowerCase();
 
       const backup = socialBackupByPartyKey.get(partyKey);
       const sheetNameRaw = String(rawUser.name ?? "").trim();
@@ -2585,8 +2622,8 @@ function applyPulledSheetState(
         const restoredDp = decodePartyDpFromSheet(sheetDpRaw) || "avatar:champagne-crown";
         existing = {
           partyId,
-          googleUid: String(rawUser.googleUid || "").trim(),
-          email: String(rawUser.email || "").trim().toLowerCase(),
+          googleUid: cleanSheetUid,
+          email: cleanSheetEmail,
           name: sheetNameRaw.slice(0, 32) || `Creator ${partyId}`,
           gender: sheetGender,
           dob: /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) ? sheetDobRaw : "",
@@ -2635,6 +2672,15 @@ function applyPulledSheetState(
         (Number.isNaN(localUpdatedTs) || sheetUpdatedTs > localUpdatedTs + 500);
 
       let userChanged = false;
+
+      if (!String(existing.googleUid || "").trim() && cleanSheetUid) {
+        existing.googleUid = cleanSheetUid;
+        userChanged = true;
+      }
+      if (!String(existing.email || "").trim() && cleanSheetEmail) {
+        existing.email = cleanSheetEmail;
+        userChanged = true;
+      }
 
       // Monotonic counters merge cleanly across instances
       if (sheetWatchMins > (existing.watchMinutesTotal || 0)) {
@@ -3046,7 +3092,12 @@ function applyPulledSheetState(
       }
       const k = normalizePoppoIdKey(u.partyId);
       if (!pulledPartyKeys.has(k) && !isTombstoned(snap, "partyUsers", k)) {
-        if (snap.initialized && previouslySyncedPartyKeys.has(k) && u.sheetSynced !== false) {
+        if (
+          pulledPartyKeys.size > 0 &&
+          snap.initialized &&
+          previouslySyncedPartyKeys.has(k) &&
+          u.sheetSynced !== false
+        ) {
           markAdminDeletionTombstone(db, "partyUsers", u.partyId);
           deletedPartyKeys.add(k);
         } else {
@@ -3061,6 +3112,28 @@ function applyPulledSheetState(
       partyData.rooms = partyData.rooms.filter(
         (rm) => !deletedPartyKeys.has(normalizePoppoIdKey(rm.hostPartyId))
       );
+      partyData.platformAdminPartyIds = resolvePlatformAdminIds(
+        (partyData.platformAdminPartyIds || []).filter(
+          (id) => !deletedPartyKeys.has(normalizePoppoIdKey(id))
+        )
+      );
+      for (const other of partyData.users) {
+        if (Array.isArray(other.followers) && other.followers.length > 0) {
+          other.followers = other.followers.filter(
+            (id) => !deletedPartyKeys.has(normalizePoppoIdKey(id))
+          );
+        }
+        if (Array.isArray(other.following) && other.following.length > 0) {
+          other.following = other.following.filter(
+            (id) => !deletedPartyKeys.has(normalizePoppoIdKey(id))
+          );
+        }
+        if (Array.isArray(other.blacklist) && other.blacklist.length > 0) {
+          other.blacklist = other.blacklist.filter(
+            (id) => !deletedPartyKeys.has(normalizePoppoIdKey(id))
+          );
+        }
+      }
       changes += deletedPartyKeys.size;
       partyChangedFromSheet = true;
     }
@@ -3089,7 +3162,26 @@ function applyPulledSheetState(
         rawTheme === "emerald-majlis"
           ? rawTheme
           : "vanijya-crown";
-      const sheetActive = Boolean(rawRoom.isActive);
+      const rawStatusText = String(
+        rawRoom.statusText ?? (rawRoom.isActive ? "ACTIVE" : "CLOSED")
+      )
+        .trim()
+        .toUpperCase();
+      const isExplicitDeleteCommand =
+        rawStatusText === "DELETE_ROOM" || /^DELETE_ROOM$/i.test(sheetTitle);
+      const isExplicitForceCloseCommand =
+        rawStatusText === "FORCE_CLOSE" ||
+        rawStatusText === "FORCE_CLOSED" ||
+        rawStatusText === "END_ROOM" ||
+        rawStatusText === "CLOSE_NOW";
+      const sheetActive =
+        !isExplicitDeleteCommand &&
+        !isExplicitForceCloseCommand &&
+        (Boolean(rawRoom.isActive) ||
+          rawStatusText === "ACTIVE" ||
+          rawStatusText === "LIVE" ||
+          rawStatusText === "OPEN" ||
+          rawStatusText === "YES");
       const sheetMutes: Record<string, PartyRoomMuteRecord> =
         rawRoom.mutedUsers && typeof rawRoom.mutedUsers === "object"
           ? (rawRoom.mutedUsers as Record<string, PartyRoomMuteRecord>)
@@ -3102,6 +3194,17 @@ function applyPulledSheetState(
       const sheetCreatedIso = String(rawRoom.createdAtIso || "").trim();
       const sheetCreatedTs = Date.parse(sheetCreatedIso);
       const existing = partyData.rooms.find((r) => r.roomId === roomId);
+
+      if (isExplicitDeleteCommand) {
+        if (existing) {
+          markAdminDeletionTombstone(db, "partyRooms", existing.roomId);
+          partyData.rooms = partyData.rooms.filter((r) => r.roomId !== roomId);
+          changes++;
+          partyChangedFromSheet = true;
+        }
+        continue;
+      }
+
       if (!existing) {
         const hostPartyId = String(rawRoom.hostPartyId || "").trim();
         if (!hostPartyId) continue;
@@ -3119,6 +3222,15 @@ function applyPulledSheetState(
           isActive: sheetActive,
           sheetSynced: true,
         });
+        if (!snap.partyRoomBaselines) snap.partyRoomBaselines = {};
+        snap.partyRoomBaselines[roomId] = {
+          title: sheetTitle || `Party Room ${roomId}`,
+          notice: sheetNotice || "Welcome to our Royal Crown Party Room!",
+          theme: sheetTheme,
+          isActive: sheetActive,
+          seenActiveInSheet: sheetActive,
+          createdAtIso: sheetCreatedIso || nowIso,
+        };
         changes++;
         partyChangedFromSheet = true;
         continue;
@@ -3158,6 +3270,19 @@ function applyPulledSheetState(
         rmChanged = true;
       }
 
+      // Confirm whenever Google Sheet itself genuinely returned ACTIVE for this room session
+      if (sheetActive && existing.isActive && !sheetCreatedOlderThanLocal) {
+        if (!snap.partyRoomBaselines) snap.partyRoomBaselines = {};
+        snap.partyRoomBaselines[roomId] = {
+          title: base?.title || existing.title,
+          notice: base?.notice || existing.notice,
+          theme: base?.theme || existing.theme,
+          isActive: true,
+          seenActiveInSheet: true,
+          createdAtIso: existing.createdAtIso || "",
+        };
+      }
+
       const closedTs = snap.closedRoomTimestamps?.[roomId] || 0;
       const lastSyncMs = Date.parse(snap.syncedAtIso || "");
       const sheetUpdatedTs = Date.parse(String(rawRoom.updatedAtIso || ""));
@@ -3175,7 +3300,7 @@ function applyPulledSheetState(
       const closedAfterLocalRoom =
         !hasPendingLocalRoomPush &&
         closedTs > 0 &&
-        (Number.isNaN(localCreatedTs) || closedTs > localCreatedTs + 2000);
+        (Number.isNaN(localCreatedTs) || closedTs > localCreatedTs + 5000);
 
       if (
         sheetTitle &&
@@ -3205,7 +3330,16 @@ function applyPulledSheetState(
         existing.theme = sheetTheme;
         rmChanged = true;
       }
-      if (closedAfterLocalRoom && !roomOpenedLocallyAfterSync && !sheetRowOlderThanLocalRoom) {
+
+      const sameSessionCreated =
+        !base?.createdAtIso ||
+        !sheetCreatedIso ||
+        Math.abs((Date.parse(sheetCreatedIso) || 0) - (Date.parse(base.createdAtIso) || 0)) <= 5000;
+
+      if (isExplicitForceCloseCommand && existing.isActive) {
+        existing.isActive = false;
+        rmChanged = true;
+      } else if (closedAfterLocalRoom && !roomOpenedLocallyAfterSync && !sheetRowOlderThanLocalRoom) {
         if (existing.isActive) {
           existing.isActive = false;
           rmChanged = true;
@@ -3219,10 +3353,14 @@ function applyPulledSheetState(
       ) {
         const canCloseActiveRoomFromSheet =
           !existing.isActive ||
-          (Boolean(base?.isActive) &&
+          (!isInitialSheetHydration &&
+            existing.sheetSynced !== false &&
+            Boolean(base?.isActive) &&
+            Boolean(base?.seenActiveInSheet) &&
+            sameSessionCreated &&
             (!Number.isFinite(sheetUpdatedTs) ||
               !Number.isFinite(localCreatedTs) ||
-              sheetUpdatedTs >= localCreatedTs));
+              sheetUpdatedTs >= localCreatedTs + 3000));
         if (canCloseActiveRoomFromSheet) {
           existing.isActive = sheetActive;
           rmChanged = true;
@@ -3252,15 +3390,20 @@ function applyPulledSheetState(
       partyData.rooms = partyData.rooms.filter((rm) => {
         if (pulledRoomIds.has(rm.roomId)) return true;
         if (rm.sheetSynced === false) return true;
+        // NEVER kill or delete an active live room just because a Sheet read omitted it
+        // (e.g., empty PartyRooms sheet, older Code.gs script, or concurrent tab reset).
+        if (rm.isActive) {
+          rm.sheetSynced = false;
+          return true;
+        }
         const rmCreatedMs = Date.parse(rm.createdAtIso || "");
         if (
-          rm.isActive &&
           Number.isFinite(rmCreatedMs) &&
           (!Number.isFinite(lastSyncMs) || rmCreatedMs >= lastSyncMs - 2000)
         ) {
           return true;
         }
-        if (previouslySyncedRoomIds.has(rm.roomId)) {
+        if (pulledRoomIds.size > 0 && previouslySyncedRoomIds.has(rm.roomId)) {
           markAdminDeletionTombstone(db, "partyRooms", rm.roomId);
           return false;
         }
@@ -4680,12 +4823,23 @@ async function startServer(): Promise<void> {
       notice: meta?.notice || prev?.notice || "",
       theme: meta?.theme || prev?.theme || "vanijya-crown",
       isActive: false,
+      seenActiveInSheet: false,
+      createdAtIso: prev?.createdAtIso || "",
     };
   }
 
   function isPartyMessageTombstoned(db: StoredPortalDatabase, messageId: string): boolean {
     const snap = ensureSheetSyncSnapshot(db);
     return isTombstoned(snap, "partyMessages", messageId);
+  }
+
+  function markPartyUserDeletedTombstone(db: StoredPortalDatabase, partyId: string): void {
+    markAdminDeletionTombstone(db, "partyUsers", partyId);
+  }
+
+  function isPartyUserTombstoned(db: StoredPortalDatabase, partyId: string): boolean {
+    const snap = ensureSheetSyncSnapshot(db);
+    return isTombstoned(snap, "partyUsers", partyId);
   }
 
   function clearPartyRoomClosedState(db: StoredPortalDatabase, roomId: string): void {
@@ -4695,6 +4849,7 @@ async function startServer(): Promise<void> {
     }
     if (snap.partyRoomBaselines?.[roomId]) {
       snap.partyRoomBaselines[roomId].isActive = false;
+      snap.partyRoomBaselines[roomId].seenActiveInSheet = false;
     }
   }
 
@@ -4713,6 +4868,8 @@ async function startServer(): Promise<void> {
     ensureInitialSheetHydrated,
     markPartyMessageDeletedTombstone,
     isPartyMessageTombstoned,
+    markPartyUserDeletedTombstone,
+    isPartyUserTombstoned,
     markSystemMessageDeletedTombstone,
     markReportDeletedTombstone,
     markPartyRoomClosedState,
