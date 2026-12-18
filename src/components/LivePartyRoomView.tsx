@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowLeft,
+  AtSign,
   Ban,
   Bell,
   BellRing,
@@ -24,12 +25,14 @@ import {
   Link2,
   Lock,
   LogOut,
+  Mail,
   Megaphone,
   MessageCircle,
   MessageSquareOff,
   Mic,
   MicOff,
   Minus,
+  MoreHorizontal,
   MoreVertical,
   Music2,
   Package,
@@ -446,6 +449,7 @@ export function LivePartyRoomView({
   const [inRoomSlotMode, setInRoomSlotMode] = useState<"closed" | "split" | "minimized">("closed");
   const [wsConnected, setWsConnected] = useState(false);
   const [chatInput, setChatInput] = useState("");
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const [stageReactionBursts, setStageReactionBursts] = useState<PartyStageReactionBurst[]>([]);
   const [seatReactions, setSeatReactions] = useState<Record<number, SeatReactionBurst>>({});
@@ -508,6 +512,10 @@ export function LivePartyRoomView({
   const activeRoomPinRef = useRef<{ roomId: string; pin: string } | null>(null);
   const [inspectedUser, setInspectedUser] = useState<PartyPublicUserCard | null>(null);
   const [inspectedSeat, setInspectedSeat] = useState<PartySeatState | null>(null);
+  const [showProfileMoreMenu, setShowProfileMoreMenu] = useState(false);
+  useEffect(() => {
+    setShowProfileMoreMenu(false);
+  }, [inspectedUser?.partyId]);
   const [connectionsModal, setConnectionsModal] = useState<{
     targetPartyId: string;
     targetName: string;
@@ -4334,6 +4342,7 @@ export function LivePartyRoomView({
                 {/* Wide Always-Visible Comment Input */}
                 <form onSubmit={handleSendChat} className="flex min-w-[120px] flex-1 items-center gap-1.5">
                   <input
+                    ref={chatInputRef}
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
@@ -6562,7 +6571,7 @@ export function LivePartyRoomView({
       </AnimatePresence>
 
       {/* ================================================================= */}
-      {/* MODAL 4: LUXURY 3D USER PROFILE INSPECTION CARD                   */}
+      {/* MODAL 4: COMPACT POPPO-LIVE STYLE PROFILE BOTTOM SHEET            */}
       {/* ================================================================= */}
       <AnimatePresence>
         {inspectedUser && (() => {
@@ -6574,13 +6583,55 @@ export function LivePartyRoomView({
           const isInspectedPlatformAdmin = Boolean(
             isInspectedOfficial || inspectedUser.isPlatformAdmin
           );
-          const palette = getProfileCardPalette(isInspectedOfficial ? Math.max(50, lv.level) : lv.level);
+          const palette = getProfileCardPalette(
+            isInspectedOfficial ? Math.max(50, lv.level) : lv.level
+          );
           const genderGlyph =
             inspectedUser.gender === "female"
               ? "♀"
               : inspectedUser.gender === "male"
                 ? "♂"
                 : "✦";
+          const isOwnProfileCard = Boolean(
+            profile && inspectedUser.partyId === profile.partyId
+          );
+          const isTargetHost = Boolean(
+            activeRoom && inspectedUser.partyId === activeRoom.hostPartyId
+          );
+          const isTargetRoomAdmin = Boolean(
+            activeRoom &&
+              !isTargetHost &&
+              (activeRoom.roomAdmins || []).some(
+                (id) => id.toLowerCase() === inspectedUser.partyId.toLowerCase()
+              )
+          );
+          const liveSeat = activeRoom
+            ? inspectedSeat ||
+              activeRoom.seats.find(
+                (s) => s.occupantPartyId === inspectedUser.partyId
+              ) ||
+              null
+            : null;
+          const isUserSeatedInRoom = Boolean(
+            activeRoom &&
+              activeRoom.seats.some((s) => s.occupantPartyId === inspectedUser.partyId)
+          );
+          const canShowModeration = Boolean(
+            (amIHost || amIRoomAdmin) &&
+              profile &&
+              activeRoom &&
+              !isOwnProfileCard &&
+              !isTargetHost
+          );
+          const modCheck = canShowModeration
+            ? canIModerateUser(inspectedUser.partyId, lv.level)
+            : { allowed: false, reason: "" };
+
+          const closeInspectedCard = () => {
+            setShowProfileMoreMenu(false);
+            setInspectedUser(null);
+            setInspectedSeat(null);
+          };
 
           return (
             <motion.div
@@ -6588,740 +6639,685 @@ export function LivePartyRoomView({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => {
-                setInspectedUser(null);
-                setInspectedSeat(null);
-              }}
-              className="fixed inset-0 z-[170] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+              onClick={closeInspectedCard}
+              className="fixed inset-0 z-[170] flex items-end justify-center bg-black/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
             >
               <motion.div
-                initial={{ scale: 0.93, y: 16 }}
-                animate={{ scale: 1, y: 0 }}
-                exit={{ scale: 0.93, opacity: 0 }}
-                onClick={(e) => e.stopPropagation()}
-                className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 ${palette.cardBorder} bg-gradient-to-b from-[#230B15] via-[#17070F] to-[#0F050A] text-white ${palette.glowShadow}`}
+                initial={{ y: 40, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: 40, opacity: 0 }}
+                transition={{ type: "spring", damping: 28, stiffness: 340 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (showProfileMoreMenu) setShowProfileMoreMenu(false);
+                }}
+                className="relative w-full max-w-md rounded-t-[28px] bg-white px-4 pt-12 pb-[max(1rem,env(safe-area-inset-bottom))] text-stone-900 shadow-[0_-10px_40px_rgba(0,0,0,0.32)] sm:rounded-[28px] sm:pb-4"
               >
-                {/* Rich Royal Profile Card Cover Header — Filigree Arch, Country, Tier Crest & Vehicle Preview */}
-                {(() => {
-                  const inspectedFrame = getPartyProfileFrame(
-                    lv.level,
-                    inspectedUser.equippedFrameId
-                  );
-                  const inspectedEntry = getPartyEntryBadge(
-                    lv.level,
-                    inspectedUser.equippedEntryBadgeId
-                  );
-                  const inspectedBubble = getPartyChatBubble(
-                    lv.level,
-                    inspectedUser.equippedChatBubbleId
-                  );
-                  return (
-                    <div
-                      className={`relative h-32 overflow-hidden bg-gradient-to-r ${palette.bannerGradient} px-5 pt-4 pb-10 sm:h-36`}
+                {/* Centered Overlapping Avatar + Royal Frame */}
+                <div className="absolute -top-10 left-1/2 z-20 -translate-x-1/2">
+                  <div className="rounded-full bg-white p-1 shadow-lg">
+                    <PartyAvatar
+                      dp={inspectedUser.dp}
+                      name={inspectedUser.name}
+                      level={lv.level}
+                      frameId={inspectedUser.equippedFrameId}
+                      showFrame
+                      size="xl"
+                    />
+                  </div>
+                </div>
+
+                {/* Top-Left Alert/Report & Live Pill */}
+                <div className="absolute top-3.5 left-4 z-20 flex items-center gap-1.5">
+                  {!isOwnProfileCard && profile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = {
+                          partyId: inspectedUser.partyId,
+                          name: inspectedUser.name,
+                          dp: inspectedUser.dp,
+                        };
+                        closeInspectedCard();
+                        openReportAccountModal(target);
+                      }}
+                      title="Report Account"
+                      aria-label="Report Account"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-100 text-stone-500 transition-colors hover:bg-rose-50 hover:text-rose-600"
                     >
-                      {/* Royal Filigree Palace Arch & Radial Luxury Spotlight */}
-                      <svg
-                        viewBox="0 0 420 140"
-                        preserveAspectRatio="none"
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
-                      >
-                        <path
-                          d="M0 125 Q105 40 210 125 T420 125"
-                          fill="none"
-                          stroke="#FDE68A"
-                          strokeWidth="1.6"
-                        />
-                        <path
-                          d="M24 135 Q130 22 210 82 T396 135"
-                          fill="none"
-                          stroke="#FFFFFF"
-                          strokeOpacity="0.65"
-                          strokeWidth="1.1"
-                        />
-                        <circle cx="330" cy="48" r="32" stroke="#FDE047" strokeOpacity="0.4" strokeWidth="1.2" fill="none" />
-                        <circle cx="330" cy="48" r="20" stroke="#FDE047" strokeOpacity="0.55" strokeWidth="1" strokeDasharray="3 3" fill="none" />
-                      </svg>
+                      <Flag className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {inspectedUser.liveRoomId && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                      <span>LIVE</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Top-Right 3-Dot Menu (...) + Close */}
+                <div className="absolute top-3.5 right-4 z-30 flex items-center gap-1.5">
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowProfileMoreMenu((prev) => !prev);
+                      }}
+                      aria-label="More profile options"
+                      className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                        showProfileMoreMenu
+                          ? "bg-stone-900 text-white"
+                          : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                      }`}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+
+                    {/* Popover Dropdown with Mute / Kick / Seat / Admin / Blacklist / Report */}
+                    {showProfileMoreMenu && (
                       <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_22%,rgba(255,255,255,0.22),transparent_52%),radial-gradient(circle_at_84%_72%,rgba(254,240,138,0.26),transparent_55%)]"
-                      />
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute top-10 right-0 z-50 w-64 rounded-2xl border border-stone-200 bg-white p-2 text-left text-stone-800 shadow-[0_14px_40px_rgba(0,0,0,0.22)]"
+                      >
+                        {isOwnProfileCard ? (
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeInspectedCard();
+                                setShowProfileModal(true);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                            >
+                              <Edit3 className="h-3.5 w-3.5 text-stone-500" />
+                              <span>Edit Profile</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeInspectedCard();
+                                setBaggageOpen(true);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                            >
+                              <Package className="h-3.5 w-3.5 text-amber-600" />
+                              <span>Baggage &amp; Frames</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  .writeText(inspectedUser.partyId)
+                                  .catch(() => {});
+                                onToast(`Copied ID ${inspectedUser.partyId}`);
+                                setShowProfileMoreMenu(false);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                            >
+                              <Copy className="h-3.5 w-3.5 text-stone-500" />
+                              <span>Copy Party ID</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {/* Host-only Seat Invite & Room Admin Role */}
+                            {amIHost && activeRoom && (
+                              <>
+                                {!isUserSeatedInRoom && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleInviteUserToSeat(inspectedUser.partyId);
+                                      closeInspectedCard();
+                                    }}
+                                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-amber-700 hover:bg-amber-50"
+                                  >
+                                    <UserPlus className="h-3.5 w-3.5" />
+                                    <span>Invite to Seat</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleToggleRoomAdmin(
+                                      inspectedUser.partyId,
+                                      !isTargetRoomAdmin
+                                    );
+                                    setShowProfileMoreMenu(false);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                  <span>
+                                    {isTargetRoomAdmin
+                                      ? "Remove Room Admin"
+                                      : "Make Room Admin"}
+                                  </span>
+                                </button>
+                                <div className="my-1 border-t border-stone-100" />
+                              </>
+                            )}
 
-                      <div className="relative z-10 flex items-start justify-between gap-2">
-                        <div className="min-w-0 space-y-1">
-                          {isInspectedOfficial ? (
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-[#FEF08A]/80 bg-black/50 px-2.5 py-1 text-[10px] font-black tracking-wide text-[#FEF08A] backdrop-blur-sm">
-                              <Crown className="h-3 w-3" />
-                              <span>OFFICIAL FOUNDER · 501001</span>
-                            </span>
-                          ) : isInspectedPlatformAdmin ? (
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/65 bg-indigo-950/65 px-2.5 py-1 text-[10px] font-extrabold text-indigo-100 backdrop-blur-sm">
-                              <ShieldCheck className="h-3 w-3" />
-                              <span>PLATFORM ADMIN</span>
-                            </span>
-                          ) : (
-                            <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-black/35 px-2.5 py-1 text-[11px] font-extrabold text-[#FEF3C7] backdrop-blur-sm">
-                              <span>{getCountryMeta(inspectedUser.country).flag}</span>
-                              <span>{inspectedUser.country}</span>
-                              <span aria-hidden="true" className="text-white/40">·</span>
-                              <span className="text-[#FDE047]">{palette.tierName}</span>
-                            </div>
-                          )}
-                          <p className="truncate text-[11px] font-bold text-white/90 drop-shadow-xs">
-                            {inspectedFrame.name} · {inspectedBubble.gemEmoji} {inspectedBubble.name}
-                          </p>
-                        </div>
+                            {/* Host & Room Admin Moderation Controls */}
+                            {canShowModeration && (
+                              <>
+                                <div className="flex items-center justify-between px-3 pt-1 pb-0.5 text-[10px] font-extrabold tracking-wide text-stone-400 uppercase">
+                                  <span>
+                                    {amIHost ? "Host Controls" : "Admin Controls"}
+                                  </span>
+                                  {amIRoomAdmin && (
+                                    <span className="font-mono-tabular text-cyan-700">
+                                      Lv.{myLevelMeta.level} vs {lv.level}
+                                    </span>
+                                  )}
+                                </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setInspectedUser(null);
-                            setInspectedSeat(null);
-                          }}
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-black/40 text-white backdrop-blur-sm hover:bg-black/65"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
+                                {!modCheck.allowed ? (
+                                  <p className="mx-1 rounded-xl bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-800">
+                                    Level Guard: {modCheck.reason || "Higher level required."}
+                                  </p>
+                                ) : (
+                                  <>
+                                    {liveSeat && liveSeat.seatIndex > 0 && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            sendWsMessage({
+                                              type: "host_seat_action",
+                                              roomId: activeRoom!.roomId,
+                                              seatIndex: liveSeat.seatIndex,
+                                              action: liveSeat.isMutedByHost
+                                                ? "unmute"
+                                                : "mute",
+                                            });
+                                            onToast(
+                                              liveSeat.isMutedByHost
+                                                ? "Seat mic unmuted"
+                                                : "Seat mic muted"
+                                            );
+                                            setShowProfileMoreMenu(false);
+                                          }}
+                                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                                        >
+                                          {liveSeat.isMutedByHost ? (
+                                            <Mic className="h-3.5 w-3.5 text-emerald-600" />
+                                          ) : (
+                                            <MicOff className="h-3.5 w-3.5 text-amber-600" />
+                                          )}
+                                          <span>
+                                            {liveSeat.isMutedByHost
+                                              ? "Unmute Mic"
+                                              : "Mute Mic"}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            sendWsMessage({
+                                              type: "host_seat_action",
+                                              roomId: activeRoom!.roomId,
+                                              seatIndex: liveSeat.seatIndex,
+                                              action: "kick",
+                                            });
+                                            closeInspectedCard();
+                                            onToast("Removed user from Crown Seat");
+                                          }}
+                                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                                        >
+                                          <UserMinus className="h-3.5 w-3.5" />
+                                          <span>Remove Seat</span>
+                                        </button>
+                                      </>
+                                    )}
+
+                                    <div className="px-2 py-1.5">
+                                      <p className="mb-1 flex items-center gap-1.5 px-1 text-[10px] font-bold text-stone-500">
+                                        <MessageSquareOff className="h-3 w-3" />
+                                        <span>Comment Mute</span>
+                                      </p>
+                                      <div className="grid grid-cols-4 gap-1">
+                                        {(["10m", "1h", "24h", "unmute"] as const).map(
+                                          (dur) => (
+                                            <button
+                                              key={dur}
+                                              type="button"
+                                              onClick={() => {
+                                                sendWsMessage({
+                                                  type: "host_mute_comment",
+                                                  roomId: activeRoom!.roomId,
+                                                  targetPartyId: inspectedUser.partyId,
+                                                  duration: dur,
+                                                });
+                                                onToast(
+                                                  dur === "unmute"
+                                                    ? `Unmuted ${inspectedUser.name} in room chat`
+                                                    : `Muted ${inspectedUser.name} from commenting (${dur})`
+                                                );
+                                                setShowProfileMoreMenu(false);
+                                              }}
+                                              className={`rounded-lg py-1 text-[10px] font-extrabold transition-colors ${
+                                                dur === "unmute"
+                                                  ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                                  : "bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                              }`}
+                                            >
+                                              {dur === "unmute" ? "Unmute" : dur}
+                                            </button>
+                                          )
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleKickFromRoom(inspectedUser.partyId);
+                                        closeInspectedCard();
+                                      }}
+                                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-extrabold text-rose-600 hover:bg-rose-50"
+                                    >
+                                      <UserX className="h-3.5 w-3.5" />
+                                      <span>Kick from Room</span>
+                                    </button>
+                                  </>
+                                )}
+                                <div className="my-1 border-t border-stone-100" />
+                              </>
+                            )}
+
+                            {/* User-to-User Safety Actions */}
+                            {profile && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleToggleBlacklist(
+                                      inspectedUser.partyId,
+                                      Boolean(inspectedUser.isBlacklistedByMe)
+                                    );
+                                    setShowProfileMoreMenu(false);
+                                  }}
+                                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold ${
+                                    inspectedUser.isBlacklistedByMe
+                                      ? "text-emerald-700 hover:bg-emerald-50"
+                                      : "text-rose-700 hover:bg-rose-50"
+                                  }`}
+                                >
+                                  {inspectedUser.isBlacklistedByMe ? (
+                                    <>
+                                      <UserCheck className="h-3.5 w-3.5" />
+                                      <span>Remove Blacklist</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Ban className="h-3.5 w-3.5" />
+                                      <span>Blacklist User</span>
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const target = {
+                                      partyId: inspectedUser.partyId,
+                                      name: inspectedUser.name,
+                                      dp: inspectedUser.dp,
+                                    };
+                                    closeInspectedCard();
+                                    openReportAccountModal(target);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-amber-700 hover:bg-amber-50"
+                                >
+                                  <Flag className="h-3.5 w-3.5" />
+                                  <span>Report Account</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
+                    )}
+                  </div>
 
-                      {/* Cover Right-Bottom Showcase: User's Entry Vehicle + Dome */}
-                      <div className="pointer-events-none absolute right-5 bottom-2 flex items-center gap-2">
-                        <div className="hidden text-right sm:block">
-                          <p className="text-[10px] font-extrabold text-[#FEF08A]">
-                            {inspectedEntry.vehicleName}
-                          </p>
-                          <p className="text-[9px] font-semibold text-white/80">
-                            {inspectedEntry.domeLabel}
-                          </p>
-                        </div>
-                        <PartyEntryVehicleArtwork
-                          level={lv.level}
-                          entryBadgeId={inspectedUser.equippedEntryBadgeId}
-                          size="sm"
-                        />
-                      </div>
-                    </div>
-                  );
-                })()}
+                  <button
+                    type="button"
+                    onClick={closeInspectedCard}
+                    aria-label="Close profile"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-100 text-stone-500 transition-colors hover:bg-stone-200 hover:text-stone-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
 
-                <div className="px-5 pb-5">
-                  {/* Unclipped Level-Framed Portrait Avatar + 3D Level Emblem */}
-                  <div className="relative z-20 -mt-12 flex items-end justify-between gap-3">
-                    <div className="relative">
-                      <PartyAvatar
-                        dp={inspectedUser.dp}
-                        name={inspectedUser.name}
-                        level={lv.level}
-                        frameId={inspectedUser.equippedFrameId}
-                        showFrame
-                        size="xl"
-                      />
-                      {inspectedUser.age !== null && (
-                        <span className="font-mono-tabular absolute right-0 bottom-0 z-20 rounded-lg border border-white/25 bg-[#190910] px-1.5 py-0.5 text-[10px] font-extrabold text-amber-100 shadow-lg">
-                          {genderGlyph} {inspectedUser.age}
-                        </span>
+                {/* Centered Identity Block */}
+                <div className="text-center">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 px-8">
+                    <h3 className="font-display max-w-[210px] truncate text-lg font-extrabold text-stone-900">
+                      {inspectedUser.name}
+                    </h3>
+                    <span title={inspectedUser.country} className="text-base leading-none">
+                      {getCountryMeta(inspectedUser.country).flag}
+                    </span>
+                    {isInspectedOfficial && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-gradient-to-r from-[#FDE047] to-[#D97706] px-1.5 py-0.5 text-[9px] font-black text-[#1E0B0E]">
+                        <Crown className="h-2.5 w-2.5" />
+                        <span>OFFICIAL</span>
+                      </span>
+                    )}
+                    {!isInspectedOfficial && isInspectedPlatformAdmin && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-indigo-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                        <ShieldCheck className="h-2.5 w-2.5" />
+                        <span>ADMIN</span>
+                      </span>
+                    )}
+                    {isTargetHost && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800">
+                        <Crown className="h-2.5 w-2.5" />
+                        <span>HOST</span>
+                      </span>
+                    )}
+                    {isTargetRoomAdmin && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-cyan-100 px-1.5 py-0.5 text-[9px] font-extrabold text-cyan-800">
+                        <ShieldCheck className="h-2.5 w-2.5" />
+                        <span>ROOM ADMIN</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Poppo Compact Badge Row: Level + Gender/Age + Copyable ID */}
+                  <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+                    <PartyLevelBadge xp={safeXp} size="xs" />
+                    <span
+                      className={`font-mono-tabular inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                        inspectedUser.gender === "female"
+                          ? "border-rose-200 bg-rose-50 text-rose-600"
+                          : inspectedUser.gender === "male"
+                            ? "border-sky-200 bg-sky-50 text-sky-600"
+                            : "border-purple-200 bg-purple-50 text-purple-600"
+                      }`}
+                    >
+                      {genderGlyph}
+                      {inspectedUser.age !== null ? ` ${inspectedUser.age}` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(inspectedUser.partyId)
+                          .catch(() => {});
+                        onToast(`Copied ID ${inspectedUser.partyId}`);
+                      }}
+                      className="font-mono-tabular inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600 transition-colors hover:bg-stone-200"
+                    >
+                      <span>ID: {inspectedUser.partyId}</span>
+                      <Copy className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+
+                  {inspectedUser.bio && (
+                    <p className="mt-2 line-clamp-2 px-3 text-xs font-medium text-stone-500">
+                      {inspectedUser.bio}
+                    </p>
+                  )}
+                </div>
+
+                {/* Compact 2-Column Poppo Info Strip (Zero Scrolling Needed!) */}
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {/* Card 1: Social Counts */}
+                  <div className="rounded-2xl bg-[#F6F5FA] px-3 py-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold text-stone-800">
+                        Social
+                      </span>
+                      {!isOwnProfileCard && (
+                        <Lock className="h-3 w-3 text-stone-400" />
                       )}
                     </div>
-
-                    <div className="flex flex-col items-end gap-1 pb-0.5">
-                      <PartyLevelBadge xp={safeXp} size="lg" />
-                      {inspectedUser.liveRoomId && (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-                          <span>LIVE IN ROOM</span>
-                        </span>
+                    <div className="mt-1.5 grid grid-cols-3 gap-1 text-center">
+                      {isOwnProfileCard ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleOpenConnections(
+                                inspectedUser.partyId,
+                                inspectedUser.name,
+                                "friends"
+                              )
+                            }
+                            className="rounded-lg py-0.5 hover:bg-white"
+                          >
+                            <p className="font-mono-tabular text-xs font-extrabold text-stone-900">
+                              {(inspectedUser.friendsCount ?? myFriendsCount).toLocaleString(
+                                "en-IN"
+                              )}
+                            </p>
+                            <p className="text-[9px] font-semibold text-stone-500">
+                              Friends
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleOpenConnections(
+                                inspectedUser.partyId,
+                                inspectedUser.name,
+                                "followers"
+                              )
+                            }
+                            className="rounded-lg py-0.5 hover:bg-white"
+                          >
+                            <p className="font-mono-tabular text-xs font-extrabold text-stone-900">
+                              {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[9px] font-semibold text-stone-500">
+                              Fans
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleOpenConnections(
+                                inspectedUser.partyId,
+                                inspectedUser.name,
+                                "following"
+                              )
+                            }
+                            className="rounded-lg py-0.5 hover:bg-white"
+                          >
+                            <p className="font-mono-tabular text-xs font-extrabold text-stone-900">
+                              {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[9px] font-semibold text-stone-500">
+                              Follow
+                            </p>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <div>
+                            <p className="font-mono-tabular text-xs font-extrabold text-stone-900">
+                              {(inspectedUser.friendsCount ?? 0).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[9px] font-semibold text-stone-500">
+                              Friends
+                            </p>
+                          </div>
+                          <div>
+                            <p className="font-mono-tabular text-xs font-extrabold text-stone-900">
+                              {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[9px] font-semibold text-stone-500">
+                              Fans
+                            </p>
+                          </div>
+                          <div>
+                            <p className="font-mono-tabular text-xs font-extrabold text-stone-900">
+                              {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[9px] font-semibold text-stone-500">
+                              Follow
+                            </p>
+                          </div>
+                        </>
                       )}
                     </div>
                   </div>
 
-                  {/* Verified Identity Block */}
-                  <div className="mt-3.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-display text-2xl leading-tight font-extrabold text-white">
-                        {inspectedUser.name}
-                      </h3>
-                      {isInspectedOfficial && (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-[#FEF08A] bg-gradient-to-r from-[#FDE047] to-[#D97706] px-2 py-0.5 text-[10px] font-black text-[#1E0B0E] shadow-sm">
-                          <Crown className="h-3 w-3" />
-                          <span>OFFICIAL PLATFORM ADMIN</span>
-                        </span>
-                      )}
-                      {!isInspectedOfficial && isInspectedPlatformAdmin && (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-300/60 bg-indigo-700/80 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          <ShieldCheck className="h-3 w-3" />
-                          <span>PLATFORM ADMIN</span>
-                        </span>
-                      )}
-                      {inspectedUser.isFriendWithMe && (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-300/55 bg-emerald-900/55 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
-                          <UserCheck className="h-3 w-3" />
-                          <span>FRIEND</span>
-                        </span>
-                      )}
-                      {activeRoom && inspectedUser.partyId === activeRoom.hostPartyId && (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-[#FDE047]/55 bg-[#C8923E]/25 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE047]">
-                          <Crown className="h-3 w-3" />
-                          <span>HOST</span>
-                        </span>
-                      )}
-                      {activeRoom &&
-                        inspectedUser.partyId !== activeRoom.hostPartyId &&
-                        (activeRoom.roomAdmins || []).some(
-                          (id) => id.toLowerCase() === inspectedUser.partyId.toLowerCase()
-                        ) && (
-                          <span className="inline-flex items-center gap-1 rounded-lg border border-cyan-300/55 bg-cyan-900/55 px-2 py-0.5 text-[10px] font-extrabold text-cyan-200">
-                            <ShieldCheck className="h-3 w-3" />
-                            <span>ROOM ADMIN</span>
-                          </span>
-                        )}
-                    </div>
-
-                    {isInspectedOfficial && (
-                      <div className="mt-2.5 rounded-2xl border border-[#FDE047]/60 bg-gradient-to-r from-[#3D1D06]/90 via-[#5C240E]/85 to-[#2D0E1B]/90 px-3.5 py-2.5 shadow-md">
-                        <p className="flex items-center gap-1.5 text-[11px] font-black text-[#FEF08A]">
-                          <Crown className="h-3.5 w-3.5 text-[#FDE047]" />
-                          <span>Official TEAM PARTY Platform ID (501001)</span>
-                        </p>
-                        <p className="mt-0.5 text-[10px] font-semibold text-amber-100/90">
-                          {inspectedUser.officialTitle ||
-                            "All Platform Admin Powers Built-In · Permanently Protected Founder Account"}
-                        </p>
-                      </div>
-                    )}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-100/85">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(inspectedUser.partyId).catch(() => {});
-                          onToast(`Copied ID ${inspectedUser.partyId}`);
-                        }}
-                        className="font-mono-tabular inline-flex items-center gap-1 font-extrabold text-[#FDE047] hover:underline"
-                      >
-                        <span>{inspectedUser.partyId}</span>
-                        <Copy className="h-3 w-3" />
-                      </button>
-                      <span className="text-white/30">·</span>
-                      <span className="capitalize">{inspectedUser.gender}</span>
-                      <span className="text-white/30">·</span>
-                      <span>
-                        {getCountryMeta(inspectedUser.country).flag} {inspectedUser.country}
+                  {/* Card 2: Level Progress + Live/Watch */}
+                  <div className="rounded-2xl bg-[#F6F5FA] px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-extrabold text-stone-800">
+                        {lv.tierTitle}
+                      </span>
+                      <span className="font-mono-tabular shrink-0 text-[10px] font-bold text-stone-500">
+                        Lv.{lv.level}
                       </span>
                     </div>
-
-                    {inspectedUser.bio && (
-                      <div className="mt-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
-                        <p className="text-xs leading-relaxed text-amber-50/90">
-                          &ldquo;{inspectedUser.bio}&rdquo;
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Clean 4-Column Tabular Stats Strip (STRICT PRIVACY: Clickable ONLY on Own Profile!) */}
-                    {(() => {
-                      const isOwnProfileCard = Boolean(
-                        profile && inspectedUser.partyId === profile.partyId
-                      );
-                      return (
-                        <div className="mt-3.5">
-                          <div className="grid grid-cols-4 divide-x divide-white/10 rounded-2xl border border-white/12 bg-black/40 py-2.5 text-center">
-                            {isOwnProfileCard ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleOpenConnections(
-                                      inspectedUser.partyId,
-                                      inspectedUser.name,
-                                      "friends"
-                                    )
-                                  }
-                                  className="rounded-l-2xl px-1.5 py-0.5 transition-colors hover:bg-white/10"
-                                >
-                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
-                                    {(inspectedUser.friendsCount ?? myFriendsCount).toLocaleString(
-                                      "en-IN"
-                                    )}
-                                  </p>
-                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/85 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
-                                    Friends
-                                  </p>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleOpenConnections(
-                                      inspectedUser.partyId,
-                                      inspectedUser.name,
-                                      "followers"
-                                    )
-                                  }
-                                  className="px-1.5 py-0.5 transition-colors hover:bg-white/10"
-                                >
-                                  <p className="font-mono-tabular text-base font-extrabold text-white">
-                                    {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
-                                  </p>
-                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
-                                    Followers
-                                  </p>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleOpenConnections(
-                                      inspectedUser.partyId,
-                                      inspectedUser.name,
-                                      "following"
-                                    )
-                                  }
-                                  className="px-1.5 py-0.5 transition-colors hover:bg-white/10"
-                                >
-                                  <p className="font-mono-tabular text-base font-extrabold text-white">
-                                    {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
-                                  </p>
-                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/80 uppercase underline decoration-amber-400/40 underline-offset-2 sm:text-[10px]">
-                                    Following
-                                  </p>
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <div className="px-1.5 py-0.5">
-                                  <p className="font-mono-tabular text-base font-extrabold text-[#FDE047]">
-                                    {(inspectedUser.friendsCount ?? 0).toLocaleString("en-IN")}
-                                  </p>
-                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/65 uppercase sm:text-[10px]">
-                                    Friends
-                                  </p>
-                                </div>
-                                <div className="px-1.5 py-0.5">
-                                  <p className="font-mono-tabular text-base font-extrabold text-white">
-                                    {(inspectedUser.followersCount ?? 0).toLocaleString("en-IN")}
-                                  </p>
-                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/65 uppercase sm:text-[10px]">
-                                    Followers
-                                  </p>
-                                </div>
-                                <div className="px-1.5 py-0.5">
-                                  <p className="font-mono-tabular text-base font-extrabold text-white">
-                                    {(inspectedUser.followingCount ?? 0).toLocaleString("en-IN")}
-                                  </p>
-                                  <p className="text-[9px] font-bold tracking-wider text-amber-200/65 uppercase sm:text-[10px]">
-                                    Following
-                                  </p>
-                                </div>
-                              </>
-                            )}
-                            <div className="px-1.5 py-0.5">
-                              <p className="font-mono-tabular text-sm font-extrabold text-rose-300 sm:text-base">
-                                {formatWatchDuration(inspectedUser.liveMinutesTotal || 0)}
-                              </p>
-                              <p className="text-[9px] font-bold tracking-wider text-amber-200/70 uppercase sm:text-[10px]">
-                                Live · {formatWatchDuration(inspectedUser.watchMinutesTotal)} Watch
-                              </p>
-                            </div>
-                          </div>
-                          {!isOwnProfileCard && (
-                            <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-semibold text-amber-200/60">
-                              <Lock className="h-2.5 w-2.5" />
-                              <span>Followers, Following &amp; Friends lists are private</span>
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    {/* Metallic XP Progression Bar */}
-                    <div className="mt-3 rounded-2xl border border-white/10 bg-black/35 p-3">
-                      <div className="flex items-center justify-between text-[11px] font-bold">
-                        <span className={palette.accentText}>
-                          Level {lv.level} · {lv.tierTitle}
-                        </span>
-                        <span className="font-mono-tabular text-amber-100/85">
-                          {safeXp.toLocaleString("en-IN")} /{" "}
-                          {lv.nextLevelXp.toLocaleString("en-IN")} XP
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
-                        <div
-                          className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
-                          style={{ width: `${lv.progressPercent}%` }}
-                        />
-                      </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
+                        style={{ width: `${lv.progressPercent}%` }}
+                      />
                     </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[9px] font-semibold text-stone-500">
+                      <span>
+                        Live {formatWatchDuration(inspectedUser.liveMinutesTotal || 0)}
+                      </span>
+                      <span>
+                        Watch {formatWatchDuration(inspectedUser.watchMinutesTotal)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
 
-                  {/* Follow / Follow Back / Friends + Host Invite to Seat */}
-                  {profile && inspectedUser.partyId !== profile.partyId && (
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        type="button"
-                        disabled={followBusyId === inspectedUser.partyId}
-                        onClick={() =>
-                          void handleToggleFollow(
-                            inspectedUser.partyId,
-                            Boolean(inspectedUser.isFollowingByMe)
-                          )
-                        }
-                        className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-xs font-extrabold transition-colors disabled:opacity-60 ${
-                          inspectedUser.isFriendWithMe
-                            ? "border border-emerald-400/55 bg-emerald-950/65 text-emerald-200 hover:bg-emerald-900/70"
-                            : inspectedUser.isFollowingByMe
-                              ? "border border-[#E2B257]/50 bg-white/10 text-[#FDE68A] hover:bg-white/15"
-                              : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white shadow-md hover:brightness-110"
-                        }`}
-                      >
-                        {inspectedUser.isFriendWithMe ? (
-                          <UserCheck className="h-4 w-4 text-emerald-300" />
-                        ) : (
-                          <Heart
-                            className={`h-4 w-4 ${
-                              inspectedUser.isFollowingByMe ? "fill-[#FDE047] text-[#FDE047]" : ""
-                            }`}
-                          />
-                        )}
-                        <span>
-                          {inspectedUser.isFriendWithMe
-                            ? "Friends"
-                            : inspectedUser.isFollowingByMe
-                              ? "Following"
-                              : inspectedUser.followsMe
-                                ? "Follow Back (Friend)"
-                                : "Follow"}
-                        </span>
-                      </button>
-
+                {/* Poppo-Style Clean Bottom Action Bar */}
+                {profile && inspectedUser.partyId !== profile.partyId ? (
+                  <div className="mt-3.5 flex items-center gap-2 border-t border-stone-100 pt-3">
+                    {activeRoom && (
                       <button
                         type="button"
                         onClick={() => {
-                          const target = inspectedUser;
-                          setInspectedUser(null);
-                          setInspectedSeat(null);
-                          void handleOpenPmWithUser(target.partyId, target);
+                          const mentionTag = `@${inspectedUser.name} `;
+                          setChatInput((prev) =>
+                            prev.trim() ? `${prev.trim()} ${mentionTag}` : mentionTag
+                          );
+                          closeInspectedCard();
+                          setTimeout(() => chatInputRef.current?.focus(), 60);
                         }}
-                        className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-950/70 text-xs font-extrabold text-sky-200 transition-colors hover:bg-sky-900/80"
+                        title="Mention in room chat"
+                        aria-label="Mention in room chat"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-stone-200 bg-stone-50 text-stone-700 transition-colors hover:bg-stone-100"
                       >
-                        <MessageCircle className="h-4 w-4 text-sky-300" />
-                        <span>PM</span>
+                        <AtSign className="h-4 w-4" />
                       </button>
+                    )}
 
-                      {amIHost &&
-                        activeRoom &&
-                        !activeRoom.seats.some(
-                          (s) => s.occupantPartyId === inspectedUser.partyId
-                        ) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleInviteUserToSeat(inspectedUser.partyId);
-                              setInspectedUser(null);
-                              setInspectedSeat(null);
-                            }}
-                            className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-xs font-extrabold text-[#1E0B0E] shadow-md hover:brightness-105"
-                          >
-                            <UserPlus className="h-4 w-4" />
-                            <span>Invite Seat</span>
-                          </button>
-                        )}
-                    </div>
-                  )}
-
-                  {/* Quick Seat-to-Seat Custom Team Party Reaction Strip */}
-                  {activeRoom &&
-                    profile &&
-                    inspectedUser.partyId !== profile.partyId &&
-                    (() => {
-                      const targetSeatOnStage =
-                        inspectedSeat ||
-                        activeRoom.seats.find(
-                          (s) => s.occupantPartyId === inspectedUser.partyId
-                        ) ||
-                        null;
-                      if (!targetSeatOnStage) return null;
-                      const quickReactions = PARTY_SEAT_REACTIONS.filter((rx) =>
-                        (
-                          [
-                            "flying-kiss",
-                            "hii-wave",
-                            "hello-salute",
-                            "dil-love",
-                            "royal-rose",
-                            "crown-salute",
-                          ] as const
-                        ).includes(rx.id as never)
-                      );
-                      const firstName = inspectedUser.name.split(" ")[0] || inspectedUser.name;
-                      return (
-                        <div className="mt-3 rounded-2xl border border-[#FDE047]/30 bg-gradient-to-r from-[#2D0E1B]/90 via-[#1E0913]/90 to-[#2A140B]/90 p-2.5">
-                          <div className="flex items-center justify-between gap-2 px-1">
-                            <p className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#FDE047]">
-                              <Sparkles className="h-3.5 w-3.5" />
-                              <span>Throw Effect to {firstName}&apos;s DP (Seat #{targetSeatOnStage.seatIndex})</span>
-                            </p>
-                          </div>
-                          <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                            {quickReactions.map((rx) => (
-                              <button
-                                key={rx.id}
-                                type="button"
-                                onClick={() => {
-                                  sendWsMessage({
-                                    type: "reaction_send",
-                                    roomId: activeRoom.roomId,
-                                    reactionId: rx.id,
-                                    targetSeatIndex: targetSeatOnStage.seatIndex,
-                                  });
-                                  onToast(`Threw ${rx.label} to ${firstName}'s DP!`);
-                                  setInspectedUser(null);
-                                  setInspectedSeat(null);
-                                }}
-                                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/[0.06] px-1.5 py-1.5 text-center transition-all hover:scale-[1.04] hover:border-[#FDE047]/65 hover:bg-white/12 active:scale-95"
-                              >
-                                <PartyReactionGraphic reactionId={rx.id} size="xs" />
-                                <span className="truncate text-[9px] font-bold text-amber-100">
-                                  {rx.shortTag}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                  {/* Host: Promote / Demote Room Admin Button */}
-                  {amIHost &&
-                    activeRoom &&
-                    profile &&
-                    inspectedUser.partyId !== profile.partyId &&
-                    (() => {
-                      const targetIsAdmin = (activeRoom.roomAdmins || []).includes(
-                        inspectedUser.partyId
-                      );
-                      return (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleToggleRoomAdmin(inspectedUser.partyId, !targetIsAdmin)
-                          }
-                          className={`mt-2.5 flex h-10 w-full items-center justify-center gap-2 rounded-xl border text-xs font-extrabold transition-colors ${
-                            targetIsAdmin
-                              ? "border-cyan-400/55 bg-cyan-950/65 text-cyan-200 hover:bg-cyan-900/70"
-                              : "border-cyan-300/35 bg-white/8 text-cyan-200 hover:bg-cyan-950/50"
-                          }`}
-                        >
-                          <ShieldCheck className="h-4 w-4" />
-                          <span>
-                            {targetIsAdmin
-                              ? "Remove Room Admin Role"
-                              : "Make Room Admin (Can Kick/Mute Lower Levels)"}
-                          </span>
-                        </button>
-                      );
-                    })()}
-
-                  {/* Join Live Room button if searching from Lobby */}
-                  {!activeRoom && inspectedUser.liveRoomId && !inspectedUser.isBlacklistedByMe && (
                     <button
                       type="button"
                       onClick={() => {
-                        const rid = inspectedUser.liveRoomId!;
-                        const locked = Boolean(inspectedUser.liveRoomLocked);
-                        const title = inspectedUser.liveRoomTitle || `${inspectedUser.name}'s Room`;
-                        setInspectedUser(null);
-                        handleJoinRoom(rid, locked, title);
+                        const target = inspectedUser;
+                        closeInspectedCard();
+                        void handleOpenPmWithUser(target.partyId, target);
                       }}
-                      className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-xs font-extrabold text-white shadow-md"
+                      title="Private Message"
+                      aria-label="Private Message"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-stone-200 bg-stone-50 text-stone-700 transition-colors hover:border-sky-200 hover:bg-sky-50 hover:text-sky-600"
                     >
-                      <Crown className="h-4 w-4 text-[#FDE047]" />
-                      <span>Join {inspectedUser.liveRoomTitle || "Live Room"}</span>
+                      <Mail className="h-4 w-4" />
                     </button>
-                  )}
 
-                  {/* Host & Room Admin Moderation Controls (Strict Level Hierarchy Enforced!) */}
-                  {(amIHost || amIRoomAdmin) &&
-                    profile &&
-                    activeRoom &&
-                    inspectedUser.partyId !== profile.partyId &&
-                    inspectedUser.partyId !== activeRoom.hostPartyId &&
-                    (() => {
-                      const modCheck = canIModerateUser(inspectedUser.partyId, lv.level);
-                      const liveSeat =
-                        inspectedSeat ||
-                        activeRoom.seats.find(
-                          (s) => s.occupantPartyId === inspectedUser.partyId
-                        ) ||
-                        null;
-                      return (
-                        <div className="mt-3 space-y-2 rounded-2xl border border-[#E2B257]/30 bg-black/40 p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#FDE047]">
-                              <Shield className="h-3.5 w-3.5" />
-                              <span>
-                                {amIHost ? "Host Room Controls" : "Room Admin Controls"}
-                              </span>
-                            </p>
-                            {amIRoomAdmin && (
-                              <span className="font-mono-tabular text-[10px] font-bold text-cyan-200/85">
-                                You Lv.{myLevelMeta.level} vs Lv.{lv.level}
-                              </span>
-                            )}
-                          </div>
+                    {!activeRoom &&
+                      inspectedUser.liveRoomId &&
+                      !inspectedUser.isBlacklistedByMe && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rid = inspectedUser.liveRoomId!;
+                            const locked = Boolean(inspectedUser.liveRoomLocked);
+                            const title =
+                              inspectedUser.liveRoomTitle ||
+                              `${inspectedUser.name}'s Room`;
+                            closeInspectedCard();
+                            handleJoinRoom(rid, locked, title);
+                          }}
+                          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-500"
+                        >
+                          <Radio className="h-3.5 w-3.5" />
+                          <span>Join Room</span>
+                        </button>
+                      )}
 
-                          {!modCheck.allowed ? (
-                            <p className="rounded-xl border border-amber-400/30 bg-amber-950/40 px-2.5 py-2 text-[11px] font-semibold text-amber-200">
-                              🛡️ Level Guard: {modCheck.reason || "Higher level required to moderate this user."}
-                            </p>
-                          ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                              {liveSeat && liveSeat.seatIndex > 0 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      sendWsMessage({
-                                        type: "host_seat_action",
-                                        roomId: activeRoom.roomId,
-                                        seatIndex: liveSeat.seatIndex,
-                                        action: liveSeat.isMutedByHost ? "unmute" : "mute",
-                                      });
-                                      onToast(
-                                        liveSeat.isMutedByHost
-                                          ? "Seat mic unmuted"
-                                          : "Seat mic muted"
-                                      );
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-white/20"
-                                  >
-                                    {liveSeat.isMutedByHost ? (
-                                      <Mic className="h-3 w-3" />
-                                    ) : (
-                                      <MicOff className="h-3 w-3" />
-                                    )}
-                                    <span>
-                                      {liveSeat.isMutedByHost ? "Unmute Mic" : "Mute Mic"}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      sendWsMessage({
-                                        type: "host_seat_action",
-                                        roomId: activeRoom.roomId,
-                                        seatIndex: liveSeat.seatIndex,
-                                        action: "kick",
-                                      });
-                                      setInspectedUser(null);
-                                      setInspectedSeat(null);
-                                      onToast("Removed user from Crown Seat");
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-rose-700/80 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700"
-                                  >
-                                    <UserMinus className="h-3 w-3" />
-                                    <span>Remove Seat</span>
-                                  </button>
-                                </>
-                              )}
-
-                              {(["10m", "1h", "24h", "unmute"] as const).map((dur) => (
-                                <button
-                                  key={dur}
-                                  type="button"
-                                  onClick={() => {
-                                    sendWsMessage({
-                                      type: "host_mute_comment",
-                                      roomId: activeRoom.roomId,
-                                      targetPartyId: inspectedUser.partyId,
-                                      duration: dur,
-                                    });
-                                    onToast(
-                                      dur === "unmute"
-                                        ? `Unmuted ${inspectedUser.name} in room chat`
-                                        : `Muted ${inspectedUser.name} from commenting (${dur})`
-                                    );
-                                  }}
-                                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
-                                    dur === "unmute"
-                                      ? "bg-emerald-700/80 text-white"
-                                      : "bg-amber-600/30 text-amber-200 hover:bg-amber-600/45"
-                                  }`}
-                                >
-                                  <MessageSquareOff className="h-3 w-3" />
-                                  <span>{dur === "unmute" ? "Unmute Chat" : `Mute ${dur}`}</span>
-                                </button>
-                              ))}
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleKickFromRoom(inspectedUser.partyId);
-                                  setInspectedUser(null);
-                                  setInspectedSeat(null);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-rose-500"
-                              >
-                                <UserX className="h-3 w-3" />
-                                <span>Kick from Room</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                  {/* User-to-User Blacklist & Account Report Actions */}
-                  {profile && inspectedUser.partyId !== profile.partyId && (
-                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleToggleBlacklist(
-                            inspectedUser.partyId,
-                            Boolean(inspectedUser.isBlacklistedByMe)
-                          )
-                        }
-                        className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-xs font-extrabold transition-colors ${
-                          inspectedUser.isBlacklistedByMe
-                            ? "bg-emerald-700 text-white hover:bg-emerald-600"
-                            : "border border-rose-400/45 bg-rose-950/70 text-rose-200 hover:bg-rose-900"
-                        }`}
-                      >
-                        {inspectedUser.isBlacklistedByMe ? (
-                          <>
-                            <UserCheck className="h-4 w-4" />
-                            <span>Remove Blacklist</span>
-                          </>
-                        ) : (
-                          <>
-                            <Ban className="h-4 w-4" />
-                            <span>Blacklist User</span>
-                          </>
-                        )}
-                      </button>
-
+                    <button
+                      type="button"
+                      disabled={followBusyId === inspectedUser.partyId}
+                      onClick={() =>
+                        void handleToggleFollow(
+                          inspectedUser.partyId,
+                          Boolean(inspectedUser.isFollowingByMe)
+                        )
+                      }
+                      className={`flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full text-xs font-extrabold transition-all disabled:opacity-60 ${
+                        inspectedUser.isFriendWithMe
+                          ? "border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          : inspectedUser.isFollowingByMe
+                            ? "border border-stone-200 bg-stone-100 text-stone-700 hover:bg-stone-200"
+                            : "bg-gradient-to-r from-[#FF3D71] to-[#E11D48] text-white shadow-sm hover:brightness-105"
+                      }`}
+                    >
+                      {inspectedUser.isFriendWithMe ? (
+                        <UserCheck className="h-4 w-4 text-emerald-600" />
+                      ) : (
+                        <Heart
+                          className={`h-4 w-4 ${
+                            inspectedUser.isFollowingByMe
+                              ? "fill-rose-500 text-rose-500"
+                              : ""
+                          }`}
+                        />
+                      )}
+                      <span>
+                        {inspectedUser.isFriendWithMe
+                          ? "Friends"
+                          : inspectedUser.isFollowingByMe
+                            ? "Following"
+                            : inspectedUser.followsMe
+                              ? "Follow Back"
+                              : "Follow"}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  isOwnProfileCard && (
+                    <div className="mt-3.5 flex items-center gap-2 border-t border-stone-100 pt-3">
                       <button
                         type="button"
                         onClick={() => {
-                          const target = {
-                            partyId: inspectedUser.partyId,
-                            name: inspectedUser.name,
-                            dp: inspectedUser.dp,
-                          };
-                          setInspectedUser(null);
-                          setInspectedSeat(null);
-                          openReportAccountModal(target);
+                          closeInspectedCard();
+                          setBaggageOpen(true);
                         }}
-                        className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-950/60 text-xs font-extrabold text-[#FDE68A] transition-colors hover:bg-amber-900/75"
+                        className="flex h-10 items-center justify-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-4 text-xs font-bold text-stone-700 hover:bg-stone-100"
                       >
-                        <Flag className="h-4 w-4" />
-                        <span>Report Account</span>
+                        <Package className="h-4 w-4 text-amber-600" />
+                        <span>Baggage</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeInspectedCard();
+                          setShowProfileModal(true);
+                        }}
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#FF3D71] to-[#E11D48] text-xs font-extrabold text-white shadow-sm hover:brightness-105"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                        <span>Edit Profile</span>
                       </button>
                     </div>
-                  )}
-                  {/* Subtle TEAM PARTY Card Footer Watermark */}
-                  <p className="mt-4 text-center font-mono-tabular text-[9px] font-bold tracking-[0.2em] text-[#E2B257]/50 uppercase">
-                    © 2026 TEAM PARTY ·{" "}
-                    {getPartyProfileFrame(lv.level, inspectedUser.equippedFrameId).name}
-                  </p>
-                </div>
-              </div>
+                  )
+                )}
               </motion.div>
             </motion.div>
           );
