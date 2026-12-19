@@ -9,6 +9,7 @@ import type {
   PartyReportPenaltyType,
   PartyReportRecord,
   PartyRoomMap,
+  PartyRoomSeatCount,
   PartyRoomSnapshot,
   PartyRoomSummary,
   PartyRoomTheme,
@@ -225,6 +226,7 @@ export async function createPartyRoom(
     pin?: string;
     theme: PartyRoomTheme;
     roomMap?: PartyRoomMap;
+    seatCount?: PartyRoomSeatCount;
   },
   token?: string
 ): Promise<{
@@ -460,7 +462,10 @@ export async function claimPartyWatchXp(
 ): Promise<{
   success: boolean;
   grantedXp: number;
-  mode?: "live" | "watch" | "none";
+  mode?: "live" | "watch" | "none" | "cap_reached";
+  dailyLimitReached?: boolean;
+  dailyMinutesUsed?: number;
+  dailyMinutesMax?: number;
   leveledUp?: boolean;
   newLevel?: number;
   profile: PartyUserProfile;
@@ -894,6 +899,55 @@ export async function platformAdminDeleteUser(
     "/api/party/platform-admin/user/delete",
     { method: "POST", body: JSON.stringify({ partyId }) },
     partyToken
+  );
+}
+
+/* ==================== LUDO UNIFIED SLOT COIN WALLET & SOLO BETTING ==================== */
+
+export async function fetchPartyLudoWallet(token?: string): Promise<{
+  success: boolean;
+  credits: number;
+  poppoCoins: number;
+}> {
+  return partyRequest("/api/party/ludo/wallet", { method: "GET" }, token);
+}
+
+export async function startSoloLudoBet(
+  payload: { betCredits: number; playerCount: number },
+  token?: string
+): Promise<{
+  success: boolean;
+  credits: number;
+  potCredits: number;
+  matchToken: string;
+  message?: string;
+}> {
+  return partyRequest(
+    "/api/party/ludo/solo/start",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function settleSoloLudoBet(
+  payload: { matchToken: string; humanWon: boolean },
+  token?: string
+): Promise<{
+  success: boolean;
+  credits: number;
+  wonCredits: number;
+  message?: string;
+}> {
+  return partyRequest(
+    "/api/party/ludo/solo/settle",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
   );
 }
 

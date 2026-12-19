@@ -2,23 +2,41 @@ export type PartyGender = "male" | "female" | "other";
 
 export type PartyRoomTheme =
   | "vanijya-crown"
+  | "romantic-rose"
+  | "attitude-neon"
   | "imperial-ruby"
   | "sapphire-darbar"
   | "emerald-majlis";
 
-export type PartyRoomMap = "royal-grid" | "imperial-circle" | "pk-duel" | "heart-stage";
+export type PartyRoomMap =
+  | "square-grid"
+  | "royal-grid"
+  | "imperial-circle"
+  | "pk-duel"
+  | "heart-stage"
+  | "vip-throne";
+
+export type PartyRoomSeatCount = 6 | 9 | 12;
+
+export type PartyReactionCategory = "romantic" | "love" | "attitude" | "angry";
 
 export type PartyReactionId =
+  | "kiss-lips"
   | "flying-kiss"
-  | "hii-wave"
-  | "hello-salute"
+  | "rose-romance"
+  | "love-letter"
   | "dil-love"
-  | "warm-hug"
-  | "wah-clap"
-  | "crown-salute"
-  | "fire-swag"
-  | "cute-wink"
-  | "royal-rose";
+  | "twin-hearts"
+  | "blush-heart"
+  | "hug-warm"
+  | "attitude-shades"
+  | "swag-crown"
+  | "smirk-boss"
+  | "diamond-flex"
+  | "angry-rage"
+  | "thunder-fume"
+  | "flame-roast"
+  | "bomb-boom";
 
 export interface PartyRoomSeatedPreview {
   partyId: string;
@@ -99,11 +117,17 @@ export interface PartyUserProfile {
   level: number;
   watchMinutesTotal: number;
   liveMinutesTotal?: number;
+  dailyRoomMinutesDateKey?: string;
+  dailyRoomMinutesCount?: number;
   sharesCount: number;
   dailyShareDateKey?: string;
   dailyShareCount?: number;
   lastWatchXpAtIso?: string;
   lastShareXpAtIso?: string;
+  lastOnlineAtIso?: string;
+  lastOfflineAtIso?: string;
+  notificationsClearedAtIso?: string;
+  dismissedNotificationIds?: string[];
   equippedFrameId?: PartyProfileFrameId;
   equippedEntryBadgeId?: string;
   equippedChatBubbleId?: string;
@@ -144,6 +168,9 @@ export interface PartyPublicUserCard {
   watchMinutesTotal: number;
   liveMinutesTotal?: number;
   sharesCount: number;
+  isOnline?: boolean;
+  lastOnlineAtIso?: string;
+  lastOfflineAtIso?: string;
   isBanned: boolean;
   isGlobalCommentMuted: boolean;
   isGlobalMicBanned?: boolean;
@@ -201,6 +228,8 @@ export interface PartyLudoPlayerState {
   color: PartyLudoColor;
   tokens: number[]; // -1 = yard, 0..50 = outer loop progress, 51..55 = home lane, 56 = finished home center
   finishedCount: number;
+  isBot?: boolean;
+  paidStakeCredits?: number;
 }
 
 export interface PartyLudoGameState {
@@ -214,6 +243,22 @@ export interface PartyLudoGameState {
   winnerName: string | null;
   lastEvent: string;
   updatedAtMs: number;
+  betCredits?: number;
+  potCredits?: number;
+  payoutSettled?: boolean;
+  payoutWinnerCredits?: number;
+}
+
+export interface PartyLudoInvite {
+  inviteId: string;
+  roomId: string;
+  roomTitle: string;
+  fromPartyId: string;
+  fromName: string;
+  fromDp: string;
+  betCredits: number;
+  createdAtIso: string;
+  expiresAtMs: number;
 }
 
 export interface PartyRoomMuteRecord {
@@ -234,6 +279,7 @@ export interface PartyRoomSummary {
   isLocked: boolean;
   theme: PartyRoomTheme;
   roomMap: PartyRoomMap;
+  seatCount?: PartyRoomSeatCount;
   viewerCount: number;
   seatedCount: number;
   seatedUsers?: PartyRoomSeatedPreview[];
@@ -259,6 +305,7 @@ export interface StoredPartyRoomRecord {
   pinHash?: string;
   theme: PartyRoomTheme;
   roomMap?: PartyRoomMap;
+  seatCount?: PartyRoomSeatCount;
   seatLocks: number[]; // locked seat indices
   roomAdmins?: string[]; // partyIds promoted by host to Room Admin
   mutedUsers: Record<string, PartyRoomMuteRecord>;

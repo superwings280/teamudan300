@@ -15,6 +15,7 @@ import type {
   PartyDmThreadSummary,
   PartyPublicUserCard,
 } from "../types/party";
+import { formatSmartMessageTime } from "../lib/partyEngine";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
 
 interface PartyPmModalProps {
@@ -36,13 +37,8 @@ interface PartyPmModalProps {
   onInspectUser: (partyId: string) => void;
 }
 
-function formatPmTime(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "";
-  }
+function formatPmTime(iso: string, includeTimeForPast = false): string {
+  return formatSmartMessageTime(iso, { includeTimeForPast });
 }
 
 export function PartyPmModal({
@@ -362,7 +358,7 @@ export function PartyPmModal({
                               mine ? "text-rose-100/75" : "text-white/50"
                             }`}
                           >
-                            {formatPmTime(m.createdAtIso)}
+                            {formatPmTime(m.createdAtIso, true)}
                           </span>
                           {mine &&
                             (m.read ? (

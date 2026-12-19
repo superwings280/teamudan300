@@ -112,29 +112,17 @@ export function PartyLevelRulesModal({
           </div>
 
           {/* How to Earn XP */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.08] p-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.08] p-3">
               <p className="text-[10px] font-extrabold tracking-wider text-amber-300 uppercase">
-                Live Hosting / On Seat
+                Room &amp; Seat Time (1x Rate)
               </p>
               <p className="font-mono-tabular mt-1 text-lg font-black text-white">
-                +{PARTY_XP_REWARDS.LIVE_PER_MINUTE} XP
+                +{PARTY_XP_REWARDS.ROOM_PER_MINUTE} XP
                 <span className="text-xs font-semibold text-white/65"> / min</span>
               </p>
-              <p className="mt-0.5 text-[11px] text-[#E6D4C2]/75">
-                Strict live timer while Host or seated on Crown Seat (active tab only).
-              </p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
-              <p className="text-[10px] font-extrabold tracking-wider text-rose-300 uppercase">
-                Audience Watch Time
-              </p>
-              <p className="font-mono-tabular mt-1 text-lg font-black text-white">
-                +{PARTY_XP_REWARDS.WATCH_PER_MINUTE} XP
-                <span className="text-xs font-semibold text-white/65"> / min</span>
-              </p>
-              <p className="mt-0.5 text-[11px] text-[#E6D4C2]/75">
-                Verified active audience presence inside any live Party Room.
+              <p className="mt-0.5 text-[11px] text-[#E6D4C2]/80">
+                Unified 1x rate whether Hosting, Seated, or Watching · Max 3 Hours (180 min) per day.
               </p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, TouchEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
+  ArrowLeft,
   ArrowRight,
   BadgeCheck,
   Building2,
@@ -529,132 +530,122 @@ export function PartyLobbySlideBanner({
         onBlurCapture={() => setPaused(false)}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="relative overflow-hidden rounded-2xl border border-[#C8923E]/65 shadow-[0_14px_34px_-18px_rgba(44,16,29,0.42)]"
+        className="relative mx-auto w-full max-w-[985px] overflow-hidden rounded-2xl border border-[#C8923E]/65 shadow-[0_10px_28px_-14px_rgba(44,16,29,0.45)]"
       >
-        <AnimatePresence mode="wait" initial={false}>
-          {activeSlide === "agency" ? (
-            <motion.div
-              key="slide-agency"
-              initial={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, x: slideDirection > 0 ? 36 : -36 }
-              }
-              animate={{ opacity: 1, x: 0 }}
-              exit={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, x: slideDirection > 0 ? -36 : 36 }
-              }
-              transition={{ duration: 0.24, ease: "easeOut" }}
-              role="button"
-              tabIndex={0}
-              onClick={() => openModalForSlide("agency")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  openModalForSlide("agency");
+        <div className="relative aspect-[985/270] w-full">
+          <AnimatePresence mode="wait" initial={false}>
+            {activeSlide === "agency" ? (
+              <motion.div
+                key="slide-agency"
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: slideDirection > 0 ? 36 : -36 }
                 }
-              }}
-              className="group relative cursor-pointer bg-gradient-to-r from-[#280915] via-[#53132B] to-[#240B16] px-4 py-3.5 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:px-5 sm:py-4"
-            >
-              {/* Top Burnished Gold Hairline */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#FDE047] to-transparent opacity-80"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(253,224,71,0.16),transparent_50%)]"
-              />
+                animate={{ opacity: 1, x: 0 }}
+                exit={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: slideDirection > 0 ? -36 : 36 }
+                }
+                transition={{ duration: 0.24, ease: "easeOut" }}
+                role="button"
+                tabIndex={0}
+                onClick={() => openModalForSlide("agency")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openModalForSlide("agency");
+                  }
+                }}
+                className="group relative flex h-full w-full cursor-pointer items-center justify-between gap-2.5 bg-gradient-to-r from-[#280915] via-[#53132B] to-[#240B16] px-8 py-2 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:gap-4 sm:px-12 sm:py-3"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#FDE047] to-transparent opacity-80"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(253,224,71,0.18),transparent_52%)]"
+                />
 
-              <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-start gap-3 sm:items-center">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#C8841E] text-[#1F080D] shadow-md">
-                    <Crown className="h-5 w-5" />
+                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#C8841E] text-[#1F080D] shadow-md sm:h-12 sm:w-12">
+                    <Crown className="h-4.5 w-4.5 sm:h-6 sm:w-6" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-extrabold tracking-[0.14em] text-[#FDE047] uppercase">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[9px] font-extrabold tracking-[0.12em] text-[#FDE047] uppercase sm:text-[10px]">
                       {copy.agency.eyebrow}
                     </p>
-                    <h3 className="font-display mt-0.5 text-sm font-extrabold leading-snug text-white sm:text-base">
+                    <h3 className="font-display mt-0.5 line-clamp-1 text-xs font-extrabold leading-tight text-white sm:line-clamp-2 sm:text-base">
                       {copy.agency.title}
                     </h3>
-                    <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold text-amber-100/90">
+                    <p className="mt-0.5 hidden items-center gap-2 text-[11px] font-semibold text-amber-100/90 sm:flex">
                       <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                        <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
+                        <BadgeCheck className="h-3 w-3 shrink-0" />
                         <span>{copy.agency.perks[0]}</span>
                       </span>
                       <span className="text-amber-200/45">·</span>
                       <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <Sparkles className="h-3 w-3 shrink-0" />
                         <span>{copy.agency.perks[1]}</span>
                       </span>
-                      <span className="hidden text-amber-200/45 sm:inline">·</span>
-                      <span className="hidden text-amber-100/80 sm:inline">
-                        {copy.agency.perks[2]}
-                      </span>
                     </p>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center justify-end">
-                  <span className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#FEF08A]/80 bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-4 py-2 text-xs font-black text-[#1F080D] shadow-md transition-transform group-hover:scale-[1.02] whitespace-nowrap">
-                    <span>{copy.agency.cta}</span>
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </div>
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="slide-suggestion"
-              initial={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, x: slideDirection > 0 ? 36 : -36 }
-              }
-              animate={{ opacity: 1, x: 0 }}
-              exit={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, x: slideDirection > 0 ? -36 : 36 }
-              }
-              transition={{ duration: 0.24, ease: "easeOut" }}
-              role="button"
-              tabIndex={0}
-              onClick={() => openModalForSlide("suggestion")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  openModalForSlide("suggestion");
+                <span className="relative z-10 inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-[#FEF08A]/80 bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-3 py-1.5 text-[11px] font-black text-[#1F080D] shadow-md transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-4 sm:py-2 sm:text-xs">
+                  <span>{copy.agency.cta}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                </span>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="slide-suggestion"
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: slideDirection > 0 ? 36 : -36 }
                 }
-              }}
-              className="group relative cursor-pointer bg-gradient-to-r from-[#FFFDF8] via-[#FAF0DF] to-[#F7E3E8] px-4 py-3.5 text-[#240F19] focus-visible:ring-2 focus-visible:ring-[#8E1E3B] focus-visible:outline-none sm:px-5 sm:py-4"
-            >
-              {/* Top Crimson-Gold Hairline */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#8E1E3B] to-transparent opacity-70"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(142,30,59,0.09),transparent_50%)]"
-              />
+                animate={{ opacity: 1, x: 0 }}
+                exit={
+                  prefersReducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: slideDirection > 0 ? -36 : 36 }
+                }
+                transition={{ duration: 0.24, ease: "easeOut" }}
+                role="button"
+                tabIndex={0}
+                onClick={() => openModalForSlide("suggestion")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openModalForSlide("suggestion");
+                  }
+                }}
+                className="group relative flex h-full w-full cursor-pointer items-center justify-between gap-2.5 bg-gradient-to-r from-[#FFFDF8] via-[#FAF0DF] to-[#F7E3E8] px-8 py-2 text-[#240F19] focus-visible:ring-2 focus-visible:ring-[#8E1E3B] focus-visible:outline-none sm:gap-4 sm:px-12 sm:py-3"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#8E1E3B] to-transparent opacity-70"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(142,30,59,0.09),transparent_50%)]"
+                />
 
-              <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-start gap-3 sm:items-center">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] text-[#FFFDF8] shadow-md">
-                    <Lightbulb className="h-5 w-5 text-[#FDE047]" />
+                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] text-[#FFFDF8] shadow-md sm:h-12 sm:w-12">
+                    <Lightbulb className="h-4.5 w-4.5 text-[#FDE047] sm:h-6 sm:w-6" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-extrabold tracking-[0.14em] text-[#8E1E3B] uppercase">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[9px] font-extrabold tracking-[0.12em] text-[#8E1E3B] uppercase sm:text-[10px]">
                       {copy.suggestion.eyebrow}
                     </p>
-                    <h3 className="font-display mt-0.5 text-sm font-extrabold leading-snug text-[#240F19] sm:text-base">
+                    <h3 className="font-display mt-0.5 line-clamp-1 text-xs font-extrabold leading-tight text-[#240F19] sm:line-clamp-2 sm:text-base">
                       {copy.suggestion.title}
                     </h3>
-                    <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold text-[#5C3A47]">
+                    <p className="mt-0.5 hidden items-center gap-2 text-[11px] font-semibold text-[#5C3A47] sm:flex">
                       <span>{copy.suggestion.perks[0]}</span>
                       <span className="text-[#C8923E]">·</span>
                       <span>{copy.suggestion.perks[1]}</span>
@@ -664,115 +655,123 @@ export function PartyLobbySlideBanner({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center justify-end">
-                  <span className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#8E1E3B] via-[#A92347] to-[#C8923E] px-4 py-2 text-xs font-extrabold text-white shadow-md transition-transform group-hover:scale-[1.02] whitespace-nowrap">
-                    <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#FDE047]" />
-                    <span>{copy.suggestion.cta}</span>
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                <span className="relative z-10 inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-[#8E1E3B] via-[#A92347] to-[#C8923E] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-md transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-4 sm:py-2 sm:text-xs">
+                  <MessageSquarePlus className="h-3 w-3 shrink-0 text-[#FDE047]" />
+                  <span>{copy.suggestion.cta}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-        {/* Slide Controls Bar (Tab Switchers + Indicator Bars + Prev/Next) */}
-        <div className="flex items-center justify-between gap-2 border-t border-[#DEC49E] bg-[#2C101D] px-3 py-1.5 text-white sm:px-4">
-          <div className="flex items-center gap-1.5 overflow-x-auto">
+          {/* Compact Overlaid Slide Arrows & Indicator Bars Inside 985x270 Frame */}
+          <button
+            type="button"
+            aria-label="Previous banner slide"
+            onClick={(e) => {
+              e.stopPropagation();
+              goToSlide(slideIndex - 1, -1);
+            }}
+            className={`absolute top-1/2 left-1.5 z-20 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full backdrop-blur-xs transition-colors sm:left-2.5 sm:h-7 sm:w-7 ${
+              activeSlide === "agency"
+                ? "bg-black/35 text-amber-100 hover:bg-black/55"
+                : "bg-stone-900/15 text-[#240F19] hover:bg-stone-900/25"
+            }`}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Next banner slide"
+            onClick={(e) => {
+              e.stopPropagation();
+              goToSlide(slideIndex + 1, 1);
+            }}
+            className={`absolute top-1/2 right-1.5 z-20 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full backdrop-blur-xs transition-colors sm:right-2.5 sm:h-7 sm:w-7 ${
+              activeSlide === "agency"
+                ? "bg-black/35 text-amber-100 hover:bg-black/55"
+                : "bg-stone-900/15 text-[#240F19] hover:bg-stone-900/25"
+            }`}
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+
+          <div className="pointer-events-auto absolute bottom-1.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5">
             {SLIDES.map((id, idx) => {
               const active = idx === slideIndex;
-              const label =
-                id === "agency" ? copy.agency.tabLabel : copy.suggestion.tabLabel;
               return (
                 <button
                   key={id}
                   type="button"
-                  onClick={() => goToSlide(idx, idx >= slideIndex ? 1 : -1)}
-                  className={`flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors whitespace-nowrap ${
+                  aria-label={id === "agency" ? copy.agency.tabLabel : copy.suggestion.tabLabel}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goToSlide(idx, idx >= slideIndex ? 1 : -1);
+                  }}
+                  className={`h-1.5 rounded-full transition-all ${
                     active
-                      ? "bg-[#C8923E]/25 text-[#FDE047]"
-                      : "text-amber-100/70 hover:bg-white/10 hover:text-white"
+                      ? activeSlide === "agency"
+                        ? "w-5 bg-[#FDE047]"
+                        : "w-5 bg-[#8E1E3B]"
+                      : activeSlide === "agency"
+                        ? "w-2 bg-white/35"
+                        : "w-2 bg-stone-900/25"
                   }`}
-                >
-                  <span
-                    className={`h-1.5 rounded-sm transition-all ${
-                      active ? "w-5 bg-[#FDE047]" : "w-2.5 bg-white/30"
-                    }`}
-                  />
-                  <span>{label}</span>
-                </button>
+                />
               );
             })}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <span className="font-mono-tabular mr-1 text-[10px] font-bold text-amber-200/75">
-              0{slideIndex + 1}/0{SLIDES.length}
-            </span>
-            <button
-              type="button"
-              aria-label="Previous banner slide"
-              onClick={() => goToSlide(slideIndex - 1, -1)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/8 text-amber-100 hover:bg-white/18"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Next banner slide"
-              onClick={() => goToSlide(slideIndex + 1, 1)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/8 text-amber-100 hover:bg-white/18"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
           </div>
         </div>
       </section>
 
-      {/* MODAL 1: ADVANCE AGENCY APPLY FORM — OPENS ONLY WHEN BANNER SLIDE IS CLICKED */}
+      {/* FULL-PAGE 1: ADVANCE AGENCY APPLY FORM — OPENS FULL PAGE WHEN BANNER IS CLICKED */}
       <AnimatePresence>
         {activeModal === "agency" && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-[170] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 18 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="fixed inset-0 z-[175] flex h-[100dvh] w-screen flex-col bg-[#FFFDF9] text-[#240F19]"
             role="dialog"
             aria-modal="true"
             aria-label={copy.agencyModal.title}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setActiveModal(null);
-            }}
           >
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 14, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-              className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#C8923E]/60 bg-[#FFFDF9] p-5 text-[#240F19] shadow-2xl sm:p-6"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-[#EFE3D2] pb-3.5">
-                <div>
-                  <p className="text-xs font-extrabold text-[#8E1E3B]">
-                    {copy.agencyModal.eyebrow}
-                  </p>
-                  <h3 className="font-display mt-0.5 text-xl font-extrabold text-[#240F19]">
-                    {copy.agencyModal.title}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#6E4D59]">
-                    {copy.agencyModal.sub}
-                  </p>
-                </div>
+            <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#EFE3D2] bg-white px-4 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setActiveModal(null)}
                   aria-label={copy.agencyModal.closeBtn}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DEC49E] bg-[#FAF4EC] text-[#5C3A47] hover:bg-[#F3E8D8]"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FAF4EC] text-[#5C3A47] hover:bg-[#F3E8D8]"
                 >
-                  <X className="h-4 w-4" />
+                  <ArrowLeft className="h-4.5 w-4.5" />
                 </button>
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-extrabold text-[#8E1E3B] uppercase">
+                    {copy.agencyModal.eyebrow}
+                  </p>
+                  <h3 className="font-display truncate text-base font-extrabold text-[#240F19]">
+                    {copy.agencyModal.title}
+                  </h3>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                aria-label={copy.agencyModal.closeBtn}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FAF4EC] text-[#5C3A47] hover:bg-[#F3E8D8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+
+            <div className="flex-1 overflow-y-auto px-4 py-5 pb-10 sm:px-6">
+              <div className="mx-auto w-full max-w-xl rounded-2xl border border-[#C8923E]/45 bg-white p-5 shadow-sm sm:p-6">
+                <p className="text-xs leading-relaxed text-[#6E4D59]">
+                  {copy.agencyModal.sub}
+                </p>
 
               {agencyReceipt ? (
                 <div className="mt-4 space-y-4">
@@ -919,55 +918,59 @@ export function PartyLobbySlideBanner({
                   </div>
                 </form>
               )}
-            </motion.div>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* MODAL 2: FEATURE & TOOL SUGGESTION COMPOSER — OPENS ONLY WHEN BANNER SLIDE IS CLICKED */}
+      {/* FULL-PAGE 2: FEATURE & TOOL SUGGESTION COMPOSER — OPENS FULL PAGE WHEN BANNER IS CLICKED */}
       <AnimatePresence>
         {activeModal === "suggestion" && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-[170] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 18 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="fixed inset-0 z-[175] flex h-[100dvh] w-screen flex-col bg-[#FFFDF9] text-[#240F19]"
             role="dialog"
             aria-modal="true"
             aria-label={copy.suggestionModal.title}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setActiveModal(null);
-            }}
           >
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 14, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.97 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-              className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#C8923E]/60 bg-[#FFFDF9] p-5 text-[#240F19] shadow-2xl sm:p-6"
-            >
-              <div className="flex items-start justify-between gap-4 border-b border-[#EFE3D2] pb-3.5">
-                <div>
-                  <p className="text-xs font-extrabold text-[#8E1E3B]">
-                    {agencyName} · {copy.suggestionModal.eyebrow}
-                  </p>
-                  <h3 className="font-display mt-0.5 text-xl font-extrabold text-[#240F19]">
-                    {copy.suggestionModal.title}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#6E4D59]">
-                    {copy.suggestionModal.sub}
-                  </p>
-                </div>
+            <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#EFE3D2] bg-white px-4 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setActiveModal(null)}
                   aria-label={copy.suggestionModal.closeBtn}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DEC49E] bg-[#FAF4EC] text-[#5C3A47] hover:bg-[#F3E8D8]"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FAF4EC] text-[#5C3A47] hover:bg-[#F3E8D8]"
                 >
-                  <X className="h-4 w-4" />
+                  <ArrowLeft className="h-4.5 w-4.5" />
                 </button>
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-extrabold text-[#8E1E3B] uppercase">
+                    {agencyName} · {copy.suggestionModal.eyebrow}
+                  </p>
+                  <h3 className="font-display truncate text-base font-extrabold text-[#240F19]">
+                    {copy.suggestionModal.title}
+                  </h3>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                aria-label={copy.suggestionModal.closeBtn}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FAF4EC] text-[#5C3A47] hover:bg-[#F3E8D8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+
+            <div className="flex-1 overflow-y-auto px-4 py-5 pb-10 sm:px-6">
+              <div className="mx-auto w-full max-w-xl rounded-2xl border border-[#C8923E]/45 bg-white p-5 shadow-sm sm:p-6">
+                <p className="text-xs leading-relaxed text-[#6E4D59]">
+                  {copy.suggestionModal.sub}
+                </p>
 
               {sugReceipt ? (
                 <div className="mt-4 space-y-4">
@@ -1133,7 +1136,8 @@ export function PartyLobbySlideBanner({
                   </div>
                 </form>
               )}
-            </motion.div>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

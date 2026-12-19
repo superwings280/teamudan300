@@ -958,12 +958,20 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     const lm = Math.max(0, Math.round(u.liveMinutesTotal || 0));
     const dsc = Math.max(0, Math.round(u.dailyShareCount || 0));
     const nts = Array.isArray(u.notifications) ? u.notifications.slice(0, 6) : [];
+    const drmc = Math.max(0, Math.round(u.dailyRoomMinutesCount || 0));
+    const ntd = Array.isArray(u.dismissedNotificationIds) ? u.dismissedNotificationIds.slice(0, 20) : [];
     const entry: Record<string, unknown> = {};
     if (fl.length > 0) entry.fl = fl;
     if (fg.length > 0) entry.fg = fg;
     if (lm > 0) entry.lm = lm;
     if (u.dailyShareDateKey) entry.dsk = u.dailyShareDateKey;
     if (dsc > 0) entry.dsc = dsc;
+    if (u.dailyRoomMinutesDateKey) entry.drmk = u.dailyRoomMinutesDateKey;
+    if (drmc > 0) entry.drmc = drmc;
+    if (u.lastOnlineAtIso) entry.loa = u.lastOnlineAtIso;
+    if (u.lastOfflineAtIso) entry.lfa = u.lastOfflineAtIso;
+    if (u.notificationsClearedAtIso) entry.ntc = u.notificationsClearedAtIso;
+    if (ntd.length > 0) entry.ntd = ntd;
     if (u.equippedFrameId) entry.fr = u.equippedFrameId;
     if (u.equippedEntryBadgeId) entry.bg = u.equippedEntryBadgeId;
     if (u.privacyAccepted) entry.pa = 1;
@@ -2600,9 +2608,27 @@ function applyPulledSheetState(
         directFollowingArr.length > 0 ? directFollowingArr : backupFollowingArr;
       const sheetFollowersCsv = sheetFollowersArr.join(", ");
       const sheetFollowingCsv = sheetFollowingArr.join(", ");
-      const backupNotifications = Array.isArray(backup?.nt)
-        ? (backup!.nt as PartyNotification[]).slice(0, 40)
+      const backupClearedAtIso = String(backup?.ntc || "").trim();
+      const backupDismissedIds = Array.isArray(backup?.ntd)
+        ? (backup!.ntd as unknown[]).map((x) => String(x || "").trim()).filter(Boolean)
         : [];
+      const backupDismissedSet = new Set(backupDismissedIds);
+      const backupClearedTs = Date.parse(backupClearedAtIso);
+      const backupNotifications = (Array.isArray(backup?.nt)
+        ? (backup!.nt as PartyNotification[]).slice(0, 40)
+        : []
+      ).filter((n) => {
+        if (!n?.id || backupDismissedSet.has(n.id)) return false;
+        if (!Number.isNaN(backupClearedTs)) {
+          const nTs = Date.parse(n.createdAtIso || "");
+          if (!Number.isNaN(nTs) && nTs <= backupClearedTs) return false;
+        }
+        return true;
+      });
+      const backupDailyRoomKey = String(backup?.drmk || "").trim().slice(0, 16);
+      const backupDailyRoomCount = Math.max(0, Math.round(Number(backup?.drmc ?? 0) || 0));
+      const backupLastOnlineAt = String(backup?.loa || "").trim();
+      const backupLastOfflineAt = String(backup?.lfa || "").trim();
 
       // Explicit deletion command from Google Sheet
       if (/^DELETE_USER$/i.test(sheetNameRaw)) {
@@ -2637,6 +2663,12 @@ function applyPulledSheetState(
           sharesCount: sheetShares,
           ...(sheetDailyShareKey ? { dailyShareDateKey: sheetDailyShareKey } : {}),
           ...(sheetDailyShareCount > 0 ? { dailyShareCount: sheetDailyShareCount } : {}),
+          ...(backupDailyRoomKey ? { dailyRoomMinutesDateKey: backupDailyRoomKey } : {}),
+          ...(backupDailyRoomCount > 0 ? { dailyRoomMinutesCount: backupDailyRoomCount } : {}),
+          ...(backupLastOnlineAt ? { lastOnlineAtIso: backupLastOnlineAt } : {}),
+          ...(backupLastOfflineAt ? { lastOfflineAtIso: backupLastOfflineAt } : {}),
+          ...(backupClearedAtIso ? { notificationsClearedAtIso: backupClearedAtIso } : {}),
+          ...(backupDismissedIds.length > 0 ? { dismissedNotificationIds: backupDismissedIds } : {}),
           ...(sheetFrameId ? { equippedFrameId: sheetFrameId } : {}),
           ...(sheetEntryBadgeId ? { equippedEntryBadgeId: sheetEntryBadgeId } : {}),
           privacyAccepted: sheetPrivacyAccepted,
@@ -2705,13 +2737,46 @@ function applyPulledSheetState(
         existing.dailyShareCount = sheetDailyShareCount;
         userChanged = true;
       }
+      if (
+        backupDailyRoomKey &&
+        backupDailyRoomKey === existing.dailyRoomMinutesDateKey &&
+        backupDailyRoomCount > (existing.dailyRoomMinutesCount || 0)
+      ) {
+        existing.dailyRoomMinutesCount = backupDailyRoomCount;
+        userChanged = true;
+      } else if (
+        backupDailyRoomKey &&
+        (!existing.dailyRoomMinutesDateKey || backupDailyRoomKey > existing.dailyRoomMinutesDateKey)
+      ) {
+        existing.dailyRoomMinutesDateKey = backupDailyRoomKey;
+        existing.dailyRoomMinutesCount = backupDailyRoomCount;
+        userChanged = true;
+      }
+      if (!existing.lastOnlineAtIso && backupLastOnlineAt) {
+        existing.lastOnlineAtIso = backupLastOnlineAt;
+        userChanged = true;
+      }
+      if (!existing.lastOfflineAtIso && backupLastOfflineAt) {
+        existing.lastOfflineAtIso = backupLastOfflineAt;
+        userChanged = true;
+      }
       if (sheetPrivacyAccepted && !existing.privacyAccepted) {
         existing.privacyAccepted = true;
         userChanged = true;
       }
-      if ((!existing.notifications || existing.notifications.length === 0) && backupNotifications.length > 0) {
-        existing.notifications = backupNotifications;
-        userChanged = true;
+      // Restore notifications ONLY on initial startup hydration and never resurrect notifications the user cleared/dismissed
+      if (
+        isInitialSheetHydration &&
+        !existing.notificationsClearedAtIso &&
+        (!existing.notifications || existing.notifications.length === 0) &&
+        backupNotifications.length > 0
+      ) {
+        const localDismissed = new Set(existing.dismissedNotificationIds || []);
+        const filteredBackup = backupNotifications.filter((n) => !localDismissed.has(n.id));
+        if (filteredBackup.length > 0) {
+          existing.notifications = filteredBackup;
+          userChanged = true;
+        }
       }
 
       // Field-level 3-way merge (base vs local vs Sheet) so manual Google Sheet edits ALWAYS stick
@@ -4874,6 +4939,36 @@ async function startServer(): Promise<void> {
     markReportDeletedTombstone,
     markPartyRoomClosedState,
     clearPartyRoomClosedState,
+    getPartySlotCredits: (db, user) => ensureSlotProfileForPartyUser(db, user).credits,
+    adjustPartySlotCredits: (db, user, delta) => {
+      const prof = ensureSlotProfileForPartyUser(db, user);
+      const cleanDelta = Math.round(delta);
+      if (prof.credits + cleanDelta < 0) {
+        return {
+          ok: false,
+          credits: prof.credits,
+          message: `Insufficient coins! Need ${Math.abs(cleanDelta).toLocaleString()}, you have ${prof.credits.toLocaleString()}.`,
+        };
+      }
+      prof.credits += cleanDelta;
+      if (cleanDelta > 0) {
+        prof.totalWonCredits += cleanDelta;
+        if (cleanDelta > prof.biggestWin) prof.biggestWin = cleanDelta;
+      }
+      prof.updatedAtIso = new Date().toISOString();
+      prof.sheetSynced = false;
+      saveDatabase(db);
+      broadcastPortalUpdate(db);
+      const balancePayload = JSON.stringify({ updatedAt: Date.now() });
+      for (const client of liveClients) {
+        try {
+          client.write(`event: balance-refresh\ndata: ${balancePayload}\n\n`);
+        } catch {
+          liveClients.delete(client);
+        }
+      }
+      return { ok: true, credits: prof.credits };
+    },
   });
   getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
   reconcilePartyAfterSheetPullRef = partyRuntime.reconcileLiveStateAfterSheetPull;

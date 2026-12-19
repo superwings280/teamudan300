@@ -1,9 +1,10 @@
 import type {
   PartyProfileFrameId,
+  PartyReactionCategory,
   PartyReactionId,
 } from "../types/party";
 
-export type { PartyProfileFrameId, PartyReactionId };
+export type { PartyProfileFrameId, PartyReactionCategory, PartyReactionId };
 
 export const OFFICIAL_PLATFORM_ADMIN_ID = "TP-501001";
 
@@ -282,9 +283,101 @@ export function getDailyShareUsage(
   };
 }
 
+export function getDailyRoomTimeUsage(
+  user?: { dailyRoomMinutesDateKey?: string; dailyRoomMinutesCount?: number } | null,
+  nowMs = Date.now()
+): {
+  dateKey: string;
+  usedToday: number;
+  remainingToday: number;
+  maxPerDay: number;
+} {
+  const maxPerDay = PARTY_XP_REWARDS.ROOM_MAX_MINUTES_PER_DAY;
+  const dateKey = getPartyDailyDateKey(nowMs);
+  const usedToday =
+    user && user.dailyRoomMinutesDateKey === dateKey
+      ? Math.max(0, Math.min(maxPerDay, Math.floor(Number(user.dailyRoomMinutesCount || 0))))
+      : 0;
+  return {
+    dateKey,
+    usedToday,
+    remainingToday: Math.max(0, maxPerDay - usedToday),
+    maxPerDay,
+  };
+}
+
+function getLocalCalendarDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function formatSmartMessageTime(
+  iso: string | undefined | null,
+  opts?: { includeTimeForPast?: boolean }
+): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const todayKey = getLocalCalendarDateKey(now);
+    const yesterdayDate = new Date(now);
+    yesterdayDate.setDate(now.getDate() - 1);
+    const yesterdayKey = getLocalCalendarDateKey(yesterdayDate);
+    const targetKey = getLocalCalendarDateKey(d);
+    const timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    if (targetKey === todayKey) {
+      return timeStr;
+    }
+    if (targetKey === yesterdayKey) {
+      return opts?.includeTimeForPast ? `Yesterday, ${timeStr}` : "Yesterday";
+    }
+    const dateStr = d.toLocaleDateString([], {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+    return opts?.includeTimeForPast ? `${dateStr}, ${timeStr}` : dateStr;
+  } catch {
+    return "";
+  }
+}
+
+export function formatOnlinePresenceLabel(user?: {
+  isOnline?: boolean;
+  lastOnlineAtIso?: string;
+  lastOfflineAtIso?: string;
+} | null): { isOnline: boolean; statusText: string; detailText: string } {
+  const online = Boolean(user?.isOnline);
+  const formatStamp = (iso?: string) => {
+    if (!iso) return "";
+    const label = formatSmartMessageTime(iso, { includeTimeForPast: true });
+    return label || "";
+  };
+  if (online) {
+    const since = formatStamp(user?.lastOnlineAtIso);
+    return {
+      isOnline: true,
+      statusText: "Online",
+      detailText: since ? `Online since ${since}` : "Online now",
+    };
+  }
+  const seen = formatStamp(user?.lastOfflineAtIso || user?.lastOnlineAtIso);
+  return {
+    isOnline: false,
+    statusText: "Offline",
+    detailText: seen ? `Last seen ${seen}` : "Offline",
+  };
+}
+
 export const PARTY_XP_REWARDS = {
-  WATCH_PER_MINUTE: 6, // Strict audience watch XP
-  LIVE_PER_MINUTE: 10, // Strict Host / Crown Seat live time XP
+  ROOM_PER_MINUTE: 10, // Unified 1x XP rate for room & seat time
+  WATCH_PER_MINUTE: 10, // Kept aligned to unified 1x room/seat rate
+  LIVE_PER_MINUTE: 10, // Kept aligned to unified 1x room/seat rate
+  ROOM_MAX_MINUTES_PER_DAY: 180, // Strict max 3 hours (180 min) counted per day
   SHARE_ROOM: 40, // Strict share reward
   SHARE_REFERRAL_JOIN: 60, // Strict referral bonus
   SHARE_MAX_PER_DAY: 4, // Max 4 shares per 24h cycle (resets daily 12:00 AM midnight IST)
@@ -655,39 +748,62 @@ export const PARTY_ROOM_THEMES = [
   {
     id: "vanijya-crown" as const,
     name: "Royal Velvet Gold",
-    subtitle: "Classic Crown Chandelier Lounge",
+    subtitle: "Royal Chandelier Lounge",
+    mood: "Royal",
     swatch: "from-[#7C1433] via-[#9F1239] to-[#C8923E]",
+  },
+  {
+    id: "romantic-rose" as const,
+    name: "Romantic Rose Night",
+    subtitle: "Candlelight Petals & Silk",
+    mood: "Romantic",
+    swatch: "from-[#500724] via-[#BE185D] to-[#FB7185]",
+  },
+  {
+    id: "attitude-neon" as const,
+    name: "Attitude Boss Club",
+    subtitle: "Electric Obsidian & Gold VIP",
+    mood: "Attitude",
+    swatch: "from-[#0F172A] via-[#6D28D9] to-[#F59E0B]",
   },
   {
     id: "imperial-ruby" as const,
     name: "Imperial Ruby Palace",
     subtitle: "Crimson Velvet & Rose-Gold Gala",
+    mood: "Royal",
     swatch: "from-[#4C0519] via-[#BE123C] to-[#FB7185]",
   },
   {
     id: "sapphire-darbar" as const,
     name: "Sapphire Darbar",
     subtitle: "Midnight Celestial Arches",
+    mood: "Luxury",
     swatch: "from-[#0C1D4A] via-[#1D4ED8] to-[#38BDF8]",
   },
   {
     id: "emerald-majlis" as const,
     name: "Emerald Majlis",
     subtitle: "Gilded Emerald Lantern Hall",
+    mood: "Majlis",
     swatch: "from-[#022C22] via-[#047857] to-[#D97706]",
   },
 ] as const;
 
 export const PARTY_ROOM_MAPS = [
   {
+    id: "square-grid" as const,
+    name: "Square Seat Grid",
+    subtitle: "Default crisp square boxes (6 / 9 / 12 seats)",
+  },
+  {
     id: "royal-grid" as const,
     name: "Royal Darbar Grid",
-    subtitle: "Host Throne top + 4×2 Crown Seats",
+    subtitle: "Host Throne top + symmetrical Crown Seats",
   },
   {
     id: "imperial-circle" as const,
     name: "Imperial Ring Arena",
-    subtitle: "Host center + 8 Seats in golden orbit",
+    subtitle: "Host center + orbiting golden seats",
   },
   {
     id: "pk-duel" as const,
@@ -697,14 +813,32 @@ export const PARTY_ROOM_MAPS = [
   {
     id: "heart-stage" as const,
     name: "Heart Romance Stage",
-    subtitle: "Host top cleft + 8 Seats in glowing ❤️ Heart",
+    subtitle: "Host top cleft + seats in glowing ❤️ Heart",
+  },
+  {
+    id: "vip-throne" as const,
+    name: "Grand VIP Podium",
+    subtitle: "Elevated King Throne + terraced Co-Host wings",
   },
 ] as const;
 
+export const PARTY_REACTION_CATEGORIES: {
+  id: "all" | PartyReactionCategory;
+  label: string;
+}[] = [
+  { id: "all", label: "All" },
+  { id: "romantic", label: "💋 Kiss" },
+  { id: "love", label: "❤️ Dil" },
+  { id: "attitude", label: "😎 Attitude" },
+  { id: "angry", label: "😡 Angry" },
+];
+
 export interface PartySeatReactionSpec {
   id: PartyReactionId;
+  category: PartyReactionCategory;
   label: string;
   shortTag: string;
+  matchBanner: string;
   accentHex: string;
   secondaryHex: string;
   glowRgba: string;
@@ -713,94 +847,180 @@ export interface PartySeatReactionSpec {
 
 export const PARTY_SEAT_REACTIONS: PartySeatReactionSpec[] = [
   {
-    id: "flying-kiss",
-    label: "Kiss Dino",
-    shortTag: "KISS",
-    accentHex: "#FB7185",
-    secondaryHex: "#FEF08A",
-    glowRgba: "rgba(251,113,133,0.82)",
+    id: "kiss-lips",
+    category: "romantic",
+    label: "Hot Kiss",
+    shortTag: "MUAAH!",
+    matchBanner: "💋 KISS MATCH!",
+    accentHex: "#F43F5E",
+    secondaryHex: "#FECDD3",
+    glowRgba: "rgba(244,63,94,0.85)",
     effectStyle: "kiss",
   },
   {
-    id: "hii-wave",
-    label: "Hii Dino",
-    shortTag: "HII!",
-    accentHex: "#34D399",
+    id: "flying-kiss",
+    category: "romantic",
+    label: "Flying Kiss",
+    shortTag: "KISS",
+    matchBanner: "😘 FLYING KISS SYNC!",
+    accentHex: "#FB7185",
     secondaryHex: "#FEF08A",
-    glowRgba: "rgba(52,211,153,0.78)",
-    effectStyle: "wave",
+    glowRgba: "rgba(251,113,133,0.84)",
+    effectStyle: "kiss",
   },
   {
-    id: "hello-salute",
-    label: "Hello Dino",
-    shortTag: "HELLO",
-    accentHex: "#FBBF24",
-    secondaryHex: "#FEF9C3",
-    glowRgba: "rgba(251,191,36,0.82)",
-    effectStyle: "crown",
+    id: "rose-romance",
+    category: "romantic",
+    label: "Red Rose",
+    shortTag: "ROSE",
+    matchBanner: "🌹 ROMANTIC ROSE MATCH!",
+    accentHex: "#E11D48",
+    secondaryHex: "#FDA4AF",
+    glowRgba: "rgba(225,29,72,0.85)",
+    effectStyle: "kiss",
+  },
+  {
+    id: "love-letter",
+    category: "romantic",
+    label: "I Love You",
+    shortTag: "LOVE U",
+    matchBanner: "💌 ROMANCE LOCKED!",
+    accentHex: "#EC4899",
+    secondaryHex: "#FDE68A",
+    glowRgba: "rgba(236,72,153,0.84)",
+    effectStyle: "kiss",
   },
   {
     id: "dil-love",
-    label: "Love Dino",
-    shortTag: "LOVE",
-    accentHex: "#38BDF8",
-    secondaryHex: "#FDA4AF",
-    glowRgba: "rgba(56,189,248,0.8)",
+    category: "love",
+    label: "Dil Love",
+    shortTag: "DIL",
+    matchBanner: "❤️ DIL CONNECTION!",
+    accentHex: "#EF4444",
+    secondaryHex: "#FECACA",
+    glowRgba: "rgba(239,68,68,0.86)",
     effectStyle: "love",
   },
   {
-    id: "warm-hug",
-    label: "Hug Panda",
-    shortTag: "HUG",
-    accentHex: "#F97316",
-    secondaryHex: "#FED7AA",
-    glowRgba: "rgba(249,115,22,0.78)",
-    effectStyle: "love",
-  },
-  {
-    id: "wah-clap",
-    label: "Wah Bunny",
-    shortTag: "WAH!",
-    accentHex: "#A855F7",
-    secondaryHex: "#FDE047",
-    glowRgba: "rgba(168,85,247,0.8)",
-    effectStyle: "spark",
-  },
-  {
-    id: "crown-salute",
-    label: "Crown Cub",
-    shortTag: "KING",
-    accentHex: "#FACC15",
+    id: "twin-hearts",
+    category: "love",
+    label: "Twin Hearts",
+    shortTag: "2 DIL",
+    matchBanner: "💕 DOUBLE HEART SYNC!",
+    accentHex: "#F472B6",
     secondaryHex: "#FEF08A",
-    glowRgba: "rgba(250,204,21,0.86)",
+    glowRgba: "rgba(244,114,182,0.84)",
+    effectStyle: "love",
+  },
+  {
+    id: "blush-heart",
+    category: "love",
+    label: "Heart Eyes",
+    shortTag: "HAYE!",
+    matchBanner: "😍 PYAR OVERLOAD!",
+    accentHex: "#FB923C",
+    secondaryHex: "#FDA4AF",
+    glowRgba: "rgba(251,146,60,0.84)",
+    effectStyle: "love",
+  },
+  {
+    id: "hug-warm",
+    category: "love",
+    label: "Warm Hug",
+    shortTag: "HUG",
+    matchBanner: "🤗 JAADU KI JHAPPI!",
+    accentHex: "#F59E0B",
+    secondaryHex: "#FDE68A",
+    glowRgba: "rgba(245,158,11,0.84)",
+    effectStyle: "love",
+  },
+  {
+    id: "attitude-shades",
+    category: "attitude",
+    label: "Attitude",
+    shortTag: "SWAG",
+    matchBanner: "😎 ATTITUDE SYNC!",
+    accentHex: "#8B5CF6",
+    secondaryHex: "#FDE047",
+    glowRgba: "rgba(139,92,246,0.86)",
     effectStyle: "crown",
   },
   {
-    id: "fire-swag",
-    label: "Dragon Swag",
-    shortTag: "SWAG",
-    accentHex: "#EA580C",
+    id: "swag-crown",
+    category: "attitude",
+    label: "King Swag",
+    shortTag: "KING",
+    matchBanner: "👑 ROYAL BOSS CLASH!",
+    accentHex: "#FACC15",
+    secondaryHex: "#FEF9C3",
+    glowRgba: "rgba(250,204,21,0.88)",
+    effectStyle: "crown",
+  },
+  {
+    id: "smirk-boss",
+    category: "attitude",
+    label: "Boss Smirk",
+    shortTag: "BOSS",
+    matchBanner: "😏 DON ATTITUDE!",
+    accentHex: "#38BDF8",
+    secondaryHex: "#BAE6FD",
+    glowRgba: "rgba(56,189,248,0.85)",
+    effectStyle: "wave",
+  },
+  {
+    id: "diamond-flex",
+    category: "attitude",
+    label: "VIP Flex",
+    shortTag: "VIP",
+    matchBanner: "💎 VIP FLEX MATCH!",
+    accentHex: "#22D3EE",
     secondaryHex: "#FDE047",
-    glowRgba: "rgba(234,88,12,0.84)",
+    glowRgba: "rgba(34,211,238,0.85)",
+    effectStyle: "crown",
+  },
+  {
+    id: "angry-rage",
+    category: "angry",
+    label: "Angry",
+    shortTag: "GUSSA",
+    matchBanner: "😡 ANGRY FACE-OFF!",
+    accentHex: "#DC2626",
+    secondaryHex: "#FDBA74",
+    glowRgba: "rgba(220,38,38,0.88)",
     effectStyle: "spark",
   },
   {
-    id: "cute-wink",
-    label: "Wink Kitty",
-    shortTag: "WINK",
-    accentHex: "#EC4899",
-    secondaryHex: "#FDE68A",
-    glowRgba: "rgba(236,72,153,0.8)",
-    effectStyle: "kiss",
+    id: "thunder-fume",
+    category: "angry",
+    label: "Full Fume",
+    shortTag: "GAYA!",
+    matchBanner: "😤 HIGH VOLTAGE ANGER!",
+    accentHex: "#EA580C",
+    secondaryHex: "#FEF08A",
+    glowRgba: "rgba(234,88,12,0.88)",
+    effectStyle: "spark",
   },
   {
-    id: "royal-rose",
-    label: "Rose Dino",
-    shortTag: "ROSE",
+    id: "flame-roast",
+    category: "angry",
+    label: "Aag Fire",
+    shortTag: "FIRE!",
+    matchBanner: "🔥 AAG LAGA DI!",
+    accentHex: "#F97316",
+    secondaryHex: "#FDE047",
+    glowRgba: "rgba(249,115,22,0.88)",
+    effectStyle: "spark",
+  },
+  {
+    id: "bomb-boom",
+    category: "angry",
+    label: "Dhamaka",
+    shortTag: "BOOM!",
+    matchBanner: "💣 DHAMAKA MATCH!",
     accentHex: "#E11D48",
-    secondaryHex: "#FDA4AF",
-    glowRgba: "rgba(225,29,72,0.82)",
-    effectStyle: "kiss",
+    secondaryHex: "#FDE047",
+    glowRgba: "rgba(225,29,72,0.88)",
+    effectStyle: "spark",
   },
 ];
 

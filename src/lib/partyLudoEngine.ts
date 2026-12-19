@@ -381,6 +381,7 @@ export function applyLudoTokenMove(
     reachedHome,
     bonusTurn,
     nextState: {
+      ...state,
       phase: wonMatch ? "finished" : "playing",
       players,
       turnIndex: nextTurnIndex,

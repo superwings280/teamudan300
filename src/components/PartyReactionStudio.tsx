@@ -19,6 +19,23 @@ export interface PartyStageReactionBurst {
   targetName: string | null;
 }
 
+export interface PartyReactionMatchParticipant {
+  partyId: string;
+  name: string;
+  dp: string;
+  level: number;
+  seatIndex: number;
+}
+
+export interface PartyReactionMatchEvent {
+  id: string;
+  reactionId: PartyReactionId | string;
+  bannerText: string;
+  accentHex: string;
+  secondaryHex: string;
+  participants: PartyReactionMatchParticipant[];
+}
+
 interface PartyReactionGraphicProps {
   reactionId: PartyReactionId | string;
   size?: "xs" | "sm" | "md" | "lg" | "xl" | "fill";
@@ -43,495 +60,409 @@ export function PartyReactionGraphic({
   const cls = `${SIZE_MAP[size]} shrink-0 select-none overflow-visible drop-shadow-[0_3px_8px_rgba(0,0,0,0.45)] ${className}`;
 
   switch (reactionId) {
-    /* 1. KISS DINO — Rosy Chibi Dino blowing a glowing winged heart kiss */
+    /* 1. HOT KISS LIPS */
+    case "kiss-lips":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-lipTop`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="55%" stopColor="#E11D48" />
+              <stop offset="100%" stopColor="#9F1239" />
+            </linearGradient>
+            <linearGradient id={`${uid}-lipBot`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#F43F5E" />
+              <stop offset="100%" stopColor="#881337" />
+            </linearGradient>
+          </defs>
+          <g className="tp-mascot-body">
+            <path
+              d="M9 31 C16 20 26 20 32 25 C38 20 48 20 55 31 C47 33 40 34 32 32 C24 34 17 33 9 31 Z"
+              fill={`url(#${uid}-lipTop)`}
+              stroke="#FFE4E6"
+              strokeWidth="1.2"
+            />
+            <path
+              d="M11 32 C18 46 46 46 53 32 C44 35 38 35 32 33 C26 35 20 35 11 32 Z"
+              fill={`url(#${uid}-lipBot)`}
+              stroke="#FDA4AF"
+              strokeWidth="1.2"
+            />
+            <path
+              d="M21 38 Q32 42 43 38"
+              fill="none"
+              stroke="#FFE4E6"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              opacity="0.7"
+            />
+            <ellipse cx="22" cy="26" rx="4" ry="1.4" fill="#FFF" opacity="0.55" transform="rotate(-14 22 26)" />
+          </g>
+          <g className="tp-mascot-float">
+            <path d="M49 12 C49 9 53 9 53 12 C53 9 57 9 57 12 C57 15.5 53 18 53 18 C53 18 49 15.5 49 12 Z" fill="#FDA4AF" />
+            <path d="M10 14 C10 11.5 13.5 11.5 13.5 14 C13.5 11.5 17 11.5 17 14 C17 16.5 13.5 19 13.5 19 C13.5 19 10 16.5 10 14 Z" fill="#FDE047" />
+          </g>
+        </svg>
+      );
+
+    /* 2. FLYING KISS */
     case "flying-kiss":
       return (
         <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-kbody`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FDA4AF" />
-              <stop offset="55%" stopColor="#FB7185" />
-              <stop offset="100%" stopColor="#BE123C" />
-            </linearGradient>
+            <radialGradient id={`${uid}-fk`} cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="60%" stopColor="#FACC15" />
+              <stop offset="100%" stopColor="#D97706" />
+            </radialGradient>
           </defs>
           <g className="tp-mascot-body">
-            {/* Dorsal Dino Spikes */}
-            <path
-              d="M14 23 L8 20 L13 28 L7 31 L14 35 L9 40 L16 42 Z"
-              fill="#FDE047"
-              stroke="#9F1239"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-            {/* Chibi Dino Tail */}
-            <path
-              d="M15 44 C7 45 5 39 10 36"
-              fill={`url(#${uid}-kbody)`}
-              stroke="#881337"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-            {/* Dino Body & Round Snout Head */}
-            <path
-              d="M15 39 C12 24 20 14 32 14 C42 14 48 20 48 27 C48 31 45 34 41 35 C42 40 41 49 32 51 C21 53 16 48 15 39 Z"
-              fill={`url(#${uid}-kbody)`}
-              stroke="#FFF1F2"
-              strokeWidth="1.7"
-            />
-            {/* Cream Belly Patch */}
-            <ellipse cx="30" cy="43" rx="9" ry="6.5" fill="#FFF1F2" fillOpacity="0.92" />
-            {/* Sparkling Big Eye */}
-            <circle cx="31" cy="23" r="4.2" fill="#2A0815" />
-            <circle cx="32.4" cy="21.6" r="1.5" fill="#FFFFFF" />
-            <circle cx="29.8" cy="24.2" r="0.8" fill="#FDE047" />
-            {/* Rosy Blush Cheek */}
-            <ellipse cx="24" cy="28.5" rx="3.4" ry="2" fill="#F43F5E" fillOpacity="0.65" />
-            {/* Puckered Kiss Mouth */}
-            <path
-              d="M44 26 C46 25 47 27 45 28 C47 29 46 31 44 30"
-              fill="none"
-              stroke="#881337"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            {/* Cute Little Dino Claw */}
-            <path
-              d="M35 37 C40 35 43 38 39 41"
-              fill="#FDA4AF"
-              stroke="#881337"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
+            <circle cx="29" cy="34" r="21" fill={`url(#${uid}-fk)`} stroke="#FEF9C3" strokeWidth="1.6" />
+            <ellipse cx="18" cy="39" rx="4" ry="2.4" fill="#FB7185" opacity="0.7" />
+            <ellipse cx="38" cy="39" rx="4" ry="2.4" fill="#FB7185" opacity="0.7" />
+            {/* Winking left eye */}
+            <path d="M18 28 Q22 24 26 28" fill="none" stroke="#451A03" strokeWidth="2.6" strokeLinecap="round" />
+            {/* Open right eye */}
+            <circle cx="35" cy="28" r="2.8" fill="#451A03" />
+            <circle cx="34.1" cy="27" r="1" fill="#FFF" />
+            {/* Kissy lips */}
+            <path d="M29 36 C33 35 34 39 30 40 C34 41 33 45 29 44" fill="none" stroke="#9F1239" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
           </g>
-          {/* Floating Animated Kiss Heart */}
-          <g className="tp-mascot-prop">
+          <g className="tp-mascot-float">
             <path
-              d="M54 19 C52 15 47 16 47 20 C47 24 54 29 54 29 C54 29 61 24 61 20 C61 16 56 15 54 19 Z"
+              d="M44 26 C44 21 50 21 50 26 C50 21 56 21 56 26 C56 32 50 37 50 37 C50 37 44 32 44 26 Z"
               fill="#F43F5E"
-              stroke="#FFF"
-              strokeWidth="1.4"
-            />
-            <circle cx="44" cy="14" r="1.5" fill="#FDE047" />
-          </g>
-        </svg>
-      );
-
-    /* 2. HII DINO — Cute Mint Baby Dino waving paw & tail with "HII!" speech badge */
-    case "hii-wave":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-hbody`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#6EE7B7" />
-              <stop offset="55%" stopColor="#10B981" />
-              <stop offset="100%" stopColor="#047857" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Golden Dorsal Spikes */}
-            <path
-              d="M21 15 L24 9 L28 14 L33 9 L35 15 L41 12 L40 19 Z"
-              fill="#FDE047"
-              stroke="#065F46"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-            {/* Tail */}
-            <path
-              d="M17 44 C8 46 6 38 12 34 L19 39 Z"
-              fill={`url(#${uid}-hbody)`}
-              stroke="#ECFDF5"
-              strokeWidth="1.4"
-            />
-            {/* Baby Dino Round Body & Head */}
-            <path
-              d="M17 37 C16 23 23 15 34 15 C45 15 51 22 50 32 C49 44 43 51 32 51 C21 51 17 45 17 37 Z"
-              fill={`url(#${uid}-hbody)`}
-              stroke="#ECFDF5"
-              strokeWidth="1.7"
-            />
-            {/* Cream Tummy */}
-            <ellipse cx="33" cy="42" rx="10" ry="7" fill="#FEF9C3" />
-            {/* Big Kawaii Eyes */}
-            <circle cx="28" cy="26" r="3.6" fill="#022C22" />
-            <circle cx="29.1" cy="24.8" r="1.3" fill="#FFFFFF" />
-            <circle cx="41" cy="26" r="3.6" fill="#022C22" />
-            <circle cx="42.1" cy="24.8" r="1.3" fill="#FFFFFF" />
-            {/* Cute Cheeks & Smile */}
-            <ellipse cx="23.5" cy="30.5" rx="2.6" ry="1.5" fill="#FB7185" fillOpacity="0.7" />
-            <ellipse cx="45.5" cy="30.5" rx="2.6" ry="1.5" fill="#FB7185" fillOpacity="0.7" />
-            <path d="M31 31 C33 34 36 34 38 31" fill="none" stroke="#022C22" strokeWidth="2" strokeLinecap="round" />
-            {/* Animated Waving Dino Claw */}
-            <g className="tp-mascot-arm">
-              <path
-                d="M46 34 C53 29 58 24 55 20 C53 18 49 22 46 27"
-                fill="#34D399"
-                stroke="#ECFDF5"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </g>
-          </g>
-          {/* Floating HII! Bubble */}
-          <g className="tp-mascot-prop">
-            <rect x="4" y="4" width="24" height="12" rx="6" fill="#0284C7" stroke="#E0F2FE" strokeWidth="1.3" />
-            <text x="16" y="12.5" textAnchor="middle" fill="#FFFFFF" fontSize="8" fontWeight="900" fontFamily="Outfit, sans-serif">
-              HII!
-            </text>
-          </g>
-        </svg>
-      );
-
-    /* 3. HELLO DINO — Golden-Emerald Royal Dino tipping a jeweled crown */
-    case "hello-salute":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-hedino`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FDE047" />
-              <stop offset="55%" stopColor="#F59E0B" />
-              <stop offset="100%" stopColor="#B45309" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Royal Spikes */}
-            <path
-              d="M15 26 L9 24 L14 31 L8 35 L15 39 Z"
-              fill="#FB7185"
-              stroke="#78350F"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-            {/* Golden Dino Head & Body */}
-            <path
-              d="M16 38 C16 24 23 16 34 16 C45 16 51 23 50 34 C49 46 42 52 32 52 C21 52 16 46 16 38 Z"
-              fill={`url(#${uid}-hedino)`}
-              stroke="#FFFBEB"
-              strokeWidth="1.7"
-            />
-            <ellipse cx="34" cy="43" rx="10" ry="6.5" fill="#FEF3C7" />
-            {/* Happy Joyful Eyes */}
-            <path d="M24 27 C26 24 29 24 31 27" fill="none" stroke="#451A03" strokeWidth="2.6" strokeLinecap="round" />
-            <path d="M38 27 C40 24 43 24 45 27" fill="none" stroke="#451A03" strokeWidth="2.6" strokeLinecap="round" />
-            <ellipse cx="23" cy="31" rx="2.7" ry="1.6" fill="#F43F5E" fillOpacity="0.6" />
-            <ellipse cx="45" cy="31" rx="2.7" ry="1.6" fill="#F43F5E" fillOpacity="0.6" />
-            {/* Big Cheerful Grin */}
-            <path d="M29 31 C32 37 37 37 40 31 Z" fill="#9F1239" stroke="#451A03" strokeWidth="1.2" />
-            {/* Crown on Dino Head */}
-            <g className="tp-mascot-prop">
-              <path
-                d="M23 17 L25 8 L31 13 L34 6 L37 13 L43 8 L45 17 Z"
-                fill="#FEF08A"
-                stroke="#9F1239"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-              <circle cx="34" cy="6" r="2" fill="#E11D48" />
-            </g>
-          </g>
-          {/* Crisp HELLO Banner */}
-          <rect x="13" y="48" width="38" height="12" rx="6" fill="#881337" stroke="#FDE047" strokeWidth="1.4" />
-          <text x="32" y="56.5" textAnchor="middle" fill="#FEF08A" fontSize="8" fontWeight="900" fontFamily="Outfit, sans-serif" letterSpacing="0.7">
-            HELLO
-          </text>
-        </svg>
-      );
-
-    /* 4. LOVE DINO — Sky-Blue Cute Dino with Heart Eyes hugging a Ruby Heart */
-    case "dil-love":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-ldino`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#7DD3FC" />
-              <stop offset="55%" stopColor="#0EA5E9" />
-              <stop offset="100%" stopColor="#0369A1" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Cute Dorsal Crest */}
-            <path
-              d="M21 15 L25 9 L30 14 L35 9 L39 14 L44 11 L43 18 Z"
-              fill="#F472B6"
-              stroke="#075985"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-            {/* Sky Dino Body */}
-            <path
-              d="M15 38 C15 24 22 15 33 15 C44 15 50 23 50 35 C50 47 43 54 32 54 C21 54 15 47 15 38 Z"
-              fill={`url(#${uid}-ldino)`}
-              stroke="#E0F2FE"
-              strokeWidth="1.7"
-            />
-            {/* Heart Eyes! */}
-            <path d="M26 26 C24.5 24 22 24.5 22 26.5 C22 28.5 26 31 26 31 C26 31 30 28.5 30 26.5 C30 24.5 27.5 24 26 26 Z" fill="#F43F5E" stroke="#FFF" strokeWidth="0.9" />
-            <path d="M39 26 C37.5 24 35 24.5 35 26.5 C35 28.5 39 31 39 31 C39 31 43 28.5 43 26.5 C43 24.5 40.5 24 39 26 Z" fill="#F43F5E" stroke="#FFF" strokeWidth="0.9" />
-            <ellipse cx="21" cy="31" rx="2.6" ry="1.5" fill="#FB7185" fillOpacity="0.65" />
-            <ellipse cx="44" cy="31" rx="2.6" ry="1.5" fill="#FB7185" fillOpacity="0.65" />
-            {/* Hugged Ruby Heart */}
-            <g className="tp-mascot-prop">
-              <path
-                d="M32 53 C23 47 19 42 19 37 C19 33 22.5 30.5 26 30.5 C28.5 30.5 30.8 32 32 34 C33.2 32 35.5 30.5 38 30.5 C41.5 30.5 45 33 45 37 C45 42 41 47 32 53 Z"
-                fill="#E11D48"
-                stroke="#FFE4E6"
-                strokeWidth="1.5"
-              />
-              <path d="M24 36 C25 34 27 34 28 35" fill="none" stroke="#FFF" strokeWidth="1.6" strokeLinecap="round" />
-            </g>
-          </g>
-        </svg>
-      );
-
-    /* 5. HUG PANDA — Chibi Plush Panda opening arms wide for a warm hug */
-    case "warm-hug":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <g className="tp-mascot-body">
-            {/* Panda Ears */}
-            <circle cx="19" cy="17" r="6.5" fill="#1E1B24" stroke="#FFF7ED" strokeWidth="1.4" />
-            <circle cx="45" cy="17" r="6.5" fill="#1E1B24" stroke="#FFF7ED" strokeWidth="1.4" />
-            {/* Body */}
-            <ellipse cx="32" cy="45" rx="15" ry="11" fill="#FFFDF9" stroke="#1E1B24" strokeWidth="1.6" />
-            {/* Panda Head */}
-            <ellipse cx="32" cy="27" rx="16.5" ry="13.5" fill="#FFFDF9" stroke="#1E1B24" strokeWidth="1.6" />
-            {/* Eye Patches */}
-            <ellipse cx="25" cy="27" rx="4.6" ry="5.5" transform="rotate(-14 25 27)" fill="#1E1B24" />
-            <ellipse cx="39" cy="27" rx="4.6" ry="5.5" transform="rotate(14 39 27)" fill="#1E1B24" />
-            <circle cx="25.5" cy="25.8" r="1.6" fill="#FFFFFF" />
-            <circle cx="38.5" cy="25.8" r="1.6" fill="#FFFFFF" />
-            {/* Rosy Cheeks & Nose */}
-            <ellipse cx="19.5" cy="31" rx="2.8" ry="1.6" fill="#FB7185" fillOpacity="0.7" />
-            <ellipse cx="44.5" cy="31" rx="2.8" ry="1.6" fill="#FB7185" fillOpacity="0.7" />
-            <ellipse cx="32" cy="30.5" rx="2.3" ry="1.5" fill="#1E1B24" />
-            <path d="M29 33 C31 35 33 35 35 33" fill="none" stroke="#1E1B24" strokeWidth="1.6" strokeLinecap="round" />
-            {/* Animated Hugging Paws */}
-            <g className="tp-mascot-arm">
-              <ellipse cx="14" cy="42" rx="6" ry="4.2" transform="rotate(-25 14 42)" fill="#1E1B24" stroke="#FFF" strokeWidth="1.2" />
-              <ellipse cx="50" cy="42" rx="6" ry="4.2" transform="rotate(25 50 42)" fill="#1E1B24" stroke="#FFF" strokeWidth="1.2" />
-            </g>
-            {/* Glowing Warm Heart on Chest */}
-            <g className="tp-mascot-prop">
-              <path
-                d="M32 49 C27 45 25 42 25 39.5 C25 37.5 26.8 36 28.8 36 C30.2 36 31.3 36.8 32 38 C32.7 36.8 33.8 36 35.2 36 C37.2 36 39 37.5 39 39.5 C39 42 37 45 32 49 Z"
-                fill="#F97316"
-                stroke="#FEF08A"
-                strokeWidth="1.2"
-              />
-            </g>
-          </g>
-        </svg>
-      );
-
-    /* 6. WAH BUNNY — Cheerful Chibi Bunny clapping paws with floppy ears */
-    case "wah-clap":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-bunny`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FAF5FF" />
-              <stop offset="100%" stopColor="#E9D5FF" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Bunny Ears */}
-            <g className="tp-mascot-arm">
-              <ellipse cx="24" cy="14" rx="4.5" ry="11" transform="rotate(-12 24 14)" fill={`url(#${uid}-bunny)`} stroke="#6B21A8" strokeWidth="1.5" />
-              <ellipse cx="24" cy="14" rx="2.2" ry="7" transform="rotate(-12 24 14)" fill="#F472B6" />
-              <ellipse cx="40" cy="14" rx="4.5" ry="11" transform="rotate(12 40 14)" fill={`url(#${uid}-bunny)`} stroke="#6B21A8" strokeWidth="1.5" />
-              <ellipse cx="40" cy="14" rx="2.2" ry="7" transform="rotate(12 40 14)" fill="#F472B6" />
-            </g>
-            {/* Bunny Head & Body */}
-            <ellipse cx="32" cy="45" rx="13" ry="10" fill={`url(#${uid}-bunny)`} stroke="#6B21A8" strokeWidth="1.5" />
-            <ellipse cx="32" cy="29" rx="15" ry="12" fill={`url(#${uid}-bunny)`} stroke="#6B21A8" strokeWidth="1.6" />
-            {/* Joyful Eyes */}
-            <circle cx="26" cy="28" r="2.8" fill="#3B0764" />
-            <circle cx="26.8" cy="27" r="1" fill="#FFFFFF" />
-            <circle cx="38" cy="28" r="2.8" fill="#3B0764" />
-            <circle cx="38.8" cy="27" r="1" fill="#FFFFFF" />
-            <ellipse cx="21.5" cy="31.5" rx="2.5" ry="1.4" fill="#F472B6" fillOpacity="0.7" />
-            <ellipse cx="42.5" cy="31.5" rx="2.5" ry="1.4" fill="#F472B6" fillOpacity="0.7" />
-            <path d="M29.5 32.5 C31 35 33 35 34.5 32.5" fill="none" stroke="#3B0764" strokeWidth="1.8" strokeLinecap="round" />
-          </g>
-          {/* WAH! Star Tag */}
-          <g className="tp-mascot-prop">
-            <rect x="16" y="47" width="32" height="12" rx="6" fill="#7E22CE" stroke="#FDE047" strokeWidth="1.4" />
-            <text x="32" y="55.5" textAnchor="middle" fill="#FEF08A" fontSize="8" fontWeight="900" fontFamily="Outfit, sans-serif">
-              WAH!
-            </text>
-          </g>
-        </svg>
-      );
-
-    /* 7. CROWN CUB — Majestic Chibi Lion Cub wearing sparkling Royal Crown */
-    case "crown-salute":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-mane`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#F97316" />
-              <stop offset="100%" stopColor="#9F1239" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Fluffy Lion Mane */}
-            <path
-              d="M32 14 L38 17 L45 16 L47 23 L53 27 L50 34 L53 41 L46 45 L44 52 L37 51 L32 56 L27 51 L20 52 L18 45 L11 41 L14 34 L11 27 L17 23 L19 16 L26 17 Z"
-              fill={`url(#${uid}-mane)`}
-              stroke="#FEF08A"
-              strokeWidth="1.4"
-              strokeLinejoin="round"
-            />
-            {/* Lion Face */}
-            <circle cx="32" cy="35" r="13.5" fill="#FDE047" stroke="#92400E" strokeWidth="1.4" />
-            {/* Confident Eyes */}
-            <circle cx="27" cy="33" r="2.7" fill="#451A03" />
-            <circle cx="27.8" cy="32" r="1" fill="#FFF" />
-            <circle cx="37" cy="33" r="2.7" fill="#451A03" />
-            <circle cx="37.8" cy="32" r="1" fill="#FFF" />
-            {/* Nose & Proud Smile */}
-            <polygon points="30,36 34,36 32,38.5" fill="#9F1239" />
-            <path d="M28 40 C30 42.5 34 42.5 36 40" fill="none" stroke="#78350F" strokeWidth="1.8" strokeLinecap="round" />
-          </g>
-          {/* Floating Jeweled Crown */}
-          <g className="tp-mascot-prop">
-            <path
-              d="M21 17 L23 7 L29 12 L32 5 L35 12 L41 7 L43 17 Z"
-              fill="#FACC15"
-              stroke="#FFFBEB"
-              strokeWidth="1.4"
-              strokeLinejoin="round"
-            />
-            <circle cx="32" cy="5" r="2.1" fill="#E11D48" stroke="#FFF" strokeWidth="0.8" />
-          </g>
-        </svg>
-      );
-
-    /* 8. DRAGON SWAG — Cool Fire Dragon Dino wearing dark shades & breathing flame */
-    case "fire-swag":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-drg`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FB923C" />
-              <stop offset="55%" stopColor="#EA580C" />
-              <stop offset="100%" stopColor="#9F1239" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Dragon Horns & Spikes */}
-            <path d="M18 19 L12 10 L23 16 Z" fill="#FDE047" stroke="#7C2D12" strokeWidth="1.2" />
-            <path d="M36 16 L41 8 L41 18 Z" fill="#FDE047" stroke="#7C2D12" strokeWidth="1.2" />
-            {/* Dragon Head & Body */}
-            <path
-              d="M12 37 C12 24 19 15 30 15 C40 15 46 22 45 33 C44 45 38 52 28 52 C17 52 12 46 12 37 Z"
-              fill={`url(#${uid}-drg)`}
-              stroke="#FEF08A"
-              strokeWidth="1.6"
-            />
-            <ellipse cx="26" cy="43" rx="8.5" ry="6" fill="#FEF08A" />
-            {/* Cool Swag Shades */}
-            <rect x="20" y="23" width="10" height="6" rx="2" fill="#111827" stroke="#FDE047" strokeWidth="1.1" />
-            <rect x="33" y="23" width="10" height="6" rx="2" fill="#111827" stroke="#FDE047" strokeWidth="1.1" />
-            <line x1="30" y1="25.5" x2="33" y2="25.5" stroke="#FDE047" strokeWidth="1.4" />
-            <line x1="22" y1="24.5" x2="25" y2="27.5" stroke="#FFFFFF" strokeWidth="1" strokeOpacity="0.65" />
-            {/* Smirk */}
-            <path d="M27 34 C31 36 36 35 39 32" fill="none" stroke="#450A0A" strokeWidth="2" strokeLinecap="round" />
-          </g>
-          {/* Animated Flame Puff */}
-          <g className="tp-mascot-flame">
-            <path
-              d="M44 33 C50 28 58 29 60 35 C57 41 50 42 44 37 Z"
-              fill="#F97316"
-              stroke="#FEF08A"
-              strokeWidth="1.2"
-            />
-            <path d="M47 34 C51 31 55 32 56 35 C54 38 50 38 47 36 Z" fill="#FDE047" />
-          </g>
-        </svg>
-      );
-
-    /* 9. WINK KITTY — Playful Peach-Gold Chibi Cat winking with floating heart */
-    case "cute-wink":
-      return (
-        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-kitty`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FDE68A" />
-              <stop offset="100%" stopColor="#F59E0B" />
-            </linearGradient>
-          </defs>
-          <g className="tp-mascot-body">
-            {/* Kitty Ears */}
-            <path d="M16 24 L15 9 L28 17 Z" fill={`url(#${uid}-kitty)`} stroke="#FFFBEB" strokeWidth="1.5" strokeLinejoin="round" />
-            <path d="M18 21 L17.5 13 L25 18 Z" fill="#FB7185" />
-            <path d="M48 24 L49 9 L36 17 Z" fill={`url(#${uid}-kitty)`} stroke="#FFFBEB" strokeWidth="1.5" strokeLinejoin="round" />
-            <path d="M46 21 L46.5 13 L39 18 Z" fill="#FB7185" />
-            {/* Kitty Round Face */}
-            <ellipse cx="32" cy="35" rx="18" ry="15.5" fill={`url(#${uid}-kitty)`} stroke="#FFFBEB" strokeWidth="1.7" />
-            {/* Left Open Eye + Right Wink */}
-            <circle cx="24" cy="32" r="3.4" fill="#3B0A1E" />
-            <circle cx="25" cy="30.8" r="1.2" fill="#FFFFFF" />
-            <path d="M36 32 C38 29 42 29 44 32" fill="none" stroke="#3B0A1E" strokeWidth="2.6" strokeLinecap="round" />
-            {/* Blush & Whiskers */}
-            <ellipse cx="19" cy="37" rx="3" ry="1.7" fill="#FB7185" fillOpacity="0.7" />
-            <ellipse cx="45" cy="37" rx="3" ry="1.7" fill="#FB7185" fillOpacity="0.7" />
-            <path d="M27 39 C29 42 32 41 32 39 C32 41 35 42 37 39" fill="none" stroke="#3B0A1E" strokeWidth="2" strokeLinecap="round" />
-          </g>
-          {/* Floating Pink Heart */}
-          <g className="tp-mascot-prop">
-            <path
-              d="M54 19 C52 16 48 17 48 20 C48 23 54 27 54 27 C54 27 60 23 60 20 C60 17 56 16 54 19 Z"
-              fill="#EC4899"
-              stroke="#FFF"
+              stroke="#FFE4E6"
               strokeWidth="1.3"
             />
           </g>
         </svg>
       );
 
-    /* 10. ROSE DINO — Charming Violet-Rose Chibi Dino presenting a glowing ruby rose */
-    case "royal-rose":
-    default:
+    /* 3. ROMANTIC RED ROSE */
+    case "rose-romance":
       return (
         <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-rdino`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#F0ABFC" />
-              <stop offset="55%" stopColor="#C026D3" />
-              <stop offset="100%" stopColor="#701A75" />
+            <linearGradient id={`${uid}-rpetal`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="55%" stopColor="#E11D48" />
+              <stop offset="100%" stopColor="#881337" />
             </linearGradient>
           </defs>
           <g className="tp-mascot-body">
-            {/* Dorsal Crest */}
+            {/* Stem & Leaves */}
+            <path d="M32 34 L32 59" stroke="#16A34A" strokeWidth="4" strokeLinecap="round" />
+            <path d="M32 45 C22 40 16 44 19 51 C24 52 29 49 32 45 Z" fill="#22C55E" stroke="#BBF7D0" strokeWidth="1" />
+            <path d="M32 41 C42 36 48 40 45 47 C40 48 35 45 32 41 Z" fill="#16A34A" stroke="#BBF7D0" strokeWidth="1" />
+            {/* Rose Bloom */}
+            <path d="M17 22 C15 11 26 8 32 14 C38 8 49 11 47 22 C50 30 41 37 32 37 C23 37 14 30 17 22 Z" fill={`url(#${uid}-rpetal)`} stroke="#FFE4E6" strokeWidth="1.3" />
+            <path d="M23 20 C24 14 32 13 36 17 C41 21 38 28 31 28 C25 28 22 24 26 20" fill="none" stroke="#FECDD3" strokeWidth="2" strokeLinecap="round" />
+            <circle cx="31" cy="21" r="3" fill="#9F1239" />
+          </g>
+          <g className="tp-mascot-float">
+            <circle cx="15" cy="14" r="2" fill="#FDE047" />
+            <circle cx="50" cy="14" r="2.2" fill="#FDE047" />
+          </g>
+        </svg>
+      );
+
+    /* 4. LOVE LETTER / I LOVE U */
+    case "love-letter":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-body">
+            <rect x="8" y="21" width="48" height="33" rx="6" fill="#FFF1F2" stroke="#FB7185" strokeWidth="2" />
+            <path d="M10 23 L32 40 L54 23" fill="none" stroke="#F43F5E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M10 52 L25 37 M54 52 L39 37" stroke="#FDA4AF" strokeWidth="1.8" strokeLinecap="round" />
             <path
-              d="M15 24 L9 22 L14 29 L8 33 L14 38 Z"
+              d="M24 36 C24 30.5 32 30.5 32 36 C32 30.5 40 30.5 40 36 C40 43 32 48 32 48 C32 48 24 43 24 36 Z"
+              fill="#E11D48"
+              stroke="#FFF"
+              strokeWidth="1.4"
+            />
+          </g>
+          <g className="tp-mascot-float">
+            <path d="M27 12 C27 8.5 32 8.5 32 12 C32 8.5 37 8.5 37 12 C37 16 32 19 32 19 C32 19 27 16 27 12 Z" fill="#F43F5E" />
+          </g>
+        </svg>
+      );
+
+    /* 5. DIL LOVE (3D Ruby Beating Heart) */
+    case "dil-love":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-heart3d`} cx="35%" cy="30%" r="72%">
+              <stop offset="0%" stopColor="#FDA4AF" />
+              <stop offset="40%" stopColor="#F43F5E" />
+              <stop offset="100%" stopColor="#881337" />
+            </radialGradient>
+          </defs>
+          <g className="tp-mascot-float">
+            <path
+              d="M11 23 C11 12 25 10 32 19 C39 10 53 12 53 23 C53 38 32 54 32 54 C32 54 11 38 11 23 Z"
+              fill={`url(#${uid}-heart3d)`}
+              stroke="#FFE4E6"
+              strokeWidth="1.8"
+            />
+            <ellipse cx="22" cy="21" rx="4.5" ry="2.2" fill="#FFF" opacity="0.6" transform="rotate(-28 22 21)" />
+            <circle cx="51" cy="14" r="2.2" fill="#FDE047" />
+            <circle cx="13" cy="13" r="1.8" fill="#FDE047" />
+          </g>
+        </svg>
+      );
+
+    /* 6. TWIN HEARTS */
+    case "twin-hearts":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-body">
+            <path
+              d="M10 26 C10 17 21 16 26 22 C31 16 42 17 42 26 C42 37 26 49 26 49 C26 49 10 37 10 26 Z"
+              fill="#F43F5E"
+              stroke="#FFE4E6"
+              strokeWidth="1.5"
+            />
+          </g>
+          <g className="tp-mascot-float">
+            <path
+              d="M30 22 C30 15 39 14 43 19 C47 14 56 15 56 22 C56 31 43 40 43 40 C43 40 30 31 30 22 Z"
+              fill="#EC4899"
+              stroke="#FEF08A"
+              strokeWidth="1.5"
+            />
+            <circle cx="24" cy="12" r="2" fill="#FDE047" />
+          </g>
+        </svg>
+      );
+
+    /* 7. BLUSH HEART EYES */
+    case "blush-heart":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bh`} cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="65%" stopColor="#FACC15" />
+              <stop offset="100%" stopColor="#EA580C" />
+            </radialGradient>
+          </defs>
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="33" r="22" fill={`url(#${uid}-bh)`} stroke="#FEF9C3" strokeWidth="1.6" />
+            <ellipse cx="18" cy="40" rx="4.2" ry="2.4" fill="#FB7185" opacity="0.7" />
+            <ellipse cx="46" cy="40" rx="4.2" ry="2.4" fill="#FB7185" opacity="0.7" />
+            <path d="M21 41 Q32 51 43 41" fill="none" stroke="#451A03" strokeWidth="2.8" strokeLinecap="round" />
+          </g>
+          <g className="tp-mascot-float">
+            <path d="M17 26 C17 22 22 22 22 26 C22 22 27 22 27 26 C27 30 22 33 22 33 C22 33 17 30 17 26 Z" fill="#E11D48" stroke="#FFF" strokeWidth="1" />
+            <path d="M37 26 C37 22 42 22 42 26 C42 22 47 22 47 26 C47 30 42 33 42 33 C42 33 37 30 37 26 Z" fill="#E11D48" stroke="#FFF" strokeWidth="1" />
+          </g>
+        </svg>
+      );
+
+    /* 8. WARM HUG */
+    case "hug-warm":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-hug`} cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="65%" stopColor="#F59E0B" />
+              <stop offset="100%" stopColor="#B45309" />
+            </radialGradient>
+          </defs>
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="31" r="20" fill={`url(#${uid}-hug)`} stroke="#FEF3C7" strokeWidth="1.5" />
+            <path d="M20 26 Q24 22 28 26" fill="none" stroke="#451A03" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M36 26 Q40 22 44 26" fill="none" stroke="#451A03" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M24 35 Q32 42 40 35" fill="none" stroke="#451A03" strokeWidth="2.6" strokeLinecap="round" />
+          </g>
+          <g className="tp-mascot-wave">
+            <path d="M8 42 C10 34 18 35 20 42 C22 49 14 55 9 48 Z" fill="#FDE047" stroke="#92400E" strokeWidth="1.5" />
+            <path d="M56 42 C54 34 46 35 44 42 C42 49 50 55 55 48 Z" fill="#FDE047" stroke="#92400E" strokeWidth="1.5" />
+          </g>
+        </svg>
+      );
+
+    /* 9. ATTITUDE SHADES */
+    case "attitude-shades":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-att`} cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="65%" stopColor="#FACC15" />
+              <stop offset="100%" stopColor="#CA8A04" />
+            </radialGradient>
+          </defs>
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="33" r="22" fill={`url(#${uid}-att)`} stroke="#FEF9C3" strokeWidth="1.6" />
+            {/* Sleek Black-Gold Shades */}
+            <path d="M12 25 H52 L49 35 C48 37 45 38 41 38 C36 38 34 34 32 31 C30 34 28 38 23 38 C19 38 16 37 15 35 Z" fill="#0F172A" stroke="#FDE047" strokeWidth="1.5" />
+            <path d="M17 27 L22 33 M37 27 L42 33" stroke="#38BDF8" strokeWidth="1.8" strokeLinecap="round" opacity="0.8" />
+            {/* Confident Smirk */}
+            <path d="M23 44 Q33 48 43 40" fill="none" stroke="#451A03" strokeWidth="2.8" strokeLinecap="round" />
+          </g>
+          <g className="tp-mascot-float">
+            <polygon points="53,10 55,15 60,17 55,19 53,24 51,19 46,17 51,15" fill="#FDE047" />
+          </g>
+        </svg>
+      );
+
+    /* 10. KING SWAG CROWN */
+    case "swag-crown":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="37" r="19" fill="#FACC15" stroke="#FEF9C3" strokeWidth="1.5" />
+            <rect x="14" y="29" width="15" height="9" rx="3" fill="#0F172A" stroke="#FDE047" strokeWidth="1.3" />
+            <rect x="35" y="29" width="15" height="9" rx="3" fill="#0F172A" stroke="#FDE047" strokeWidth="1.3" />
+            <line x1="29" y1="32" x2="35" y2="32" stroke="#FDE047" strokeWidth="2" />
+            <path d="M24 45 Q32 49 41 43" fill="none" stroke="#451A03" strokeWidth="2.6" strokeLinecap="round" />
+          </g>
+          <g className="tp-mascot-float">
+            <path
+              d="M15 21 L18 8 L26 15 L32 6 L38 15 L46 8 L49 21 Z"
               fill="#FDE047"
-              stroke="#4A044E"
-              strokeWidth="1.2"
+              stroke="#92400E"
+              strokeWidth="1.5"
               strokeLinejoin="round"
             />
-            {/* Charming Dino Body */}
-            <path
-              d="M14 38 C14 24 21 15 31 15 C41 15 47 22 46 34 C45 45 39 52 29 52 C19 52 14 46 14 38 Z"
-              fill={`url(#${uid}-rdino)`}
-              stroke="#FDF4FF"
-              strokeWidth="1.6"
-            />
-            <ellipse cx="28" cy="43" rx="8.5" ry="6" fill="#FAE8FF" />
-            {/* Sweet Eye & Smile */}
-            <circle cx="31" cy="26" r="3.6" fill="#2E1065" />
-            <circle cx="32.1" cy="24.8" r="1.3" fill="#FFFFFF" />
-            <ellipse cx="24" cy="30" rx="2.7" ry="1.6" fill="#FB7185" fillOpacity="0.68" />
-            <path d="M36 31 C38 33 41 33 43 31" fill="none" stroke="#2E1065" strokeWidth="1.9" strokeLinecap="round" />
+            <circle cx="32" cy="14" r="2.3" fill="#E11D48" />
           </g>
-          {/* Presented Blooming Rose */}
-          <g className="tp-mascot-prop">
-            <path d="M51 31 L46 50" stroke="#10B981" strokeWidth="2.8" strokeLinecap="round" />
-            <path d="M48 42 C43 41 41 38 42 35 C45 36 47 38 48 42 Z" fill="#059669" />
-            <circle cx="52" cy="25" r="8.5" fill="#E11D48" stroke="#FFE4E6" strokeWidth="1.4" />
-            <circle cx="52" cy="24" r="4.5" fill="#FB7185" />
-            <circle cx="14" cy="12" r="1.8" fill="#FDE047" />
+        </svg>
+      );
+
+    /* 11. BOSS SMIRK */
+    case "smirk-boss":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="33" r="22" fill="#FBBF24" stroke="#FEF3C7" strokeWidth="1.6" />
+            {/* Raised eyebrow + cool brow */}
+            <path d="M17 22 Q22 18 27 21" fill="none" stroke="#451A03" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M36 25 Q41 23 46 24" fill="none" stroke="#451A03" strokeWidth="2.5" strokeLinecap="round" />
+            {/* Side-glance eyes */}
+            <circle cx="24" cy="29" r="2.7" fill="#1E1B4B" />
+            <circle cx="42" cy="29" r="2.7" fill="#1E1B4B" />
+            {/* Boss Smirk */}
+            <path d="M24 43 Q36 45 45 38" fill="none" stroke="#451A03" strokeWidth="2.8" strokeLinecap="round" />
+          </g>
+        </svg>
+      );
+
+    /* 12. DIAMOND VIP FLEX */
+    case "diamond-flex":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-dia`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#E0F2FE" />
+              <stop offset="50%" stopColor="#38BDF8" />
+              <stop offset="100%" stopColor="#1D4ED8" />
+            </linearGradient>
+          </defs>
+          <g className="tp-mascot-float">
+            <polygon
+              points="18,14 46,14 56,28 32,54 8,28"
+              fill={`url(#${uid}-dia)`}
+              stroke="#FEF08A"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <polyline points="8,28 56,28" fill="none" stroke="#E0F2FE" strokeWidth="1.4" />
+            <polyline points="18,14 25,28 32,54 39,28 46,14" fill="none" stroke="#BAE6FD" strokeWidth="1.3" />
+            <circle cx="51" cy="11" r="2.4" fill="#FDE047" />
+          </g>
+        </svg>
+      );
+
+    /* 13. ANGRY RAGE */
+    case "angry-rage":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-ang`} cx="35%" cy="30%" r="72%">
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="55%" stopColor="#EF4444" />
+              <stop offset="100%" stopColor="#991B1B" />
+            </radialGradient>
+          </defs>
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="34" r="22" fill={`url(#${uid}-ang)`} stroke="#FECACA" strokeWidth="1.6" />
+            {/* Sharp Furious Brows */}
+            <path d="M16 23 L28 29 M48 23 L36 29" stroke="#2B0909" strokeWidth="3.2" strokeLinecap="round" />
+            {/* Glowing Eyes */}
+            <circle cx="22" cy="32" r="2.8" fill="#FEF08A" />
+            <circle cx="42" cy="32" r="2.8" fill="#FEF08A" />
+            <circle cx="22" cy="32" r="1.4" fill="#1F0808" />
+            <circle cx="42" cy="32" r="1.4" fill="#1F0808" />
+            {/* Grit Angry Mouth */}
+            <path d="M21 46 Q32 39 43 46" fill="none" stroke="#2B0909" strokeWidth="3.2" strokeLinecap="round" />
+          </g>
+          <g className="tp-mascot-float">
+            <path d="M48 11 L52 15 M52 11 L48 15" stroke="#FDE047" strokeWidth="2.4" strokeLinecap="round" />
+          </g>
+        </svg>
+      );
+
+    /* 14. FULL FUME / STEAM ANGER */
+    case "thunder-fume":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-body">
+            <circle cx="32" cy="32" r="20" fill="#F97316" stroke="#FED7AA" strokeWidth="1.5" />
+            <path d="M18 22 L28 27 M46 22 L36 27" stroke="#431407" strokeWidth="3" strokeLinecap="round" />
+            <circle cx="23" cy="30" r="2.5" fill="#431407" />
+            <circle cx="41" cy="30" r="2.5" fill="#431407" />
+            <path d="M24 41 Q32 36 40 41" fill="none" stroke="#431407" strokeWidth="2.8" strokeLinecap="round" />
+          </g>
+          {/* Twin Steam Puffs */}
+          <g className="tp-mascot-wave">
+            <path d="M24 37 C17 40 12 48 17 53 C22 57 26 51 24 45 Z" fill="#F8FAFC" opacity="0.92" />
+            <path d="M40 37 C47 40 52 48 47 53 C42 57 38 51 40 45 Z" fill="#F8FAFC" opacity="0.92" />
+          </g>
+        </svg>
+      );
+
+    /* 15. AAG FIRE ROAST */
+    case "flame-roast":
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-float">
+            <path
+              d="M32 6 C40 17 52 24 52 38 C52 50 43 58 32 58 C21 58 12 50 12 38 C12 28 19 20 22 15 C23 22 28 22 28 16 C28 11 30 8 32 6 Z"
+              fill="#EA580C"
+              stroke="#FED7AA"
+              strokeWidth="1.5"
+            />
+            <path
+              d="M32 18 C38 26 44 31 44 40 C44 48 39 54 32 54 C25 54 20 48 20 40 C20 33 25 27 29 22 Z"
+              fill="#FACC15"
+            />
+            <path
+              d="M32 30 C35 35 38 39 38 44 C38 49 35 52 32 52 C29 52 26 49 26 44 C26 39 29 35 32 30 Z"
+              fill="#FEF9C3"
+            />
+          </g>
+        </svg>
+      );
+
+    /* 16. BOMB DHAMAKA */
+    case "bomb-boom":
+    default:
+      return (
+        <svg viewBox="0 0 64 64" className={cls} aria-hidden="true">
+          <g className="tp-mascot-body">
+            <circle cx="28" cy="38" r="18" fill="#1E293B" stroke="#94A3B8" strokeWidth="1.6" />
+            <ellipse cx="21" cy="30" rx="5" ry="2.6" fill="#E2E8F0" opacity="0.45" transform="rotate(-30 21 30)" />
+            <rect x="36" y="18" width="8" height="7" rx="2" fill="#475569" transform="rotate(42 40 21)" />
+            <path d="M42 18 C47 12 52 13 54 10" fill="none" stroke="#D97706" strokeWidth="2.8" strokeLinecap="round" />
+          </g>
+          <g className="tp-mascot-float">
+            <polygon points="54,5 56,10 61,11 56,13 54,18 52,13 47,11 52,10" fill="#FDE047" />
+            <circle cx="54" cy="11" r="3" fill="#EF4444" />
           </g>
         </svg>
       );
@@ -548,14 +479,14 @@ interface StageCoordBurst extends PartyStageReactionBurst {
 }
 
 const PARTICLE_VECTORS = [
-  { px: "-38px", py: "-40px" },
-  { px: "40px", py: "-36px" },
-  { px: "-46px", py: "8px" },
-  { px: "46px", py: "10px" },
-  { px: "0px", py: "-54px" },
-  { px: "26px", py: "-52px" },
-  { px: "-26px", py: "42px" },
-  { px: "28px", py: "40px" },
+  { px: "0px", py: "-42px" },
+  { px: "32px", py: "-28px" },
+  { px: "42px", py: "0px" },
+  { px: "30px", py: "30px" },
+  { px: "0px", py: "42px" },
+  { px: "-30px", py: "30px" },
+  { px: "-42px", py: "0px" },
+  { px: "-32px", py: "-28px" },
 ];
 
 export function PartyStageReactionLayer({
@@ -574,7 +505,7 @@ export function PartyStageReactionLayer({
       return;
     }
     const cRect = container.getBoundingClientRect();
-    const getCenterForSeat = (seatIdx: number | null): { x: number; y: number } | null => {
+    const getCenterForSeat = (seatIdx: number | null) => {
       if (seatIdx === null || seatIdx < 0) return null;
       const el = container.querySelector<HTMLElement>(`[data-seat-dp-idx="${seatIdx}"]`);
       if (!el) return null;
@@ -615,7 +546,7 @@ export function PartyStageReactionLayer({
       <AnimatePresence>
         {resolvedBursts.map((b) => (
           <div key={b.id} className="contents">
-            {/* 1. Circular Shockwave & Radial Sparks straight from Sender DP Circle */}
+            {/* 1. Circular Shockwave & Radial Sparks straight from Sender DP */}
             <div
               style={{
                 left: `${b.fromX}px`,
@@ -627,7 +558,6 @@ export function PartyStageReactionLayer({
                 style={{ borderColor: b.accentHex, boxShadow: `0 0 24px ${b.accentHex}` }}
                 className="tp-dp-shockwave absolute h-14 w-14 rounded-full border-2"
               />
-              {/* Audience User Mini DP Circle Takeover when not seated on stage */}
               {b.fromAudience && (
                 <motion.div
                   initial={{ opacity: 0, scale: 0.55 }}
@@ -668,7 +598,7 @@ export function PartyStageReactionLayer({
               ))}
             </div>
 
-            {/* 2. Targeted DP-to-DP Throw Arc + Target DP Ring Explosion */}
+            {/* 2. Targeted DP-to-DP Throw Arc + Target Impact Shockwave */}
             {b.hasTargetFlight && (
               <>
                 <motion.div
@@ -702,7 +632,6 @@ export function PartyStageReactionLayer({
                   </div>
                 </motion.div>
 
-                {/* Target DP Circle Impact Shockwave & Radial Sparks */}
                 <motion.div
                   initial={{ opacity: 0, scale: 0.5 }}
                   animate={{ opacity: [0, 1, 0], scale: [0.6, 1.85, 2.35] }}
@@ -721,5 +650,78 @@ export function PartyStageReactionLayer({
         ))}
       </AnimatePresence>
     </div>
+  );
+}
+
+/* Synchronized 2–3 Seated Users Match Celebration Overlay */
+export function PartyReactionMatchOverlay({
+  matchEvent,
+}: {
+  matchEvent: PartyReactionMatchEvent | null;
+}) {
+  return (
+    <AnimatePresence>
+      {matchEvent && (
+        <motion.div
+          key={matchEvent.id}
+          initial={{ opacity: 0, scale: 0.72, y: 18 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.84, y: -12 }}
+          transition={{ type: "spring", stiffness: 280, damping: 20 }}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center px-3"
+        >
+          <div
+            style={{
+              borderColor: matchEvent.accentHex,
+              boxShadow: `0 0 42px ${matchEvent.accentHex}, 0 18px 40px rgba(0,0,0,0.72)`,
+              background: `linear-gradient(135deg, rgba(22,6,14,0.95), rgba(45,10,24,0.92))`,
+            }}
+            className="relative flex max-w-sm flex-col items-center rounded-3xl border-2 px-5 py-3.5 text-center backdrop-blur-xl"
+          >
+            <div className="flex items-center justify-center gap-2">
+              {matchEvent.participants.slice(0, 3).map((p, idx) => (
+                <div key={p.partyId} className="flex items-center gap-1.5">
+                  <div className="flex flex-col items-center">
+                    <div
+                      style={{ boxShadow: `0 0 18px ${matchEvent.accentHex}` }}
+                      className="rounded-full ring-2 ring-[#FDE047]"
+                    >
+                      <PartyAvatar
+                        dp={p.dp}
+                        name={p.name}
+                        level={p.level}
+                        size="sm"
+                      />
+                    </div>
+                    <span className="mt-1 max-w-[60px] truncate text-[9px] font-extrabold text-amber-100">
+                      {p.name.split(" ")[0]}
+                    </span>
+                  </div>
+                  {idx < matchEvent.participants.slice(0, 3).length - 1 && (
+                    <PartyReactionGraphic reactionId={matchEvent.reactionId} size="sm" />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-2 flex items-center gap-2">
+              <PartyReactionGraphic reactionId={matchEvent.reactionId} size="md" />
+              <div className="text-left">
+                <p
+                  style={{ color: matchEvent.secondaryHex }}
+                  className="font-display text-sm font-black tracking-wide uppercase"
+                >
+                  {matchEvent.bannerText}
+                </p>
+                <p className="text-[10px] font-bold text-amber-100/85">
+                  {matchEvent.participants.length} Seated VIPs Matched Live!
+                </p>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

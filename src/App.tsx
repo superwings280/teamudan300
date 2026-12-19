@@ -2290,6 +2290,7 @@ export default function App() {
             initialRoomId={initialPartyRoomId}
             initialRefPartyId={initialPartyRefId}
             lang={lang}
+            onBalanceChanged={() => setBalanceRefreshVersion((v) => v + 1)}
             onClose={() => {
               setPartyOpen(false);
               setInitialPartyRoomId("");
