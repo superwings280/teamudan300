@@ -570,6 +570,8 @@ export function LivePartyRoomView({
   const [showReactionsPopover, setShowReactionsPopover] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteSeatTarget, setInviteSeatTarget] = useState<number | undefined>(undefined);
+  const [inviteSearchQuery, setInviteSearchQuery] = useState("");
+  const [recentInvitedMap, setRecentInvitedMap] = useState<Record<string, number>>({});
   const [hostSeatMenuTarget, setHostSeatMenuTarget] = useState<PartySeatState | null>(null);
   const [liveClockNowMs, setLiveClockNowMs] = useState(() => Date.now());
   const [showRoomStyleModal, setShowRoomStyleModal] = useState(false);
@@ -2623,6 +2625,15 @@ export function LivePartyRoomView({
 
   const handleInviteUserToSeat = (targetPartyId: string, seatIndex?: number) => {
     if (!activeRoom) return;
+    setRecentInvitedMap((prev) => ({ ...prev, [targetPartyId]: Date.now() }));
+    window.setTimeout(() => {
+      setRecentInvitedMap((prev) => {
+        if (!prev[targetPartyId]) return prev;
+        const next = { ...prev };
+        delete next[targetPartyId];
+        return next;
+      });
+    }, 4500);
     sendWsMessage({
       type: "host_invite_seat",
       roomId: activeRoom.roomId,
@@ -3614,23 +3625,23 @@ export function LivePartyRoomView({
 
     const emptyOrbClass = isHostThrone
       ? compact
-        ? "h-12 w-12"
-        : "h-14 w-14 sm:h-16 sm:w-16"
+        ? "h-[50px] w-[50px] min-[390px]:h-[54px] min-[390px]:w-[54px] sm:h-[60px] sm:w-[60px]"
+        : "h-[60px] w-[60px] min-[390px]:h-[66px] min-[390px]:w-[66px] sm:h-[76px] sm:w-[76px]"
       : compact
-        ? "h-9 w-9 sm:h-10 sm:w-10"
-        : "h-12 w-12 sm:h-[52px] sm:w-[52px]";
+        ? "h-[41px] w-[41px] min-[390px]:h-[45px] min-[390px]:w-[45px] sm:h-[51px] sm:w-[51px]"
+        : "h-[50px] w-[50px] min-[390px]:h-[54px] min-[390px]:w-[54px] sm:h-[60px] sm:w-[60px]";
 
     return (
       <div key={seat.seatIndex} className="flex flex-col items-center">
         <button
           type="button"
           onClick={handleTapSeat}
-          className={`group relative flex flex-col items-center justify-center transition-transform active:scale-95 ${
+          className={`group relative flex min-h-[44px] min-w-[44px] flex-col items-center justify-center transition-transform duration-150 ease-out active:scale-92 ${
             isHostThrone
               ? "px-1 py-0.5"
               : compact
-                ? "w-full max-w-[70px] py-0.5 sm:max-w-[82px]"
-                : "w-full max-w-[96px] py-0.5 sm:max-w-[110px]"
+                ? "w-full max-w-[66px] py-0.5 min-[390px]:max-w-[74px] sm:max-w-[86px]"
+                : "w-full max-w-[88px] py-0.5 min-[390px]:max-w-[98px] sm:max-w-[112px]"
           }`}
         >
           {/* Seat Avatar / Poppo Frosted Crown-Chair Orb Container */}
@@ -3638,28 +3649,56 @@ export function LivePartyRoomView({
             data-seat-dp-idx={seat.seatIndex}
             className="relative z-10 flex items-center justify-center"
           >
+            {/* Subtle Ambient Glowing Pulse Behind Every Occupied Seat */}
+            {occ && (
+              <span
+                aria-hidden="true"
+                className="tp-seat-occupied-glow pointer-events-none absolute -inset-2 rounded-full blur-[5px]"
+                style={{
+                  background: isVoiceActive
+                    ? "radial-gradient(circle, rgba(52,211,153,0.48) 0%, rgba(253,224,71,0.18) 55%, transparent 76%)"
+                    : isHostThrone || isOccOfficial
+                      ? "radial-gradient(circle, rgba(253,224,71,0.42) 0%, rgba(217,119,6,0.14) 55%, transparent 76%)"
+                      : effectivelyMuted
+                        ? "radial-gradient(circle, rgba(244,63,94,0.22) 0%, rgba(190,18,60,0.06) 55%, transparent 76%)"
+                        : "radial-gradient(circle, rgba(251,191,36,0.32) 0%, rgba(245,158,11,0.1) 55%, transparent 76%)",
+                }}
+              />
+            )}
+
             {isVoiceActive && occ && (
               <>
-                <span className="pointer-events-none absolute -inset-1.5 animate-ping rounded-full border-2 border-emerald-400/85" />
-                <span className="pointer-events-none absolute -inset-0.5 rounded-full ring-2 ring-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.95)]" />
+                <span className="tp-voice-wave-1 pointer-events-none absolute -inset-1 rounded-full border-2 border-emerald-400/85" />
+                <span className="tp-voice-wave-2 pointer-events-none absolute -inset-1 rounded-full border border-[#FDE047]/75" />
+                <span className="tp-voice-wave-3 pointer-events-none absolute -inset-1 rounded-full border border-emerald-300/65" />
+                <span className="pointer-events-none absolute -inset-0.5 rounded-full ring-2 ring-emerald-400/95 shadow-[0_0_20px_rgba(52,211,153,0.9)]" />
               </>
             )}
 
             {occ ? (
-              <PartyAvatar
-                dp={occ.dp}
-                name={occ.name}
-                level={occ.level}
-                frameId={occ.equippedFrameId}
-                showFrame
-                size={isHostThrone ? (compact ? "md" : "lg") : compact ? "sm" : "md"}
-              />
+              <div
+                key={occ.partyId}
+                className={`tp-seat-enter transition-transform duration-200 ease-out ${
+                  isVoiceActive ? "scale-[1.04]" : "group-hover:scale-[1.03]"
+                }`}
+              >
+                <PartyAvatar
+                  dp={occ.dp}
+                  name={occ.name}
+                  level={occ.level}
+                  frameId={occ.equippedFrameId}
+                  showFrame
+                  size={isHostThrone ? (compact ? "seat-md" : "seat-lg") : compact ? "seat-sm" : "seat-md"}
+                />
+              </div>
             ) : (
               <div
-                className={`flex items-center justify-center rounded-full border backdrop-blur-md transition-all ${emptyOrbClass} ${
+                className={`flex items-center justify-center rounded-full border backdrop-blur-md transition-all duration-200 ease-out ${emptyOrbClass} ${
                   seat.isLocked
-                    ? "border-rose-300/45 bg-black/40 text-rose-200 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_4px_12px_rgba(0,0,0,0.35)]"
-                    : "border-white/25 bg-white/14 text-[#F8F1E3] shadow-[inset_0_1px_1px_rgba(255,255,255,0.36),0_4px_14px_rgba(0,0,0,0.28)] group-hover:border-[#FDE047]/65 group-hover:bg-white/22"
+                    ? "border-rose-300/45 bg-black/45 text-rose-200 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_4px_12px_rgba(0,0,0,0.35)]"
+                    : isHostThrone
+                      ? "border-[#FDE047]/45 bg-[#2B101B]/55 text-[#FEF08A] shadow-[inset_0_1px_1px_rgba(254,240,138,0.4),0_4px_16px_rgba(0,0,0,0.35)] group-hover:scale-[1.04] group-hover:border-[#FDE047]/80 group-hover:bg-[#3A1624]/65"
+                      : "border-white/25 bg-white/14 text-[#F8F1E3] shadow-[inset_0_1px_1px_rgba(255,255,255,0.36),0_4px_14px_rgba(0,0,0,0.28)] group-hover:scale-[1.04] group-hover:border-[#FDE047]/65 group-hover:bg-white/22"
                 }`}
               >
                 {seat.isLocked ? (
@@ -3670,11 +3709,19 @@ export function LivePartyRoomView({
                     viewBox="0 0 28 24"
                     fill="none"
                     aria-hidden="true"
-                    className={compact ? "h-4.5 w-4.5" : "h-6 w-6"}
+                    className={`tp-chair-sheen ${
+                      isHostThrone
+                        ? compact
+                          ? "h-5 w-5"
+                          : "h-6 w-6 sm:h-7 sm:w-7"
+                        : compact
+                          ? "h-4 w-4 sm:h-4.5 sm:w-4.5"
+                          : "h-5 w-5 sm:h-6 sm:w-6"
+                    }`}
                   >
                     <path
                       d="M5.5 11.5V7.8C5.5 5.6 7.3 4 9.5 4H10.6L14 1.6L17.4 4H18.5C20.7 4 22.5 5.6 22.5 7.8V11.5"
-                      fill="#FAF3E6"
+                      fill={isHostThrone ? "#FEF08A" : "#FAF3E6"}
                       fillOpacity="0.92"
                     />
                     <rect
@@ -3683,7 +3730,7 @@ export function LivePartyRoomView({
                       width="3.6"
                       height="7.8"
                       rx="1.8"
-                      fill="#FDF8EF"
+                      fill={isHostThrone ? "#FDE68A" : "#FDF8EF"}
                     />
                     <rect
                       x="21.4"
@@ -3691,7 +3738,7 @@ export function LivePartyRoomView({
                       width="3.6"
                       height="7.8"
                       rx="1.8"
-                      fill="#FDF8EF"
+                      fill={isHostThrone ? "#FDE68A" : "#FDF8EF"}
                     />
                     <rect
                       x="6.2"
@@ -3699,11 +3746,11 @@ export function LivePartyRoomView({
                       width="15.6"
                       height="5.8"
                       rx="1.6"
-                      fill="#EFE3CC"
+                      fill={isHostThrone ? "#FCD34D" : "#EFE3CC"}
                     />
                     <path
                       d="M7.2 18.2V20.6M20.8 18.2V20.6"
-                      stroke="#FAF3E6"
+                      stroke={isHostThrone ? "#FEF08A" : "#FAF3E6"}
                       strokeWidth="2"
                       strokeLinecap="round"
                     />
@@ -3746,41 +3793,43 @@ export function LivePartyRoomView({
             {/* Invite-Only Lock Indicator on Occupied Locked Seat */}
             {occ && seat.isLocked && !isHostThrone && (
               <span
-                className="absolute -top-0.5 -left-0.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border border-amber-300/60 bg-black/80 text-[#FDE047] shadow-sm"
+                className="absolute -top-0.5 -left-0.5 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-amber-300/60 bg-black/80 text-[#FDE047] shadow-sm sm:h-4 sm:w-4"
                 title="Locked Seat (Invite-Only)"
               >
-                <Lock className="h-2.5 w-2.5" />
+                <Lock className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
               </span>
             )}
 
             {/* Room Admin Shield Dot */}
             {occ && isOccAdmin && !isHostThrone && (
               <span
-                className="absolute -top-0.5 -right-0.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border border-cyan-200/80 bg-cyan-700 text-white shadow-sm"
+                className="absolute -top-0.5 -right-0.5 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-cyan-200/80 bg-cyan-700 text-white shadow-sm sm:h-4 sm:w-4"
                 title="Room Admin"
               >
-                <ShieldCheck className="h-2.5 w-2.5" />
+                <ShieldCheck className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
               </span>
             )}
 
             {/* Official 501001 Crown Dot */}
             {occ && isOccOfficial && (
               <span
-                className="absolute -top-0.5 -left-0.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border border-[#FEF08A] bg-gradient-to-br from-[#FDE047] to-[#D97706] text-[#1E0B0E] shadow-sm"
+                className="absolute -top-0.5 -left-0.5 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#FEF08A] bg-gradient-to-br from-[#FDE047] to-[#D97706] text-[#1E0B0E] shadow-sm sm:h-4 sm:w-4"
                 title="Official Platform Admin (501001)"
               >
-                <Crown className="h-2.5 w-2.5" />
+                <Crown className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
               </span>
             )}
 
             {/* Mic Status Dot — bottom-right corner on DP (matches Poppo Live) */}
             {occ && (
               <span
-                className={`absolute -right-0.5 -bottom-0.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border shadow-sm sm:h-4.5 sm:w-4.5 ${
+                className={`absolute right-0 bottom-0 z-20 flex items-center justify-center rounded-full border shadow-sm transition-colors ${
+                  compact ? "h-3.5 w-3.5 sm:h-4 sm:w-4" : "h-4 w-4 sm:h-4.5 sm:w-4.5"
+                } ${
                   effectivelyMuted
-                    ? "border-white/60 bg-black/75 text-rose-400"
+                    ? "border-white/60 bg-black/80 text-rose-400"
                     : isVoiceActive
-                      ? "animate-pulse border-emerald-200 bg-emerald-500 text-white shadow-[0_0_12px_rgba(52,211,153,0.95)]"
+                      ? "tp-mic-live border-emerald-200 bg-emerald-500 text-white shadow-[0_0_12px_rgba(52,211,153,0.95)]"
                       : "border-white/40 bg-emerald-600/85 text-white"
                 }`}
                 title={
@@ -3794,9 +3843,18 @@ export function LivePartyRoomView({
                 }
               >
                 {effectivelyMuted ? (
-                  <MicOff className="h-2.5 w-2.5" />
+                  <MicOff className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
+                ) : isVoiceActive ? (
+                  <span
+                    aria-hidden="true"
+                    className="flex h-2.5 items-end justify-center gap-[1.5px]"
+                  >
+                    <span className="tp-wave-bar-1 h-2 w-[1.5px] rounded-full bg-white" />
+                    <span className="tp-wave-bar-2 h-2.5 w-[1.5px] rounded-full bg-[#FEF08A]" />
+                    <span className="tp-wave-bar-3 h-2 w-[1.5px] rounded-full bg-white" />
+                  </span>
                 ) : (
-                  <Mic className="h-2.5 w-2.5" />
+                  <Mic className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
                 )}
               </span>
             )}
@@ -3806,10 +3864,12 @@ export function LivePartyRoomView({
           {occ ? (
             <div
               className={`relative z-10 mt-1 flex items-center justify-center text-center ${
-                compact ? "max-w-[66px] sm:max-w-[78px]" : "max-w-[92px] sm:max-w-[106px]"
+                compact
+                  ? "max-w-[60px] min-[390px]:max-w-[68px] sm:max-w-[82px]"
+                  : "max-w-[84px] min-[390px]:max-w-[94px] sm:max-w-[108px]"
               }`}
             >
-              <p className="truncate text-[10.5px] font-semibold tracking-tight text-[#FFFDF9] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
+              <p className="truncate text-[10px] leading-tight font-semibold tracking-tight text-[#FFFDF9] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] min-[390px]:text-[10.5px] sm:text-[11px]">
                 {occ.name}
               </p>
             </div>
@@ -3859,16 +3919,16 @@ export function LivePartyRoomView({
 
           {/* SLIM PRO AUDIO TOP HEADER (Poppo-Style: Host Pill + Live ID · Top Viewers DPs + Count · PM · Bell · Menu) */}
           <header
-            className={`relative z-30 flex shrink-0 items-center justify-between gap-2 border-b border-[#E2B257]/20 bg-black/45 backdrop-blur-md ${
-              isSplitView ? "h-12 px-2.5 sm:px-4" : "h-14 px-2.5 sm:px-4"
+            className={`relative z-30 flex shrink-0 items-center justify-between gap-1.5 border-b border-[#E2B257]/20 bg-black/45 backdrop-blur-md min-[390px]:gap-2 ${
+              isSplitView ? "h-12 px-2 min-[390px]:px-2.5 sm:px-4" : "h-13 px-2 min-[390px]:h-14 min-[390px]:px-2.5 sm:px-4"
             }`}
           >
-            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <div className="flex min-w-0 items-center gap-1 min-[390px]:gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={handleLeaveRoom}
                 className={`flex shrink-0 items-center justify-center rounded-xl border border-white/15 bg-black/40 text-amber-100 hover:bg-white/10 ${
-                  isSplitView ? "h-8 w-8" : "h-9 w-9"
+                  isSplitView ? "h-8 w-8" : "h-8 w-8 min-[390px]:h-9 min-[390px]:w-9"
                 }`}
                 title="Leave Party Room"
               >
@@ -3882,7 +3942,7 @@ export function LivePartyRoomView({
                   const hostSeat = activeRoom.seats[0]?.occupant;
                   void handleInspectUser(activeRoom.hostPartyId, hostSeat || undefined);
                 }}
-                className="flex min-w-0 items-center gap-2 rounded-full border border-white/15 bg-black/40 py-0.5 pr-2.5 pl-1 text-left hover:bg-white/10"
+                className="flex min-w-0 items-center gap-1.5 rounded-full border border-white/15 bg-black/40 py-0.5 pr-2 pl-1 text-left hover:bg-white/10 min-[390px]:gap-2 min-[390px]:pr-2.5"
               >
                 <PartyAvatar
                   dp={activeRoom.seats[0]?.occupant?.dp || activeRoom.hostDp}
@@ -3897,11 +3957,11 @@ export function LivePartyRoomView({
                     {activeRoom.isLocked && (
                       <Lock className="h-3 w-3 shrink-0 text-[#FDE047]" />
                     )}
-                    <h1 className="font-display max-w-[105px] truncate text-xs font-extrabold text-white sm:max-w-[180px] sm:text-sm">
+                    <h1 className="font-display max-w-[82px] truncate text-[11px] font-extrabold text-white min-[390px]:max-w-[110px] min-[390px]:text-xs sm:max-w-[180px] sm:text-sm">
                       {activeRoom.title}
                     </h1>
                   </div>
-                  <p className="font-mono-tabular flex items-center gap-1 truncate text-[9.5px] font-bold text-amber-100/80">
+                  <p className="font-mono-tabular flex items-center gap-1 truncate text-[9px] font-bold text-amber-100/80 min-[390px]:text-[9.5px]">
                     <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
                     <span>{formatElapsedClock(roomLiveElapsedSec)}</span>
                     <span className="text-white/35">·</span>
@@ -3911,7 +3971,7 @@ export function LivePartyRoomView({
               </button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 min-[390px]:gap-1.5">
               {isSplitView && mySeat && (
                 <button
                   type="button"
@@ -3954,7 +4014,7 @@ export function LivePartyRoomView({
                 type="button"
                 onClick={() => setShowViewersModal(true)}
                 className={`inline-flex items-center gap-1 rounded-full border border-[#E2B257]/35 bg-black/50 pr-2 pl-1 text-xs font-bold text-amber-100 hover:bg-white/15 ${
-                  isSplitView ? "h-8" : "h-9"
+                  isSplitView ? "h-8" : "h-8 min-[390px]:h-9"
                 }`}
                 title="View Room Audience"
               >
@@ -3963,7 +4023,9 @@ export function LivePartyRoomView({
                     {activeRoom.viewers.slice(0, 3).map((v, idx) => (
                       <div
                         key={v.partyId}
-                        className="relative rounded-full ring-1 ring-black/60"
+                        className={`relative rounded-full ring-1 ring-black/60 ${
+                          idx === 2 ? "hidden min-[390px]:block" : ""
+                        }`}
                         style={{ zIndex: 3 - idx }}
                       >
                         <PartyAvatar
@@ -3990,7 +4052,7 @@ export function LivePartyRoomView({
                 type="button"
                 onClick={() => void handleOpenPmInbox()}
                 className={`relative flex items-center justify-center rounded-xl border border-white/15 bg-black/45 text-amber-100 hover:bg-white/10 ${
-                  isSplitView ? "h-8 w-8" : "h-9 w-9"
+                  isSplitView ? "h-8 w-8" : "h-8 w-8 min-[390px]:h-9 min-[390px]:w-9"
                 }`}
                 title="Private Messages (PM)"
               >
@@ -4007,7 +4069,7 @@ export function LivePartyRoomView({
                 type="button"
                 onClick={() => void handleOpenNotifications()}
                 className={`relative flex items-center justify-center rounded-xl border border-white/15 bg-black/45 text-amber-100 hover:bg-white/10 ${
-                  isSplitView ? "h-8 w-8" : "h-9 w-9"
+                  isSplitView ? "h-8 w-8" : "h-8 w-8 min-[390px]:h-9 min-[390px]:w-9"
                 }`}
                 title="Notifications & System Messages"
               >
@@ -4047,7 +4109,7 @@ export function LivePartyRoomView({
                     setShowRoomMenu((prev) => !prev);
                   }}
                   className={`flex items-center justify-center rounded-xl border border-[#E2B257]/40 bg-black/50 text-[#FDE047] hover:bg-white/15 ${
-                    isSplitView ? "h-8 w-8" : "h-9 w-9"
+                    isSplitView ? "h-8 w-8" : "h-8 w-8 min-[390px]:h-9 min-[390px]:w-9"
                   }`}
                   aria-label="Account and settings menu"
                   title="Account, Profile & Settings"
@@ -4249,8 +4311,8 @@ export function LivePartyRoomView({
               ref={stageContainerRef}
               className={
                 isSplitView
-                  ? "relative flex h-[34dvh] shrink-0 flex-col items-center justify-center overflow-hidden px-2 py-1 sm:h-[38dvh]"
-                  : "relative flex shrink-0 flex-col items-center justify-center px-3 pt-2 pb-1 sm:px-6 lg:col-span-7 lg:h-full lg:border-r lg:border-[#E2B257]/18 lg:py-4"
+                  ? "relative flex h-[33dvh] min-h-[168px] shrink-0 flex-col items-center justify-center overflow-hidden px-2 py-1 sm:h-[36dvh]"
+                  : "relative flex shrink-0 flex-col items-center justify-center px-2 pt-1.5 pb-1 min-[390px]:px-3 sm:px-6 lg:col-span-7 lg:h-full lg:border-r lg:border-[#E2B257]/18 lg:py-4"
               }
             >
               {/* DP-to-DP Custom SVG Stage Reaction Flight & Shockwave Layer + 2-3 Seat Match Overlay */}
@@ -4342,19 +4404,19 @@ export function LivePartyRoomView({
 
               {/* STAGE MAP RENDERER: Split Upper Stage OR 6 Full Stage Maps (Poppo 6/9/12/16 Chair Stage Default) */}
               {isSplitView ? (
-                <div className="flex w-full max-w-xl flex-col items-center justify-center gap-1">
+                <div className="flex w-full max-w-[340px] flex-col items-center justify-center gap-1 sm:max-w-lg">
                   <div className="flex justify-center">
                     {activeRoom.seats[0] &&
                       renderCrownSeat(activeRoom.seats[0], true, true)}
                   </div>
-                  <div className="grid w-full grid-cols-4 place-items-center gap-1.5 px-1">
+                  <div className="grid w-full grid-cols-4 place-items-center gap-1 px-1 sm:gap-2">
                     {activeRoom.seats.slice(1, 5).map((seat) =>
                       renderCrownSeat(seat, false, true)
                     )}
                   </div>
                 </div>
               ) : activeRoomMap === "heart-stage" ? (
-                <div className="relative mx-auto my-1 h-[310px] w-[336px] shrink-0 sm:h-[374px] sm:w-[430px]">
+                <div className="relative mx-auto my-0.5 aspect-[1.08/1] w-full max-w-[336px] shrink-0 sm:my-1 sm:max-w-[430px]">
                   <svg
                     viewBox="0 0 100 94"
                     aria-hidden="true"
@@ -4424,14 +4486,14 @@ export function LivePartyRoomView({
                             : [
                                 { x: 22, y: 13 },
                                 { x: 78, y: 13 },
-                                { x: 9, y: 27 },
-                                { x: 91, y: 27 },
-                                { x: 9, y: 45 },
-                                { x: 91, y: 45 },
-                                { x: 16, y: 61 },
-                                { x: 84, y: 61 },
-                                { x: 28, y: 74 },
-                                { x: 72, y: 74 },
+                                { x: 10, y: 27 },
+                                { x: 90, y: 27 },
+                                { x: 10, y: 45 },
+                                { x: 90, y: 45 },
+                                { x: 17, y: 61 },
+                                { x: 83, y: 61 },
+                                { x: 29, y: 74 },
+                                { x: 71, y: 74 },
                                 { x: 40, y: 85 },
                                 { x: 60, y: 85 },
                                 { x: 50, y: 52 },
@@ -4451,10 +4513,10 @@ export function LivePartyRoomView({
                   })}
                 </div>
               ) : activeRoomMap === "imperial-circle" ? (
-                <div className="relative mx-auto my-1 h-[290px] w-[320px] shrink-0 sm:h-[360px] sm:w-[412px]">
+                <div className="relative mx-auto my-0.5 aspect-[1.1/1] w-full max-w-[328px] shrink-0 sm:my-1 sm:max-w-[412px]">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-[36px] rounded-full border border-dashed border-[#FDE047]/40 bg-black/20 shadow-[inset_0_0_40px_rgba(250,204,21,0.12)] sm:inset-[44px]"
+                    className="pointer-events-none absolute inset-[32px] rounded-full border border-dashed border-[#FDE047]/40 bg-black/20 shadow-[inset_0_0_40px_rgba(250,204,21,0.12)] sm:inset-[44px]"
                   />
                   {activeRoom.seats[0] && (
                     <div className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
@@ -4464,8 +4526,8 @@ export function LivePartyRoomView({
                   {activeRoom.seats.slice(1).map((seat, idx, arr) => {
                     const stepDeg = 360 / Math.max(1, arr.length);
                     const angleRad = ((idx * stepDeg - 90) * Math.PI) / 180;
-                    const xPct = 50 + 42 * Math.cos(angleRad);
-                    const yPct = 50 + 42 * Math.sin(angleRad);
+                    const xPct = 50 + 41 * Math.cos(angleRad);
+                    const yPct = 50 + 41 * Math.sin(angleRad);
                     return (
                       <div
                         key={seat.seatIndex}
@@ -4489,31 +4551,35 @@ export function LivePartyRoomView({
                         {activeRoom.seats[0] && renderCrownSeat(activeRoom.seats[0], true)}
                       </div>
 
-                      <div className="relative mt-2 grid w-full grid-cols-2 gap-2 sm:gap-3.5">
-                        <div className="rounded-2xl border border-rose-400/40 bg-gradient-to-b from-rose-950/55 to-black/45 p-1.5 backdrop-blur-sm sm:p-2">
-                          <p className="mb-1 text-center text-[10px] font-extrabold tracking-widest text-rose-200 uppercase">
+                      <div className="relative mt-1.5 grid w-full grid-cols-2 gap-1.5 min-[390px]:mt-2 min-[390px]:gap-2 sm:gap-3.5">
+                        <div className="rounded-2xl border border-rose-400/40 bg-gradient-to-b from-rose-950/55 to-black/45 px-1 py-1.5 backdrop-blur-sm min-[390px]:p-1.5 sm:p-2">
+                          <p className="mb-1 text-center text-[9.5px] font-extrabold tracking-widest text-rose-200 uppercase sm:text-[10px]">
                             🔥 Ruby Wing
                           </p>
                           <div
-                            className={`grid gap-1 ${
-                              leftWing.length > 4 ? "grid-cols-3" : "grid-cols-2"
+                            className={`grid items-start justify-items-center ${
+                              leftWing.length > 4
+                                ? "grid-cols-3 gap-x-0.5 gap-y-1.5"
+                                : "grid-cols-2 gap-1.5"
                             }`}
                           >
                             {leftWing.map((seat) => renderCrownSeat(seat, false, true))}
                           </div>
                         </div>
 
-                        <div className="pointer-events-none absolute top-1/2 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#FDE047] bg-gradient-to-br from-[#9F1239] to-[#B45309] text-[10px] font-black text-[#FEF08A] shadow-[0_0_18px_rgba(250,204,21,0.55)]">
+                        <div className="pointer-events-none absolute top-1/2 left-1/2 z-20 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#FDE047] bg-gradient-to-br from-[#9F1239] to-[#B45309] text-[9px] font-black text-[#FEF08A] shadow-[0_0_18px_rgba(250,204,21,0.55)] sm:h-8 sm:w-8 sm:text-[10px]">
                           VS
                         </div>
 
-                        <div className="rounded-2xl border border-sky-400/40 bg-gradient-to-b from-sky-950/55 to-black/45 p-1.5 backdrop-blur-sm sm:p-2">
-                          <p className="mb-1 text-center text-[10px] font-extrabold tracking-widest text-sky-200 uppercase">
+                        <div className="rounded-2xl border border-sky-400/40 bg-gradient-to-b from-sky-950/55 to-black/45 px-1 py-1.5 backdrop-blur-sm min-[390px]:p-1.5 sm:p-2">
+                          <p className="mb-1 text-center text-[9.5px] font-extrabold tracking-widest text-sky-200 uppercase sm:text-[10px]">
                             ⚡ Sapphire Wing
                           </p>
                           <div
-                            className={`grid gap-1 ${
-                              rightWing.length > 4 ? "grid-cols-3" : "grid-cols-2"
+                            className={`grid items-start justify-items-center ${
+                              rightWing.length > 4
+                                ? "grid-cols-3 gap-x-0.5 gap-y-1.5"
+                                : "grid-cols-2 gap-1.5"
                             }`}
                           >
                             {rightWing.map((seat) => renderCrownSeat(seat, false, true))}
@@ -4524,28 +4590,28 @@ export function LivePartyRoomView({
                   );
                 })()
               ) : activeRoomMap === "vip-throne" ? (
-                <div className="flex w-full max-w-xl flex-col items-center gap-2">
+                <div className="flex w-full max-w-xl flex-col items-center gap-1.5 sm:gap-2">
                   {/* Top VIP Podium Row: Co-Host + King Throne + Co-Host */}
-                  <div className="flex w-full items-end justify-center gap-2.5 sm:gap-5">
+                  <div className="flex w-full items-end justify-center gap-1.5 min-[390px]:gap-2.5 sm:gap-5">
                     {activeRoom.seats[1] && (
-                      <div className="rounded-2xl border border-amber-300/35 bg-black/35 px-2 py-1 backdrop-blur-sm">
+                      <div className="rounded-2xl border border-amber-300/35 bg-black/35 px-1.5 py-1 backdrop-blur-sm min-[390px]:px-2">
                         {renderCrownSeat(activeRoom.seats[1], false, true)}
                       </div>
                     )}
                     {activeRoom.seats[0] && (
-                      <div className="rounded-3xl border-2 border-[#FDE047]/70 bg-gradient-to-b from-[#4B1429]/85 to-[#1F0712]/90 px-3 py-1.5 shadow-[0_0_24px_rgba(250,204,21,0.3)]">
+                      <div className="rounded-3xl border-2 border-[#FDE047]/70 bg-gradient-to-b from-[#4B1429]/85 to-[#1F0712]/90 px-2.5 py-1 shadow-[0_0_24px_rgba(250,204,21,0.3)] min-[390px]:px-3 sm:py-1.5">
                         {renderCrownSeat(activeRoom.seats[0], true)}
                       </div>
                     )}
                     {activeRoom.seats[2] && (
-                      <div className="rounded-2xl border border-amber-300/35 bg-black/35 px-2 py-1 backdrop-blur-sm">
+                      <div className="rounded-2xl border border-amber-300/35 bg-black/35 px-1.5 py-1 backdrop-blur-sm min-[390px]:px-2">
                         {renderCrownSeat(activeRoom.seats[2], false, true)}
                       </div>
                     )}
                   </div>
                   {/* Terraced Royal Balcony Seats */}
                   <div
-                    className={`grid w-full gap-1.5 sm:gap-2.5 ${
+                    className={`grid w-full items-start justify-items-center gap-1 min-[390px]:gap-1.5 sm:gap-2.5 ${
                       activeRoom.seats.length <= 6
                         ? "grid-cols-3"
                         : activeRoom.seats.length <= 9
@@ -4564,10 +4630,10 @@ export function LivePartyRoomView({
                   </div>
 
                   <div
-                    className={`mt-1.5 grid w-full max-w-xl gap-x-1 gap-y-1.5 sm:mt-3 sm:gap-x-3 sm:gap-y-3 ${
+                    className={`mt-1.5 grid w-full max-w-xl items-start justify-items-center gap-x-0.5 gap-y-1.5 min-[390px]:gap-x-1.5 sm:mt-3 sm:gap-x-3 sm:gap-y-3 ${
                       activeRoom.seats.length <= 6
                         ? "grid-cols-3"
-                        : activeRoom.seats.length >= 16
+                        : activeRoom.seats.length >= 12
                           ? "grid-cols-5"
                           : "grid-cols-4"
                     }`}
@@ -4579,9 +4645,9 @@ export function LivePartyRoomView({
                 </>
               ) : (
                 /* Default: Balanced Poppo Chair Stage (Row 1: 2 + Elevated Host + 3 · Row 2: 4,5,6 · Rows 3–4: 5-col Chairs for 12/16 Seats) */
-                <div className="flex w-full max-w-[380px] flex-col items-center gap-y-2 py-1 sm:max-w-[460px] sm:gap-y-3">
+                <div className="flex w-full max-w-[360px] flex-col items-center gap-y-1.5 py-0.5 min-[390px]:max-w-[400px] min-[390px]:gap-y-2 sm:max-w-[468px] sm:gap-y-3 sm:py-1">
                   {/* Top Row: Seat 2 | Elevated Host Seat | Seat 3 */}
-                  <div className="grid w-full max-w-[320px] grid-cols-3 items-start justify-items-center gap-2 pt-1.5 sm:max-w-[380px]">
+                  <div className="grid w-full max-w-[296px] grid-cols-3 items-start justify-items-center gap-1.5 pt-1 min-[390px]:max-w-[330px] min-[390px]:gap-2 sm:max-w-[390px] sm:pt-1.5">
                     <div className="flex w-full justify-center pt-1.5">
                       {activeRoom.seats[1] && renderCrownSeat(activeRoom.seats[1], false, false)}
                     </div>
@@ -4595,10 +4661,10 @@ export function LivePartyRoomView({
 
                   {/* Second Row: Seats 4, 5, 6 (or 4,5,6,7 when 12 seats) */}
                   <div
-                    className={`grid w-full items-start justify-items-center gap-2 ${
+                    className={`grid w-full items-start justify-items-center gap-1.5 min-[390px]:gap-2 ${
                       activeRoom.seats.length === 12
-                        ? "max-w-[360px] grid-cols-4 sm:max-w-[430px]"
-                        : "max-w-[320px] grid-cols-3 sm:max-w-[380px]"
+                        ? "max-w-[344px] grid-cols-4 min-[390px]:max-w-[374px] sm:max-w-[436px]"
+                        : "max-w-[296px] grid-cols-3 min-[390px]:max-w-[330px] sm:max-w-[390px]"
                     }`}
                   >
                     {(activeRoom.seats.length === 12
@@ -4611,7 +4677,7 @@ export function LivePartyRoomView({
 
                   {/* Third Row (9, 12, or 16 seats) */}
                   {activeRoom.seats.length === 9 && (
-                    <div className="grid w-full max-w-[320px] grid-cols-3 items-start justify-items-center gap-2 sm:max-w-[380px]">
+                    <div className="grid w-full max-w-[296px] grid-cols-3 items-start justify-items-center gap-1.5 min-[390px]:max-w-[330px] min-[390px]:gap-2 sm:max-w-[390px]">
                       {activeRoom.seats.slice(6, 9).map((seat) =>
                         renderCrownSeat(seat, false, false)
                       )}
@@ -4619,7 +4685,7 @@ export function LivePartyRoomView({
                   )}
 
                   {activeRoom.seats.length === 12 && (
-                    <div className="grid w-full grid-cols-5 items-start justify-items-center gap-1 sm:gap-2">
+                    <div className="grid w-full grid-cols-5 items-start justify-items-center gap-0.5 min-[390px]:gap-1 sm:gap-2">
                       {activeRoom.seats.slice(7, 12).map((seat) =>
                         renderCrownSeat(seat, false, true)
                       )}
@@ -4628,12 +4694,12 @@ export function LivePartyRoomView({
 
                   {activeRoom.seats.length >= 16 && (
                     <>
-                      <div className="grid w-full grid-cols-5 items-start justify-items-center gap-1 sm:gap-2">
+                      <div className="grid w-full grid-cols-5 items-start justify-items-center gap-0.5 min-[390px]:gap-1 sm:gap-2">
                         {activeRoom.seats.slice(6, 11).map((seat) =>
                           renderCrownSeat(seat, false, true)
                         )}
                       </div>
-                      <div className="grid w-full grid-cols-5 items-start justify-items-center gap-1 sm:gap-2">
+                      <div className="grid w-full grid-cols-5 items-start justify-items-center gap-0.5 min-[390px]:gap-1 sm:gap-2">
                         {activeRoom.seats.slice(11, 16).map((seat) =>
                           renderCrownSeat(seat, false, true)
                         )}
@@ -5072,6 +5138,28 @@ export function LivePartyRoomView({
                 >
                   <Smile className="h-4 w-4" />
                 </button>
+
+                {/* Quick Seat Invite Trigger for Room Host */}
+                {amIHost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInviteSeatTarget(undefined);
+                      setInviteSearchQuery("");
+                      setShowInviteModal(true);
+                    }}
+                    className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E2B257]/45 bg-[#2B121D]/90 text-[#FDE047] hover:bg-[#3E1828]"
+                    title="Quick Seat Invite"
+                    aria-label="Quick Seat Invite"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    {unseatedViewers.length > 0 && (
+                      <span className="font-mono-tabular absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#FDE047] px-1 text-[9px] font-black text-[#1E0B0E] shadow-sm">
+                        {unseatedViewers.length > 9 ? "9+" : unseatedViewers.length}
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 {/* Room Hub Trigger (Games, Music, Share, Keep Screen On & Host Controls) */}
                 <button
@@ -9197,6 +9285,55 @@ export function LivePartyRoomView({
                 </span>
               </div>
 
+              {/* 1-Tap Quick Seat Invite Strip */}
+              {unseatedViewers.length > 0 && (
+                <div className="border-b border-stone-100 bg-amber-50/60 px-3.5 py-2.5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-amber-950">
+                      <UserPlus className="h-3.5 w-3.5 text-amber-700" />
+                      <span>Quick Invite to Seat #{activeHostSeatMenu.seatIndex + 1}</span>
+                    </span>
+                    <span className="font-mono-tabular text-[10px] font-bold text-amber-700">
+                      {unseatedViewers.length} listening
+                    </span>
+                  </div>
+                  <div className="flex items-stretch gap-2 overflow-x-auto pb-0.5">
+                    {unseatedViewers.slice(0, 12).map((v) => {
+                      const sent = Boolean(recentInvitedMap[v.partyId]);
+                      return (
+                        <button
+                          key={v.partyId}
+                          type="button"
+                          onClick={() => {
+                            const targetIdx = activeHostSeatMenu.seatIndex;
+                            handleInviteUserToSeat(v.partyId, targetIdx);
+                          }}
+                          className={`flex w-[74px] shrink-0 flex-col items-center gap-1 rounded-2xl border p-1.5 transition-all active:scale-95 ${
+                            sent
+                              ? "border-emerald-400 bg-emerald-50 text-emerald-800"
+                              : "border-amber-200/80 bg-white text-stone-900 hover:border-amber-400"
+                          }`}
+                        >
+                          <PartyAvatar dp={v.dp} name={v.name} size="xs" />
+                          <span className="w-full truncate text-center text-[10px] font-bold">
+                            {v.name.split(" ")[0]}
+                          </span>
+                          <span
+                            className={`w-full rounded-lg py-0.5 text-center text-[9px] font-extrabold ${
+                              sent
+                                ? "bg-emerald-600 text-white"
+                                : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white"
+                            }`}
+                          >
+                            {sent ? "Sent ✓" : "Invite"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="divide-y divide-stone-100">
                 <button
                   type="button"
@@ -9204,11 +9341,17 @@ export function LivePartyRoomView({
                     const idx = activeHostSeatMenu.seatIndex;
                     setHostSeatMenuTarget(null);
                     setInviteSeatTarget(idx);
+                    setInviteSearchQuery("");
                     setShowInviteModal(true);
                   }}
-                  className="flex h-13 w-full items-center justify-center text-sm font-bold text-stone-900 hover:bg-stone-50"
+                  className="flex h-13 w-full items-center justify-center gap-1.5 text-sm font-bold text-stone-900 hover:bg-stone-50"
                 >
-                  Invite users to mic
+                  <UserPlus className="h-4 w-4 text-amber-700" />
+                  <span>
+                    {unseatedViewers.length > 0
+                      ? "All Listeners & Share Link"
+                      : "Invite users to mic"}
+                  </span>
                 </button>
 
                 <button
@@ -9639,7 +9782,7 @@ export function LivePartyRoomView({
                     <p className="text-[10px] text-amber-100/75">
                       {allSeatsLocked
                         ? "All seats locked — only Host-invited guests can sit."
-                        : "Lock all 8 seats at once; Host invites still work while locked."}
+                        : "Lock all guest seats at once; Host invites still work while locked."}
                     </p>
                   </div>
                   <button
@@ -9677,7 +9820,7 @@ export function LivePartyRoomView({
                     >
                       Auto
                     </button>
-                    {activeRoom.seats.slice(1, 9).map((s) => {
+                    {activeRoom.seats.slice(1).map((s) => {
                       const occupied = Boolean(s.occupantPartyId);
                       const selected = inviteSeatTarget === s.seatIndex;
                       return (
@@ -9686,13 +9829,13 @@ export function LivePartyRoomView({
                           type="button"
                           disabled={occupied}
                           onClick={() => setInviteSeatTarget(s.seatIndex)}
-                          className={`h-7 rounded-lg px-2 text-[10px] font-extrabold disabled:cursor-not-allowed disabled:opacity-35 ${
+                          className={`font-mono-tabular h-7 rounded-lg px-2 text-[10px] font-extrabold disabled:cursor-not-allowed disabled:opacity-35 ${
                             selected
                               ? "bg-[#FDE047] text-[#1E0B0E]"
                               : "border border-white/15 bg-white/8 text-amber-100 hover:bg-white/15"
                           }`}
                         >
-                          {s.isLocked ? "🔒" : ""}#{s.seatIndex}
+                          {s.isLocked ? "🔒" : ""}#{s.seatIndex + 1}
                         </button>
                       );
                     })}
@@ -9731,52 +9874,91 @@ export function LivePartyRoomView({
 
               {/* Live Room Audience List with 1-Tap Seat Invite */}
               <div className="mt-4">
-                <p className="text-xs font-extrabold text-amber-100">
-                  Audience in Room ({unseatedViewers.length})
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-amber-100">
+                    Audience in Room ({unseatedViewers.length})
+                  </p>
+                  {inviteSeatTarget !== undefined && (
+                    <span className="font-mono-tabular text-[10px] font-extrabold text-[#FDE047]">
+                      Target: Seat #{inviteSeatTarget + 1}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 text-[11px] text-amber-200/70">
                   Tap Invite to send an instant Accept / Reject Crown Seat popup
-                  {inviteSeatTarget ? ` for Seat #${inviteSeatTarget}` : ""}.
+                  {inviteSeatTarget !== undefined ? ` for Seat #${inviteSeatTarget + 1}` : ""}.
                 </p>
+                {unseatedViewers.length > 2 && (
+                  <input
+                    type="text"
+                    value={inviteSearchQuery}
+                    onChange={(e) => setInviteSearchQuery(e.target.value)}
+                    placeholder="Filter listener by name or ID..."
+                    className="mt-2 h-9 w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-amber-100/45 focus:border-[#FDE047] focus:outline-none"
+                  />
+                )}
                 <div className="mt-2.5 space-y-2">
-                  {unseatedViewers.length === 0 ? (
-                    <p className="rounded-xl border border-white/10 bg-white/5 py-6 text-center text-xs text-amber-200/65">
-                      No unseated audience members right now. Share your room link above to bring
-                      guests in!
-                    </p>
-                  ) : (
-                    unseatedViewers.map((v) => (
-                      <div
-                        key={v.partyId}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/6 p-2.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <PartyAvatar dp={v.dp} name={v.name} size="sm" />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <p className="truncate text-xs font-extrabold text-white">
-                                {v.name}
-                              </p>
-                              <PartyLevelBadge level={v.level} size="xs" />
-                            </div>
-                            <p className="font-mono-tabular text-[10px] text-amber-200/75">
-                              {v.partyId} · {getCountryMeta(v.country).flag}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleInviteUserToSeat(v.partyId, inviteSeatTarget)}
-                          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-[#9F1239] to-[#C8923E] px-3 text-xs font-extrabold text-white shadow-sm hover:brightness-110"
+                  {(() => {
+                    const q = inviteSearchQuery.trim().toLowerCase();
+                    const filtered = q
+                      ? unseatedViewers.filter(
+                          (v) =>
+                            v.name.toLowerCase().includes(q) ||
+                            v.partyId.toLowerCase().includes(q)
+                        )
+                      : unseatedViewers;
+                    if (filtered.length === 0) {
+                      return (
+                        <p className="rounded-xl border border-white/10 bg-white/5 py-6 text-center text-xs text-amber-200/65">
+                          {unseatedViewers.length === 0
+                            ? "No unseated audience members right now. Share your room link above to bring guests in!"
+                            : "No matching audience member found."}
+                        </p>
+                      );
+                    }
+                    return filtered.map((v) => {
+                      const sent = Boolean(recentInvitedMap[v.partyId]);
+                      return (
+                        <div
+                          key={v.partyId}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/6 p-2.5"
                         >
-                          <Crown className="h-3.5 w-3.5 text-[#FDE047]" />
-                          <span>
-                            {inviteSeatTarget ? `Invite #${inviteSeatTarget}` : "Invite Seat"}
-                          </span>
-                        </button>
-                      </div>
-                    ))
-                  )}
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <PartyAvatar dp={v.dp} name={v.name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="truncate text-xs font-extrabold text-white">
+                                  {v.name}
+                                </p>
+                                <PartyLevelBadge level={v.level} size="xs" />
+                              </div>
+                              <p className="font-mono-tabular text-[10px] text-amber-200/75">
+                                {v.partyId} · {getCountryMeta(v.country).flag}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleInviteUserToSeat(v.partyId, inviteSeatTarget)}
+                            className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-extrabold shadow-sm transition-all ${
+                              sent
+                                ? "bg-emerald-600 text-white"
+                                : "bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-white hover:brightness-110"
+                            }`}
+                          >
+                            <Crown className="h-3.5 w-3.5 text-[#FDE047]" />
+                            <span>
+                              {sent
+                                ? "Sent ✓"
+                                : inviteSeatTarget !== undefined
+                                  ? `Invite #${inviteSeatTarget + 1}`
+                                  : "Invite Seat"}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             </motion.div>
@@ -9823,7 +10005,7 @@ export function LivePartyRoomView({
                     <PartyLevelBadge level={pendingSeatInvite.fromLevel} size="xs" />
                   </div>
                   <p className="mt-0.5 text-xs text-amber-100/85">
-                    Invited you to <strong className="text-[#FDE047]">Crown Seat #{pendingSeatInvite.seatIndex}</strong>
+                    Invited you to <strong className="text-[#FDE047]">Crown Seat #{pendingSeatInvite.seatIndex + 1}</strong>
                   </p>
                   <p className="truncate text-[11px] text-amber-200/70">
                     Room: {pendingSeatInvite.roomTitle}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   calculatePartyLevel,
   getPartyEntryBadge,
@@ -279,7 +279,7 @@ export function PartyLevelBadge({
 interface PartyAvatarProps {
   dp: string;
   name: string;
-  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  size?: "xs" | "sm" | "md" | "lg" | "xl" | "seat-sm" | "seat-md" | "seat-lg";
   level?: number;
   showFrame?: boolean;
   frameId?: PartyProfileFrameId;
@@ -296,17 +296,24 @@ export function PartyAvatar({
   className = "",
 }: PartyAvatarProps) {
   const [imgError, setImgError] = useState(false);
+  const reactUid = useId().replace(/:/g, "");
 
   const sizeClass =
     size === "xs"
       ? "h-7 w-7 text-[11px]"
       : size === "sm"
         ? "h-9 w-9 text-xs"
-        : size === "md"
-          ? "h-12 w-12 text-sm"
-          : size === "lg"
-            ? "h-16 w-16 text-lg"
-            : "h-20 w-20 text-xl";
+        : size === "seat-sm"
+          ? "h-8 w-8 min-[390px]:h-9 min-[390px]:w-9 sm:h-10 sm:w-10 text-xs"
+          : size === "seat-md"
+            ? "h-10 w-10 min-[390px]:h-11 min-[390px]:w-11 sm:h-12 sm:w-12 text-xs sm:text-sm"
+            : size === "seat-lg"
+              ? "h-12 w-12 min-[390px]:h-[54px] min-[390px]:w-[54px] sm:h-16 sm:w-16 text-base sm:text-lg"
+              : size === "md"
+                ? "h-12 w-12 text-sm"
+                : size === "lg"
+                  ? "h-16 w-16 text-lg"
+                  : "h-20 w-20 text-xl";
 
   const isUrlOrData =
     !imgError &&
@@ -324,12 +331,14 @@ export function PartyAvatar({
     if (isUrlOrData) {
       return (
         <div
-          className={`relative shrink-0 overflow-hidden rounded-full bg-[#23151B] shadow-md ${extraBorderClass} ${sizeClass}`}
+          className={`relative shrink-0 overflow-hidden rounded-full bg-[#23151B] shadow-md ring-1 ring-inset ring-white/20 ${extraBorderClass} ${sizeClass}`}
         >
           <img
+            key={dp}
             src={dp}
             alt={name}
             referrerPolicy="no-referrer"
+            decoding="async"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover"
           />
@@ -340,12 +349,18 @@ export function PartyAvatar({
     if (dp && dp.startsWith("avatar:")) {
       return (
         <div
-          className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full ${extraBorderClass} ${sizeClass}`}
+          className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-inset ring-white/15 ${extraBorderClass} ${sizeClass}`}
         >
           <PlayerDpAvatar
             dp={dp}
             name={name}
-            size={size === "xs" || size === "sm" ? "sm" : size === "xl" || size === "lg" ? "lg" : "md"}
+            size={
+              size === "xs" || size === "sm" || size === "seat-sm"
+                ? "sm"
+                : size === "xl" || size === "lg" || size === "seat-lg"
+                  ? "lg"
+                  : "md"
+            }
           />
         </div>
       );
@@ -372,13 +387,37 @@ export function PartyAvatar({
   const padClass =
     size === "xs"
       ? "p-[3px]"
-      : size === "sm"
-        ? "p-[4px]"
-        : size === "md"
-          ? "p-[5px]"
-          : size === "lg"
-            ? "p-[6px]"
-            : "p-[7px]";
+      : size === "seat-sm"
+        ? "p-[3px] sm:p-[3.5px]"
+        : size === "sm"
+          ? "p-[4px]"
+          : size === "seat-md"
+            ? "p-[3.5px] sm:p-[4.5px]"
+            : size === "md"
+              ? "p-[5px]"
+              : size === "seat-lg"
+                ? "p-[4.5px] sm:p-[5.5px]"
+                : size === "lg"
+                  ? "p-[6px]"
+                  : "p-[7px]";
+
+  const rimPadClass =
+    size === "seat-sm"
+      ? "p-[1.5px] sm:p-[2px]"
+      : size === "seat-md"
+        ? "p-[2px]"
+        : size === "seat-lg"
+          ? "p-[2px] sm:p-[2.5px]"
+          : "p-[2.5px]";
+
+  const wingInsetClass =
+    size === "seat-sm"
+      ? "-inset-[15%] h-[130%] w-[130%]"
+      : size === "seat-md"
+        ? "-inset-[18%] h-[136%] w-[136%]"
+        : size === "seat-lg"
+          ? "-inset-[19%] h-[138%] w-[138%]"
+          : "-inset-[20%] h-[140%] w-[140%]";
 
   const isWingedTier = frame.id !== "bronze-ember";
   const isRoyaltyTier =
@@ -393,7 +432,7 @@ export function PartyAvatar({
     frame.id === "amethyst-nebula" ||
     frame.id === "sovereign-gold" ||
     frame.id === "mythic-diamond";
-  const fuid = `frm-${frame.id}-${size}`;
+  const fuid = `frm-${frame.id}-${size}-${reactUid}`;
 
   return (
     <div
@@ -451,7 +490,7 @@ export function PartyAvatar({
         aria-hidden="true"
         viewBox="0 0 140 140"
         fill="none"
-        className="pointer-events-none absolute -inset-[20%] z-20 h-[140%] w-[140%] overflow-visible drop-shadow-[0_3px_5px_rgba(0,0,0,0.7)]"
+        className={`pointer-events-none absolute z-20 overflow-visible drop-shadow-[0_3px_5px_rgba(0,0,0,0.7)] ${wingInsetClass}`}
       >
         <defs>
           <linearGradient id={`${fuid}-metal`} x1="15" y1="15" x2="125" y2="125" gradientUnits="userSpaceOnUse">
@@ -574,7 +613,7 @@ export function PartyAvatar({
       </svg>
 
       {/* Inner Crisp Dark Rim Separator + Unobstructed Circular DP */}
-      <div className="relative z-10 rounded-full bg-[#160B10] p-[2.5px] shadow-inner">
+      <div className={`relative z-10 rounded-full bg-[#160B10] shadow-inner ${rimPadClass}`}>
         {renderCoreAvatar("border border-white/30")}
       </div>
     </div>
