@@ -792,8 +792,8 @@ export const PARTY_ROOM_THEMES = [
 export const PARTY_ROOM_MAPS = [
   {
     id: "square-grid" as const,
-    name: "Square Seat Grid",
-    subtitle: "Default crisp square boxes (6 / 9 / 12 seats)",
+    name: "Poppo Chair Stage",
+    subtitle: "Royal Chair seats (6 / 9 / 12 / 16 seats)",
   },
   {
     id: "royal-grid" as const,

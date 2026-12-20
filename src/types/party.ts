@@ -16,7 +16,7 @@ export type PartyRoomMap =
   | "heart-stage"
   | "vip-throne";
 
-export type PartyRoomSeatCount = 6 | 9 | 12;
+export type PartyRoomSeatCount = 6 | 9 | 12 | 16;
 
 export type PartyReactionCategory = "romantic" | "love" | "attitude" | "angry";
 

@@ -202,11 +202,19 @@ export function usePartyVoice({
   // Stable string key of remote peer IDs so snapshot chat/reaction updates never re-trigger WebRTC negotiation
   const remotePeerIdsKey = useMemo(() => {
     if (!activeRoom || !myPartyId) return "";
-    return activeRoom.viewers
-      .map((v) => v.partyId)
-      .filter((pid) => pid !== myPartyId)
-      .sort()
-      .join(",");
+    const peerIds = new Set<string>();
+    if (activeRoom.hostPartyId && activeRoom.hostPartyId !== myPartyId) {
+      peerIds.add(activeRoom.hostPartyId);
+    }
+    for (const v of activeRoom.viewers) {
+      if (v.partyId && v.partyId !== myPartyId) peerIds.add(v.partyId);
+    }
+    for (const s of activeRoom.seats) {
+      if (s.occupantPartyId && s.occupantPartyId !== myPartyId) {
+        peerIds.add(s.occupantPartyId);
+      }
+    }
+    return Array.from(peerIds).sort().join(",");
   }, [activeRoom, myPartyId]);
 
   // Monitor browser microphone permission status where supported and persist once granted
@@ -689,9 +697,17 @@ export function usePartyVoice({
       const outgoingTrack = stream.getAudioTracks()[0] || null;
       if (!outgoingTrack) return;
 
-      const targets = room.viewers
-        .map((v) => v.partyId)
-        .filter((pid) => pid !== myPartyId && (!onlyTargetPartyId || pid === onlyTargetPartyId));
+      const peerSet = new Set<string>();
+      if (room.hostPartyId) peerSet.add(room.hostPartyId);
+      for (const v of room.viewers) {
+        if (v.partyId) peerSet.add(v.partyId);
+      }
+      for (const s of room.seats) {
+        if (s.occupantPartyId) peerSet.add(s.occupantPartyId);
+      }
+      const targets = Array.from(peerSet).filter(
+        (pid) => pid !== myPartyId && (!onlyTargetPartyId || pid === onlyTargetPartyId)
+      );
 
       for (const targetId of targets) {
         try {

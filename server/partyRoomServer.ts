@@ -496,7 +496,7 @@ function isRequestHttps(req: Request): boolean {
 
 function sanitizeSeatCount(raw: unknown): PartyRoomSeatCount {
   const num = Number(raw);
-  if (num === 6 || num === 12 || num === 9) return num;
+  if (num === 6 || num === 9 || num === 12 || num === 16) return num;
   return DEFAULT_SEAT_COUNT;
 }
 
@@ -1028,6 +1028,15 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             if (!a.isHost && b.isHost) return 1;
             return a.seatIndex - b.seatIndex;
           });
+    const audienceIds = new Set<string>();
+    for (const pid of room.viewers) {
+      if (pid !== room.hostPartyId) audienceIds.add(pid);
+    }
+    for (const s of room.seats) {
+      if (s.occupantPartyId && s.occupantPartyId !== room.hostPartyId) {
+        audienceIds.add(s.occupantPartyId);
+      }
+    }
     return {
       roomId: room.roomId,
       title: room.title,
@@ -1041,7 +1050,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       theme: room.theme,
       roomMap: room.roomMap,
       seatCount: room.seatCount,
-      viewerCount: Math.max(room.viewers.size, seatedCount),
+      viewerCount: audienceIds.size,
       seatedCount,
       seatedUsers,
       createdAtIso: room.createdAtIso,
@@ -1074,21 +1083,22 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       };
     });
 
-    const viewerIds = new Set<string>(room.viewers);
+    const audienceIds = new Set<string>();
+    for (const pid of room.viewers) {
+      if (pid !== room.hostPartyId) audienceIds.add(pid);
+    }
     for (const s of room.seats) {
-      if (s.occupantPartyId) viewerIds.add(s.occupantPartyId);
+      if (s.occupantPartyId && s.occupantPartyId !== room.hostPartyId) {
+        audienceIds.add(s.occupantPartyId);
+      }
     }
 
     const viewers: PartyPublicUserCard[] = [];
-    for (const pid of viewerIds) {
+    for (const pid of audienceIds) {
       const u = userById.get(pid);
       if (u) viewers.push(buildPublicUserCard(u, viewerUser));
     }
-    viewers.sort((a, b) => {
-      if (a.partyId === room.hostPartyId) return -1;
-      if (b.partyId === room.hostPartyId) return 1;
-      return b.level - a.level;
-    });
+    viewers.sort((a, b) => b.level - a.level);
 
     // Clean expired room mutes on snapshot build
     const activeMutes: Record<string, PartyRoomMuteRecord> = {};
