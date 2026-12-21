@@ -155,6 +155,7 @@ export function usePartyVoice({
 
   const [micActive, setMicActive] = useState(false);
   const [isMicSpeakingLocal, setIsMicSpeakingLocal] = useState(false);
+  const [localVoiceBands, setLocalVoiceBands] = useState<number[]>([0.2, 0.2, 0.2, 0.2, 0.2]);
   const [micError, setMicError] = useState("");
   const [micPermission, setMicPermission] = useState<MicPermissionStatus>(() =>
     readSavedMicGranted() ? "granted" : "prompt"
@@ -542,6 +543,7 @@ export function usePartyVoice({
             if (lastSpeakingRef.current) {
               lastSpeakingRef.current = false;
               setIsMicSpeakingLocal(false);
+              setLocalVoiceBands([0.2, 0.2, 0.2, 0.2, 0.2]);
               sendSignalRef.current({ type: "seat_speaking", speaking: false });
             }
             return;
@@ -572,9 +574,39 @@ export function usePartyVoice({
           }
           const speakingNow = speechDetected || now < hangoverUntilMs;
 
+          if (speakingNow) {
+            const bandRanges: Array<[number, number]> = [
+              [2, 5],
+              [6, 10],
+              [11, 15],
+              [16, 21],
+              [22, 28],
+            ];
+            const nextBands = bandRanges.map(([fromBin, toBin]) => {
+              let bandPeak = 0;
+              let bandSum = 0;
+              let count = 0;
+              const hi = Math.min(dataArr.length - 1, toBin);
+              for (let b = fromBin; b <= hi; b++) {
+                const val = dataArr[b] || 0;
+                bandSum += val;
+                if (val > bandPeak) bandPeak = val;
+                count++;
+              }
+              const avg = count > 0 ? bandSum / count : 0;
+              const energy = avg * 0.65 + bandPeak * 0.35;
+              const normalized = Math.max(0.22, Math.min(1, (energy - noiseFloor * 0.5) / 135));
+              return Number(normalized.toFixed(2));
+            });
+            setLocalVoiceBands(nextBands);
+          }
+
           if (speakingNow !== lastSpeakingRef.current) {
             lastSpeakingRef.current = speakingNow;
             setIsMicSpeakingLocal(speakingNow);
+            if (!speakingNow) {
+              setLocalVoiceBands([0.2, 0.2, 0.2, 0.2, 0.2]);
+            }
             sendSignalRef.current({ type: "seat_speaking", speaking: speakingNow });
           }
         }, 160);
@@ -1605,6 +1637,7 @@ export function usePartyVoice({
   return {
     micActive,
     isMicSpeakingLocal,
+    localVoiceBands,
     micError,
     micPermission,
     speakerMutedAll,

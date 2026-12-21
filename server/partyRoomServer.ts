@@ -461,8 +461,11 @@ function sanitizePartyDp(rawDp: unknown, fallback = "avatar:champagne-crown"): s
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(dp) && dp.length <= 220000) {
     return dp;
   }
-  // Allow verified Google profile avatars cleanly
-  if (/^https:\/\/[a-z0-9.-]*googleusercontent\.com\/.+/i.test(dp) && dp.length <= 512) {
+  // Allow verified Google & Firebase profile avatars cleanly
+  if (
+    /^https:\/\/([a-z0-9.-]*googleusercontent\.com|firebasestorage\.googleapis\.com)\/.+/i.test(dp) &&
+    dp.length <= 512
+  ) {
     return dp;
   }
   return fallback;
@@ -2008,16 +2011,22 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     saveDatabase(db);
     schedulePartySheetPush(false);
 
-    // Refresh any room this user is currently inside
+    // Refresh any room this user is currently inside AND update lobby room cards + user sockets immediately
     const currentRoom = findLiveRoomOfUser(user.partyId);
     if (currentRoom) {
       broadcastRoomSnapshot(currentRoom);
     }
+    broadcastRoomsUpdated(db);
+    const enriched = enrichProfileForClient(db, user);
+    sendToPartyUser(user.partyId, {
+      type: "profile_updated",
+      profile: enriched,
+    });
 
     res.json({
       success: true,
-      profile: enrichProfileForClient(db, user),
-      message: "Profile saved! (Country can only be updated by Admin.)",
+      profile: enriched,
+      message: "Profile saved successfully!",
     });
   });
 

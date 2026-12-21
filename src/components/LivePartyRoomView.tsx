@@ -557,6 +557,10 @@ export function LivePartyRoomView({
   const [wsConnected, setWsConnected] = useState(false);
   const [chatInput, setChatInput] = useState("");
   const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const keyboardChatInputRef = useRef<HTMLInputElement | null>(null);
+  const [isRoomChatFocused, setIsRoomChatFocused] = useState(false);
+  const [lockedRoomHeightPx, setLockedRoomHeightPx] = useState<number | null>(null);
+  const [keyboardInsetPx, setKeyboardInsetPx] = useState(0);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const [stageReactionBursts, setStageReactionBursts] = useState<PartyStageReactionBurst[]>([]);
   const [seatReactions, setSeatReactions] = useState<Record<number, SeatReactionBurst>>({});
@@ -565,6 +569,7 @@ export function LivePartyRoomView({
   const [equippingBaggage, setEquippingBaggage] = useState(false);
   const [showShareReminder, setShowShareReminder] = useState(false);
   const [entryBanner, setEntryBanner] = useState<PartyChatMessage | null>(null);
+  const entryBannerTimerRef = useRef<number | null>(null);
   const [showRoomMenu, setShowRoomMenu] = useState(false);
   const [showRoomHubSheet, setShowRoomHubSheet] = useState(false);
   const [showReactionsPopover, setShowReactionsPopover] = useState(false);
@@ -647,6 +652,7 @@ export function LivePartyRoomView({
   const [editCountry, setEditCountry] = useState("India");
   const [editDp, setEditDp] = useState<string>(SLOT_PRESET_AVATARS[0].id);
   const [editBio, setEditBio] = useState("");
+  const [profileSaveError, setProfileSaveError] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingDp, setUploadingDp] = useState(false);
 
@@ -695,6 +701,7 @@ export function LivePartyRoomView({
   const {
     micActive,
     isMicSpeakingLocal,
+    localVoiceBands,
     micError,
     micPermission,
     speakerMutedAll,
@@ -1375,6 +1382,15 @@ export function LivePartyRoomView({
           return;
         }
 
+        if (type === "profile_updated") {
+          const updated = msg.profile as PartyUserProfile | undefined;
+          if (updated) {
+            setProfile(updated);
+            syncProfileForm(updated);
+          }
+          return;
+        }
+
         if (type === "chat_message") {
           const chatMsg = msg.message as PartyChatMessage;
           if (!chatMsg) return;
@@ -1387,14 +1403,15 @@ export function LivePartyRoomView({
             };
           });
           if (chatMsg.type === "entry") {
-            const entrySpec = getPartyEntryBadge(chatMsg.senderLevel, chatMsg.entryBadgeId);
+            if (entryBannerTimerRef.current !== null) {
+              window.clearTimeout(entryBannerTimerRef.current);
+              entryBannerTimerRef.current = null;
+            }
             setEntryBanner(chatMsg);
-            window.setTimeout(
-              () => {
-                setEntryBanner((curr) => (curr?.id === chatMsg.id ? null : curr));
-              },
-              entrySpec.grandEntrance ? 4200 : 3000
-            );
+            entryBannerTimerRef.current = window.setTimeout(() => {
+              setEntryBanner((curr) => (curr?.id === chatMsg.id ? null : curr));
+              entryBannerTimerRef.current = null;
+            }, 4000);
           }
           return;
         }
@@ -1949,6 +1966,62 @@ export function LivePartyRoomView({
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeRoom?.messages.length]);
 
+  // Lock full viewport height inside live room so mobile soft keyboard never pushes the bottom dock over seats
+  useEffect(() => {
+    if (!activeRoom?.roomId || typeof window === "undefined") {
+      setLockedRoomHeightPx(null);
+      setKeyboardInsetPx(0);
+      setIsRoomChatFocused(false);
+      return;
+    }
+
+    let baseHeight = Math.max(window.innerHeight, window.visualViewport?.height || 0);
+    setLockedRoomHeightPx(baseHeight);
+
+    const updateViewportMetrics = () => {
+      const vv = window.visualViewport;
+      const vvHeight = vv ? vv.height : window.innerHeight;
+      const vvOffsetTop = vv ? vv.offsetTop : 0;
+
+      // Refresh baseline height only when viewport grows (rotation or keyboard close)
+      if (vvHeight >= baseHeight - 24) {
+        baseHeight = Math.max(window.innerHeight, vvHeight);
+        setLockedRoomHeightPx(baseHeight);
+        setKeyboardInsetPx(0);
+        return;
+      }
+
+      const inset = Math.max(0, Math.round(baseHeight - vvHeight - vvOffsetTop));
+      setKeyboardInsetPx(inset > 70 ? inset : 0);
+    };
+
+    const handleOrientationReset = () => {
+      window.setTimeout(() => {
+        baseHeight = Math.max(window.innerHeight, window.visualViewport?.height || 0);
+        setLockedRoomHeightPx(baseHeight);
+        setKeyboardInsetPx(0);
+      }, 180);
+    };
+
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", updateViewportMetrics);
+    vv?.addEventListener("scroll", updateViewportMetrics);
+    window.addEventListener("orientationchange", handleOrientationReset);
+    return () => {
+      vv?.removeEventListener("resize", updateViewportMetrics);
+      vv?.removeEventListener("scroll", updateViewportMetrics);
+      window.removeEventListener("orientationchange", handleOrientationReset);
+    };
+  }, [activeRoom?.roomId]);
+
+  // Always sync latest profile values whenever Profile Edit modal opens
+  useEffect(() => {
+    if (showProfileModal && profile) {
+      syncProfileForm(profile);
+      setProfileSaveError("");
+    }
+  }, [showProfileModal, profile, syncProfileForm]);
+
   // Live elapsed timer tick (1s) ONLY while inside an active room
   useEffect(() => {
     if (!activeRoom) return;
@@ -2273,34 +2346,134 @@ export function LivePartyRoomView({
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
-    if (editName.trim().length < 2) {
-      onToast("Please enter your Display Name (min 2 characters).");
+    setProfileSaveError("");
+
+    const cleanName = editName.trim().replace(/\s+/g, " ").slice(0, 42);
+    const cleanBio = editBio.trim().slice(0, 140);
+    const cleanDob = editDob.trim();
+
+    if (cleanName.length < 2) {
+      const msg = "Please enter your Display Name (minimum 2 characters).";
+      setProfileSaveError(msg);
+      onToast(msg);
       return;
     }
-    if (!editDob) {
-      onToast("Please select your Date of Birth so your age shows on profile.");
+    if (!profile.profileCompleted && !cleanDob) {
+      const msg = "Please select your Date of Birth so your age appears on profile.";
+      setProfileSaveError(msg);
+      onToast(msg);
       return;
     }
+    if (cleanDob && calculateAgeFromDob(cleanDob) === null) {
+      const msg = "Please enter a valid Date of Birth (minimum age 13 years).";
+      setProfileSaveError(msg);
+      onToast(msg);
+      return;
+    }
+
     setSavingProfile(true);
     try {
       const res = await updatePartyProfile(
         {
-          name: editName.trim(),
+          name: cleanName,
           gender: editGender,
-          dob: editDob,
+          dob: cleanDob || profile.dob || "",
           country: !profile.profileCompleted ? editCountry : undefined,
-          dp: editDp,
-          bio: editBio.trim(),
+          dp: editDp || profile.dp,
+          bio: cleanBio,
         },
         tokenRef.current || undefined
       );
-      setProfile(res.profile);
-      syncProfileForm(res.profile);
-      void syncPartyUserToFirestore(res.profile).catch(() => {});
+      const saved = res.profile;
+      const savedAge = saved.dob ? calculateAgeFromDob(saved.dob) : null;
+      setProfile(saved);
+      syncProfileForm(saved);
+
+      // Update local public card & live room snapshots immediately so changes show instantaneously everywhere
+      const meIdLower = saved.partyId.toLowerCase();
+      setInspectedUser((prev) =>
+        prev && prev.partyId.toLowerCase() === meIdLower
+          ? {
+              ...prev,
+              name: saved.name,
+              dp: saved.dp,
+              bio: saved.bio,
+              gender: saved.gender,
+              dob: saved.dob,
+              age: savedAge ?? prev.age,
+              level: saved.level,
+            }
+          : prev
+      );
+      setFullProfileUser((prev) =>
+        prev && prev.partyId.toLowerCase() === meIdLower
+          ? {
+              ...prev,
+              name: saved.name,
+              dp: saved.dp,
+              bio: saved.bio,
+              gender: saved.gender,
+              dob: saved.dob,
+              age: savedAge ?? prev.age,
+              level: saved.level,
+            }
+          : prev
+      );
+      setActiveRoom((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          hostName: prev.hostPartyId.toLowerCase() === meIdLower ? saved.name : prev.hostName,
+          hostDp: prev.hostPartyId.toLowerCase() === meIdLower ? saved.dp : prev.hostDp,
+          seats: prev.seats.map((s) =>
+            s.occupant && s.occupant.partyId.toLowerCase() === meIdLower
+              ? {
+                  ...s,
+                  occupant: {
+                    ...s.occupant,
+                    name: saved.name,
+                    dp: saved.dp,
+                    bio: saved.bio,
+                    gender: saved.gender,
+                    dob: saved.dob,
+                    age: savedAge ?? s.occupant.age,
+                  },
+                }
+              : s
+          ),
+          viewers: prev.viewers.map((v) =>
+            v.partyId.toLowerCase() === meIdLower
+              ? {
+                  ...v,
+                  name: saved.name,
+                  dp: saved.dp,
+                  bio: saved.bio,
+                  gender: saved.gender,
+                  dob: saved.dob,
+                  age: savedAge ?? v.age,
+                }
+              : v
+          ),
+        };
+      });
+      setRooms((prev) =>
+        prev.map((r) => ({
+          ...r,
+          hostName: r.hostPartyId.toLowerCase() === meIdLower ? saved.name : r.hostName,
+          hostDp: r.hostPartyId.toLowerCase() === meIdLower ? saved.dp : r.hostDp,
+          seatedUsers: (r.seatedUsers || []).map((u) =>
+            u.partyId.toLowerCase() === meIdLower ? { ...u, name: saved.name, dp: saved.dp } : u
+          ),
+        }))
+      );
+
+      void syncPartyUserToFirestore(saved).catch(() => {});
       setShowProfileModal(false);
-      onToast(res.message);
+      onToast(res.message || "Profile saved!");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not save profile");
+      const msg = err instanceof Error ? err.message : "Could not save profile";
+      setProfileSaveError(msg);
+      onToast(msg);
     } finally {
       setSavingProfile(false);
     }
@@ -2725,6 +2898,9 @@ export function LivePartyRoomView({
     unlockRoomAudio();
     sendWsMessage({ type: "chat_send", roomId: activeRoom.roomId, text });
     setChatInput("");
+    setIsRoomChatFocused(false);
+    chatInputRef.current?.blur();
+    keyboardChatInputRef.current?.blur();
   };
 
   const handleInspectUser = async (
@@ -3820,6 +3996,34 @@ export function LivePartyRoomView({
               </span>
             )}
 
+            {/* Live 5-Band Audio Frequency Equalizer Visualizer Beside Speaking Seat */}
+            {isVoiceActive && occ && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 -right-5 z-25 flex h-5 -translate-y-1/2 items-end gap-[1.5px] rounded-full border border-emerald-400/55 bg-black/75 px-1 py-0.5 shadow-[0_0_12px_rgba(52,211,153,0.65)] backdrop-blur-xs sm:-right-6 sm:h-5.5"
+              >
+                {isMe ? (
+                  localVoiceBands.slice(0, 5).map((band, bandIdx) => (
+                    <span
+                      key={bandIdx}
+                      className="w-[2px] rounded-full bg-gradient-to-t from-emerald-400 via-teal-300 to-[#FEF08A] transition-[height] duration-100"
+                      style={{
+                        height: `${Math.round(24 + Math.max(0.15, Math.min(1, band)) * 76)}%`,
+                      }}
+                    />
+                  ))
+                ) : (
+                  <>
+                    <span className="tp-eq-bar-1 h-full w-[2px] rounded-full bg-gradient-to-t from-emerald-400 to-[#FEF08A]" />
+                    <span className="tp-eq-bar-2 h-full w-[2px] rounded-full bg-gradient-to-t from-emerald-400 to-[#FEF08A]" />
+                    <span className="tp-eq-bar-3 h-full w-[2px] rounded-full bg-gradient-to-t from-emerald-300 to-white" />
+                    <span className="tp-eq-bar-4 h-full w-[2px] rounded-full bg-gradient-to-t from-emerald-400 to-[#FEF08A]" />
+                    <span className="tp-eq-bar-5 h-full w-[2px] rounded-full bg-gradient-to-t from-emerald-400 to-[#FEF08A]" />
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Mic Status Dot — bottom-right corner on DP (matches Poppo Live) */}
             {occ && (
               <span
@@ -3896,14 +4100,21 @@ export function LivePartyRoomView({
   };
 
   return (
-    <div className="fixed inset-0 z-[120] flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#12070C] text-[#FFFDF8]">
+    <div
+      style={
+        activeRoom && lockedRoomHeightPx
+          ? { height: `${lockedRoomHeightPx}px` }
+          : undefined
+      }
+      className="fixed inset-x-0 top-0 z-[120] flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#12070C] text-[#FFFDF8]"
+    >
       {/* ================================================================= */}
       {/* FULL-SCREEN PRO AUDIO PARTY ROOM STAGE (WHEN INSIDE A ROOM)       */}
       {/* ================================================================= */}
       {activeRoom && profile ? (
         <div
           onClick={unlockRoomAudio}
-          className="relative flex h-[100dvh] w-screen flex-col overflow-hidden"
+          className="relative flex h-full w-screen flex-col overflow-hidden"
         >
           {/* Bespoke Royal Palace Full-Bleed Theme Background */}
           <img
@@ -4322,7 +4533,7 @@ export function LivePartyRoomView({
               />
               <PartyReactionMatchOverlay matchEvent={reactionMatchEvent} />
 
-              {/* Level-Tiered Luxury Vehicle & Glowing Dome Room Entrance */}
+              {/* Full-Room VIP Realistic Vehicle Entry Showcase (DP + Level + Name shown cleanly once) */}
               <AnimatePresence>
                 {!isSplitView &&
                   entryBanner &&
@@ -4334,32 +4545,49 @@ export function LivePartyRoomView({
                     return (
                       <motion.div
                         key={entryBanner.id}
-                        initial={{ opacity: 0, x: -48, scale: 0.9 }}
+                        initial={{ opacity: 0, x: -72, scale: 0.94 }}
                         animate={{ opacity: 1, x: 0, scale: 1 }}
-                        exit={{ opacity: 0, x: 48, scale: 0.92 }}
-                        transition={{ type: "spring", stiffness: 260, damping: 22 }}
-                        className={`relative mb-2 flex w-full max-w-md items-center gap-3 overflow-hidden rounded-2xl border-2 bg-gradient-to-r px-3.5 py-2 text-xs text-[#FFFDF7] backdrop-blur-md ${badge.bannerGradient} ${badge.borderClass} ${badge.glowClass}`}
+                        exit={{ opacity: 0, x: 72, scale: 0.96 }}
+                        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                        className={`pointer-events-none fixed inset-x-0 top-[14%] z-40 mx-auto w-[96vw] max-w-4xl px-2 sm:top-[11%] sm:px-6`}
                       >
                         <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_50%,rgba(255,255,255,0.2),transparent_55%)]"
-                        />
-                        <PartyEntryVehicleArtwork
-                          level={entryBanner.senderLevel}
-                          entryBadgeId={entryBanner.entryBadgeId}
-                          size="sm"
-                          className="relative z-10"
-                        />
-                        <div className="relative z-10 min-w-0 flex-1 leading-tight">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <PartyLevelBadge level={entryBanner.senderLevel} size="xs" />
-                            <p className="truncate text-xs font-black text-white">
-                              {entryBanner.senderName}
-                            </p>
+                          className={`relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl border-2 bg-gradient-to-r px-3.5 py-2.5 text-[#FFFDF7] shadow-[0_18px_50px_rgba(0,0,0,0.8)] backdrop-blur-xl sm:gap-5 sm:px-5 sm:py-3 ${badge.bannerGradient} ${badge.borderClass} ${badge.glowClass}`}
+                        >
+                          {/* Full-Room Sweeping Spotlight */}
+                          <div
+                            aria-hidden="true"
+                            className="tp-entry-sweep pointer-events-none absolute inset-y-0 left-0 w-2/5 bg-gradient-to-r from-transparent via-white/25 to-transparent"
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_75%_50%,rgba(255,244,210,0.16),transparent_62%)]"
+                          />
+
+                          {/* Left: DP + Level + Name (Only, 1 time!) */}
+                          <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+                            <PartyAvatar
+                              dp={entryBanner.senderDp}
+                              name={entryBanner.senderName}
+                              level={entryBanner.senderLevel}
+                              showFrame
+                              size="md"
+                            />
+                            <div className="min-w-0">
+                              <PartyLevelBadge level={entryBanner.senderLevel} size="sm" />
+                              <p className="mt-1 truncate text-sm font-black tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] sm:text-base">
+                                {entryBanner.senderName}
+                              </p>
+                            </div>
                           </div>
-                          <p className={`mt-0.5 truncate text-[10px] font-extrabold ${badge.textClass}`}>
-                            {badge.icon} {badge.vehicleName} · {badge.domeLabel}
-                          </p>
+
+                          {/* Right: Realistic Studio Luxury Vehicle */}
+                          <PartyEntryVehicleArtwork
+                            level={entryBanner.senderLevel}
+                            entryBadgeId={entryBanner.entryBadgeId}
+                            size="stage"
+                            className="relative z-10"
+                          />
                         </div>
                       </motion.div>
                     );
@@ -4809,6 +5037,23 @@ export function LivePartyRoomView({
                         )}
                         {m.type === "system" ? (
                           <p className="font-semibold">{m.text}</p>
+                        ) : m.type === "entry" ? (
+                          <div className="relative z-10 flex items-center gap-2">
+                            <PartyAvatar
+                              dp={m.senderDp}
+                              name={m.senderName}
+                              level={m.senderLevel}
+                              size="xs"
+                            />
+                            <PartyLevelBadge level={m.senderLevel} size="xs" />
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectUser(m.senderPartyId)}
+                              className="truncate font-extrabold text-[#FEF08A] hover:underline"
+                            >
+                              {m.senderName}
+                            </button>
+                          </div>
                         ) : (
                           <div className="relative z-10 flex flex-wrap items-center gap-1.5">
                             <PartyLevelBadge level={m.senderLevel} size="xs" />
@@ -4845,13 +5090,6 @@ export function LivePartyRoomView({
                               >
                                 <ShieldCheck className="h-2.5 w-2.5 text-cyan-200" />
                                 <span>ADMIN</span>
-                              </span>
-                            )}
-                            {entryBadge && (
-                              <span
-                                className={`rounded-md bg-black/35 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide ${entryBadge.textClass}`}
-                              >
-                                {entryBadge.icon} {entryBadge.vehicleName}
                               </span>
                             )}
                             {m.type === "chat" && (
@@ -5013,6 +5251,58 @@ export function LivePartyRoomView({
             })()}
           </AnimatePresence>
 
+          {/* FLOATING KEYBOARD-DOCKED COMMENT BAR ON MOBILE (prevents bottom emoji/4-dot/mic/speaker dock from jumping over stage) */}
+          {!isSplitView && isRoomChatFocused && keyboardInsetPx > 70 && (
+            <div
+              style={{ bottom: `${keyboardInsetPx}px` }}
+              className="fixed inset-x-0 z-50 border-t border-[#E2B257]/45 bg-[#190911]/95 px-2.5 py-2 shadow-[0_-8px_24px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:hidden"
+            >
+              <form onSubmit={handleSendChat} className="mx-auto flex max-w-2xl items-center gap-2">
+                <input
+                  ref={keyboardChatInputRef}
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onFocus={() => setIsRoomChatFocused(true)}
+                  onBlur={() => {
+                    window.setTimeout(() => {
+                      if (
+                        document.activeElement !== chatInputRef.current &&
+                        document.activeElement !== keyboardChatInputRef.current
+                      ) {
+                        setIsRoomChatFocused(false);
+                      }
+                    }, 120);
+                  }}
+                  maxLength={260}
+                  placeholder="Write a comment..."
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-[#E2B257]/45 bg-black/50 px-3 text-sm text-white placeholder:text-white/55 focus:border-[#FDE047] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatInput.trim()}
+                  className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-[#9F1239] to-[#C8923E] px-3.5 text-xs font-extrabold text-white shadow-md disabled:opacity-45"
+                  aria-label="Send message"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Send</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRoomChatFocused(false);
+                    chatInputRef.current?.blur();
+                    keyboardChatInputRef.current?.blur();
+                  }}
+                  aria-label="Close keyboard"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white/80"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </form>
+            </div>
+          )}
+
           {/* CLEAN PRO-LIVE BOTTOM DOCK: Always-Visible Comment Bar + Mic/Sit + Speaker + Reactions + Room Hub */}
           {!isSplitView && (
             <footer className="relative z-30 shrink-0 border-t border-[#E2B257]/25 bg-black/80 px-2.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-lg sm:px-4">
@@ -5024,6 +5314,17 @@ export function LivePartyRoomView({
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
+                    onFocus={() => setIsRoomChatFocused(true)}
+                    onBlur={() => {
+                      window.setTimeout(() => {
+                        if (
+                          document.activeElement !== chatInputRef.current &&
+                          document.activeElement !== keyboardChatInputRef.current
+                        ) {
+                          setIsRoomChatFocused(false);
+                        }
+                      }, 120);
+                    }}
                     maxLength={260}
                     placeholder="Say hi..."
                     className="h-10 min-w-0 flex-1 rounded-xl border border-white/20 bg-white/10 px-3 text-sm text-white placeholder:text-white/55 focus:border-[#E2B257] focus:outline-none"
@@ -7682,10 +7983,13 @@ export function LivePartyRoomView({
                     </label>
                     <input
                       type="text"
-                      required
                       maxLength={42}
                       value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
+                      onChange={(e) => {
+                        setEditName(e.target.value);
+                        if (profileSaveError) setProfileSaveError("");
+                      }}
+                      placeholder="Enter your display name"
                       className="h-11 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white focus:border-[#E2B257] focus:outline-none"
                     />
                   </div>
@@ -7717,9 +8021,11 @@ export function LivePartyRoomView({
                       </label>
                       <input
                         type="date"
-                        required
                         value={editDob}
-                        onChange={(e) => setEditDob(e.target.value)}
+                        onChange={(e) => {
+                          setEditDob(e.target.value);
+                          if (profileSaveError) setProfileSaveError("");
+                        }}
                         className="h-11 w-full rounded-xl border border-white/15 bg-[#12070C] px-3 text-sm text-white focus:border-[#E2B257] focus:outline-none"
                       />
                     </div>
@@ -7752,23 +8058,35 @@ export function LivePartyRoomView({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-amber-100/85">
-                      Short Bio
+                    <label className="mb-1 flex items-center justify-between text-xs font-bold text-amber-100/85">
+                      <span>Short Bio</span>
+                      <span className="font-mono-tabular text-[10px] text-white/50">
+                        {editBio.length}/140
+                      </span>
                     </label>
                     <textarea
                       rows={3}
                       maxLength={140}
                       value={editBio}
-                      onChange={(e) => setEditBio(e.target.value)}
+                      onChange={(e) => {
+                        setEditBio(e.target.value);
+                        if (profileSaveError) setProfileSaveError("");
+                      }}
                       placeholder="Tell party guests about yourself..."
                       className="w-full rounded-xl border border-white/15 bg-black/40 p-3 text-sm text-white placeholder:text-white/40 focus:border-[#E2B257] focus:outline-none"
                     />
                   </div>
                 </div>
 
+                {profileSaveError && (
+                  <div className="rounded-xl border border-rose-400/50 bg-rose-950/75 px-3.5 py-2.5 text-xs font-bold text-rose-200">
+                    {profileSaveError}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={savingProfile}
+                  disabled={savingProfile || uploadingDp}
                   className="h-12 w-full rounded-xl bg-gradient-to-r from-[#9F1239] to-[#C8923E] text-sm font-extrabold text-white shadow-lg hover:brightness-110 disabled:opacity-60"
                 >
                   {savingProfile ? "Saving Profile..." : "Save Party Profile"}

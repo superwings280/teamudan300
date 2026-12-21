@@ -239,6 +239,9 @@ export function PartyLevelRulesModal({
                         Chat Bubble:{" "}
                         <span className="font-bold text-white">{row.chatBubble.name}</span>
                       </p>
+                      <p className="mt-0.5 text-[10px] font-semibold text-emerald-200/80">
+                        {row.maintenanceNote}
+                      </p>
                     </div>
                   </div>
                 );

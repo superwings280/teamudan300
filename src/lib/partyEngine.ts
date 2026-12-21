@@ -1043,7 +1043,7 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     minLevel: 1,
     rangeLabel: "Lv.1–4",
     name: "Royal Bronze Garland",
-    subtitle: "Chiseled bronze laurel wreath & twin amber gems",
+    subtitle: "Chiseled bronze laurel wreath & twin amber embers",
     primaryHex: "#D97706",
     secondaryHex: "#FDE68A",
     accentHex: "#92400E",
@@ -1054,12 +1054,12 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     id: "silver-wing",
     minLevel: 5,
     rangeLabel: "Lv.5–9",
-    name: "Silver Winged Crest",
-    subtitle: "Sculpted falcon wings & platinum tiara jewel",
+    name: "Silver Falcon Wings",
+    subtitle: "Sculpted falcon wing blades & platinum tiara jewel",
     primaryHex: "#CBD5E1",
     secondaryHex: "#FFFFFF",
     accentHex: "#64748B",
-    glowRgba: "rgba(203,213,225,0.58)",
+    glowRgba: "rgba(203,213,225,0.62)",
     ringGradient: "conic-gradient(from 0deg, #334155, #E2E8F0, #FFFFFF, #94A3B8, #334155)",
   },
   {
@@ -1067,23 +1067,23 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     minLevel: 10,
     rangeLabel: "Lv.10–19",
     name: "Emerald Lotus Diadem",
-    subtitle: "Gilded jade lotus petals, emerald crown & gold filigree",
+    subtitle: "Dual jade lotus petals, golden filigree & emerald crown",
     primaryHex: "#10B981",
     secondaryHex: "#A7F3D0",
     accentHex: "#FDE047",
-    glowRgba: "rgba(16,185,129,0.62)",
+    glowRgba: "rgba(16,185,129,0.68)",
     ringGradient: "conic-gradient(from 0deg, #064E3B, #10B981, #FDE047, #34D399, #064E3B)",
   },
   {
     id: "sapphire-crown",
     minLevel: 20,
     rangeLabel: "Lv.20–29",
-    name: "Sapphire Sovereign Halo",
-    subtitle: "Winged royal sapphire bezel & 3-spire golden crown",
+    name: "Sapphire Sovereign Crown",
+    subtitle: "Swept royal sapphire wings, star runes & 3-spire gold crown",
     primaryHex: "#3B82F6",
     secondaryHex: "#93C5FD",
     accentHex: "#FCD34D",
-    glowRgba: "rgba(59,130,246,0.7)",
+    glowRgba: "rgba(59,130,246,0.74)",
     ringGradient: "conic-gradient(from 0deg, #1E3A8A, #38BDF8, #FEF08A, #2563EB, #1E3A8A)",
   },
   {
@@ -1091,11 +1091,11 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     minLevel: 30,
     rangeLabel: "Lv.30–39",
     name: "Ruby Phoenix Majesty",
-    subtitle: "Sweeping golden phoenix wings & crimson crown crest",
+    subtitle: "Blazing layered phoenix fire wings & crimson-gold crest",
     primaryHex: "#F43F5E",
     secondaryHex: "#FDA4AF",
     accentHex: "#F59E0B",
-    glowRgba: "rgba(244,63,94,0.74)",
+    glowRgba: "rgba(244,63,94,0.8)",
     ringGradient: "conic-gradient(from 0deg, #881337, #FB7185, #FDE047, #EA580C, #881337)",
   },
   {
@@ -1103,23 +1103,23 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     minLevel: 40,
     rangeLabel: "Lv.40–49",
     name: "Amethyst Imperial Crown",
-    subtitle: "Baroque royal purple plumes, twin wings & gem crown",
+    subtitle: "Twin counter-rotating starlight rings & imperial baroque plumes",
     primaryHex: "#A855F7",
     secondaryHex: "#F0ABFC",
     accentHex: "#FACC15",
-    glowRgba: "rgba(168,85,247,0.8)",
+    glowRgba: "rgba(168,85,247,0.84)",
     ringGradient: "conic-gradient(from 0deg, #3B0764, #C084FC, #F472B6, #FDE047, #3B0764)",
   },
   {
     id: "sovereign-gold",
     minLevel: 50,
     rangeLabel: "Lv.50–74",
-    name: "Sovereign Maharaja Aureole",
-    subtitle: "24K sculpted sunburst wings & imperial 5-jewel crown",
+    name: "Sovereign 24K Sunburst",
+    subtitle: "Radiant 24K sunburst wings, orbiting gems & 5-jewel emperor crown",
     primaryHex: "#EAB308",
     secondaryHex: "#FEF08A",
     accentHex: "#F97316",
-    glowRgba: "rgba(234,179,8,0.88)",
+    glowRgba: "rgba(234,179,8,0.92)",
     ringGradient: "conic-gradient(from 0deg, #713F12, #FACC15, #FFFFFF, #F59E0B, #B45309, #713F12)",
   },
   {
@@ -1127,11 +1127,11 @@ export const PARTY_PROFILE_FRAMES: PartyProfileFrameSpec[] = [
     minLevel: 75,
     rangeLabel: "Lv.75+",
     name: "Mythic Crystal Celestial",
-    subtitle: "Prism diamond wings, orbital stars & imperial crystal tiara",
+    subtitle: "Multi-prism diamond wings, dual orbital crystal rings & floating diadem",
     primaryHex: "#38BDF8",
     secondaryHex: "#E0F2FE",
     accentHex: "#FDE047",
-    glowRgba: "rgba(56,189,248,0.94)",
+    glowRgba: "rgba(56,189,248,0.96)",
     ringGradient:
       "conic-gradient(from 0deg, #0284C7, #67E8F9, #FDE047, #E879F9, #FFFFFF, #38BDF8, #0284C7)",
   },
@@ -1165,6 +1165,7 @@ export interface PartyLevelRuleRow {
   profileFrame: PartyProfileFrameSpec;
   chatBubble: PartyChatBubbleSpec;
   unlockNote: string;
+  maintenanceNote: string;
 }
 
 export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
@@ -1178,13 +1179,24 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
 
   const unlocks: string[] = [];
   if (lv === 1) {
-    unlocks.push("Bronze Crest", "Royal Bronze Frame", "Bronze Spark Entry", "Bronze Chat Bubble");
+    unlocks.push("Bronze Crest", "Royal Bronze Frame", "Superbike Entry", "Bronze Chat Bubble");
   } else {
     if (profileFrame.minLevel === lv) unlocks.push(`Frame: ${profileFrame.name}`);
-    if (entryBadge.minLevel === lv) unlocks.push(`Vehicle & Dome: ${entryBadge.vehicleName}`);
+    if (entryBadge.minLevel === lv) unlocks.push(`Vehicle: ${entryBadge.vehicleName}`);
     if (chatBubble.minLevel === lv) unlocks.push(`Bubble: ${chatBubble.name}`);
     if ([5, 10, 20, 35, 50, 75].includes(lv)) unlocks.push(`3D Crest: ${levelMeta.badgeTitle}`);
   }
+  const maintenanceNote =
+    lv >= 75
+      ? "Mythic Crown Tier · Full-room Celestial spotlight + top rank prestige"
+      : lv >= 50
+        ? "Emperor Tier · Priority Grand Entrance & 24K animated aura"
+        : lv >= 30
+          ? "VIP Flyer Tier · Sweeping room spotlight & Phoenix/Carriage showcase"
+          : lv >= 10
+            ? "Royal Elite · Daily 180 min XP + Share bonus unlocks high-tier frames"
+            : "Starter Rank · Stay active on seats & share daily to unlock next frame";
+
   return {
     level: lv,
     xpRequired,
@@ -1194,6 +1206,7 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
     profileFrame,
     chatBubble,
     unlockNote: unlocks.length > 0 ? unlocks.join(" • ") : `Level ${lv} Rank Upgrade`,
+    maintenanceNote,
   };
 }
 

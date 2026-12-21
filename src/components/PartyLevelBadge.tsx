@@ -4,9 +4,29 @@ import {
   getPartyEntryBadge,
   getPartyProfileFrame,
   getXpThresholdForLevel,
+  type PartyEntryVehicleType,
   type PartyProfileFrameId,
 } from "../lib/partyEngine";
 import { PlayerDpAvatar } from "./SlotArtwork";
+import entrySuperbikeImg from "../assets/images/entry_superbike_studio_1797777747151.jpg";
+import entryGtSupercarImg from "../assets/images/entry_gt_supercar_1797777751415.jpg";
+import entrySpeedboatYachtImg from "../assets/images/entry_speedboat_yacht_1797777749309.jpg";
+import entryPhoenixChopperImg from "../assets/images/entry_phoenix_chopper_1797777749751.jpg";
+import entrySovereignLimoImg from "../assets/images/entry_sovereign_limo_1797777751940.jpg";
+import entryMaharajaJetImg from "../assets/images/entry_maharaja_jet_1797777748870.jpg";
+
+const REALISTIC_VEHICLE_IMAGES: Record<PartyEntryVehicleType, string> = {
+  chariot: entrySuperbikeImg,
+  superbike: entrySuperbikeImg,
+  hyperbike: entrySuperbikeImg,
+  coupe: entryGtSupercarImg,
+  speedboat: entrySpeedboatYachtImg,
+  yacht: entrySpeedboatYachtImg,
+  helicopter: entryPhoenixChopperImg,
+  carriage: entrySovereignLimoImg,
+  rolls: entrySovereignLimoImg,
+  jet: entryMaharajaJetImg,
+};
 
 interface PartyLevelBadgeProps {
   level?: number;
@@ -17,8 +37,9 @@ interface PartyLevelBadgeProps {
 
 /**
  * 7-Tier 3D Sculpted Metallic & Gemstone Level Logo Badges.
- * Each level tier renders a distinct 3D crest (wings, shields, crowns, phoenix, diamond star)
- * with specular metallic bevels and crisp tabular level numeral.
+ * Each tier renders a progressively richer crest (shield -> falcon wings -> emerald star ->
+ * sapphire crown -> fiery ruby phoenix -> amethyst imperial starburst -> diamond prism crown)
+ * so every level milestone looks unmistakably prestigious.
  */
 export function PartyLevelBadge({
   level: levelProp,
@@ -47,203 +68,228 @@ export function PartyLevelBadge({
     }
   > = {
     bronze: {
-      gradStart: "#FBBF24",
-      gradMid: "#B45309",
+      gradStart: "#FCD34D",
+      gradMid: "#D97706",
       gradEnd: "#78350F",
-      rim: "#FDE68A",
-      gem: "#FEF3C7",
+      rim: "#FEF3C7",
+      gem: "#FFFBEB",
       text: "#FFFBEB",
-      bgClass: "bg-gradient-to-r from-[#5C2B0C] via-[#92400E] to-[#78350F]",
-      borderClass: "border-[#F59E0B]/70",
-      glow: "shadow-[0_4px_12px_-3px_rgba(217,119,6,0.65)]",
+      bgClass: "bg-gradient-to-r from-[#451A03] via-[#92400E] to-[#B45309]",
+      borderClass: "border-[#F59E0B]/75",
+      glow: "shadow-[0_3px_10px_-2px_rgba(217,119,6,0.65)]",
     },
     silver: {
-      gradStart: "#F8FAFC",
+      gradStart: "#FFFFFF",
       gradMid: "#94A3B8",
-      gradEnd: "#475569",
-      rim: "#FFFFFF",
-      gem: "#E2E8F0",
+      gradEnd: "#334155",
+      rim: "#F8FAFC",
+      gem: "#38BDF8",
       text: "#F8FAFC",
-      bgClass: "bg-gradient-to-r from-[#334155] via-[#64748B] to-[#334155]",
-      borderClass: "border-slate-300/75",
-      glow: "shadow-[0_4px_12px_-3px_rgba(148,163,184,0.6)]",
+      bgClass: "bg-gradient-to-r from-[#1E293B] via-[#64748B] to-[#334155]",
+      borderClass: "border-slate-200/80",
+      glow: "shadow-[0_3px_12px_-2px_rgba(148,163,184,0.65)]",
     },
     emerald: {
-      gradStart: "#6EE7B7",
-      gradMid: "#059669",
+      gradStart: "#A7F3D0",
+      gradMid: "#10B981",
       gradEnd: "#064E3B",
-      rim: "#A7F3D0",
-      gem: "#FDE047",
+      rim: "#FDE68A",
+      gem: "#FEF08A",
       text: "#ECFDF5",
-      bgClass: "bg-gradient-to-r from-[#064E3B] via-[#059669] to-[#047857]",
-      borderClass: "border-emerald-300/75",
-      glow: "shadow-[0_4px_14px_-3px_rgba(16,185,129,0.7)]",
+      bgClass: "bg-gradient-to-r from-[#022C22] via-[#059669] to-[#047857]",
+      borderClass: "border-emerald-300/85",
+      glow: "shadow-[0_3px_14px_-2px_rgba(16,185,129,0.75)]",
     },
     sapphire: {
-      gradStart: "#93C5FD",
+      gradStart: "#BAE6FD",
       gradMid: "#2563EB",
-      gradEnd: "#1E3A8A",
-      rim: "#FDE68A",
-      gem: "#38BDF8",
+      gradEnd: "#172554",
+      rim: "#FDE047",
+      gem: "#7DD3FC",
       text: "#EFF6FF",
-      bgClass: "bg-gradient-to-r from-[#1E3A8A] via-[#1D4ED8] to-[#0F172A]",
-      borderClass: "border-sky-300/80",
-      glow: "shadow-[0_4px_15px_-3px_rgba(59,130,246,0.75)]",
+      bgClass: "bg-gradient-to-r from-[#0F172A] via-[#1D4ED8] to-[#0284C7]",
+      borderClass: "border-sky-300/90",
+      glow: "shadow-[0_3px_16px_-2px_rgba(56,189,248,0.8)]",
     },
     ruby: {
-      gradStart: "#FDA4AF",
-      gradMid: "#BE123C",
+      gradStart: "#FECDD3",
+      gradMid: "#E11D48",
       gradEnd: "#4C0519",
-      rim: "#FCD34D",
+      rim: "#FDE047",
       gem: "#FEF08A",
       text: "#FFF1F2",
-      bgClass: "bg-gradient-to-r from-[#6B0F26] via-[#BE123C] to-[#9F1239]",
-      borderClass: "border-amber-300/85",
-      glow: "shadow-[0_4px_16px_-3px_rgba(225,29,72,0.8)]",
+      bgClass: "bg-gradient-to-r from-[#500724] via-[#BE123C] to-[#EA580C]",
+      borderClass: "border-amber-300/90",
+      glow: "shadow-[0_3px_18px_-2px_rgba(244,63,94,0.85)]",
     },
     amethyst: {
-      gradStart: "#E9D5FF",
-      gradMid: "#7E22CE",
+      gradStart: "#F5D0FE",
+      gradMid: "#9333EA",
       gradEnd: "#3B0764",
       rim: "#FDE047",
       gem: "#F472B6",
       text: "#FAF5FF",
-      bgClass: "bg-gradient-to-r from-[#3B0764] via-[#7E22CE] to-[#581C87]",
-      borderClass: "border-amber-300/90",
-      glow: "shadow-[0_4px_18px_-3px_rgba(168,85,247,0.85)]",
+      bgClass: "bg-gradient-to-r from-[#2E1065] via-[#7E22CE] to-[#C026D3]",
+      borderClass: "border-amber-200/95",
+      glow: "shadow-[0_4px_20px_-2px_rgba(192,38,211,0.9)]",
     },
     diamond: {
-      gradStart: "#E0F2FE",
-      gradMid: "#0284C7",
-      gradEnd: "#1E1B4B",
+      gradStart: "#FFFFFF",
+      gradMid: "#38BDF8",
+      gradEnd: "#0F172A",
       rim: "#FEF08A",
-      gem: "#FFFFFF",
+      gem: "#E879F9",
       text: "#FFFFFF",
-      bgClass: "bg-gradient-to-r from-[#0C4A6E] via-[#0284C7] to-[#7C2D12]",
-      borderClass: "border-yellow-200",
-      glow: "shadow-[0_4px_20px_-2px_rgba(56,189,248,0.9)]",
+      bgClass: "bg-gradient-to-r from-[#082F49] via-[#0284C7] to-[#B45309]",
+      borderClass: "border-[#FEF08A]",
+      glow: "shadow-[0_4px_22px_-1px_rgba(56,189,248,0.95)]",
     },
   };
 
   const p = palettes[meta.tierKey];
-  const uid = `lvl-${meta.tierKey}-${displayLevel}`;
-
-  const iconDim = size === "xs" ? 14 : size === "sm" ? 17 : size === "md" ? 22 : 34;
+  const rawId = useId().replace(/:/g, "");
+  const uid = `lvl-${meta.tierKey}-${displayLevel}-${rawId}`;
+  const iconDim = size === "xs" ? 15 : size === "sm" ? 18 : size === "md" ? 24 : 36;
+  const isHighTier =
+    meta.tierKey === "ruby" || meta.tierKey === "amethyst" || meta.tierKey === "diamond";
 
   const render3DCrest = () => (
     <svg
       width={iconDim}
       height={iconDim}
-      viewBox="0 0 36 36"
+      viewBox="0 0 38 38"
       fill="none"
       aria-hidden="true"
-      className="shrink-0 drop-shadow-[0_2px_3px_rgba(0,0,0,0.55)]"
+      className="shrink-0 overflow-visible drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
     >
       <defs>
-        <linearGradient id={`${uid}-g`} x1="4" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+        <linearGradient id={`${uid}-g`} x1="4" y1="2" x2="34" y2="36" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor={p.gradStart} />
-          <stop offset="52%" stopColor={p.gradMid} />
+          <stop offset="50%" stopColor={p.gradMid} />
           <stop offset="100%" stopColor={p.gradEnd} />
         </linearGradient>
-        <linearGradient id={`${uid}-shine`} x1="0" y1="0" x2="36" y2="18" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.85" />
+        <linearGradient id={`${uid}-shine`} x1="0" y1="0" x2="38" y2="20" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.88" />
           <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
         </linearGradient>
       </defs>
 
-      {/* Outer 3D Wing / Shield Silhouette varying by tier */}
       {meta.tierKey === "bronze" && (
-        <path
-          d="M18 3L31 10V21C31 27.5 24.5 31.8 18 34C11.5 31.8 5 27.5 5 21V10L18 3Z"
-          fill={`url(#${uid}-g)`}
-          stroke={p.rim}
-          strokeWidth="1.8"
-        />
+        <>
+          <path
+            d="M19 4L32 10V21C32 27.8 25.4 32.2 19 35C12.6 32.2 6 27.8 6 21V10L19 4Z"
+            fill={`url(#${uid}-g)`}
+            stroke={p.rim}
+            strokeWidth="1.8"
+          />
+          <polygon points="19,11 23,19 19,27 15,19" fill={p.gem} fillOpacity="0.85" />
+        </>
       )}
+
       {meta.tierKey === "silver" && (
         <>
-          <path d="M2 13L11 9L13 21L5 22L2 13Z" fill={`url(#${uid}-g)`} stroke={p.rim} strokeWidth="1.2" />
-          <path d="M34 13L25 9L23 21L31 22L34 13Z" fill={`url(#${uid}-g)`} stroke={p.rim} strokeWidth="1.2" />
+          <path d="M1 12L11 8L13 21L4 23L1 12Z" fill={`url(#${uid}-g)`} stroke={p.rim} strokeWidth="1.2" />
+          <path d="M37 12L27 8L25 21L34 23L37 12Z" fill={`url(#${uid}-g)`} stroke={p.rim} strokeWidth="1.2" />
           <path
-            d="M18 4L28 11V21L18 33L8 21V11L18 4Z"
+            d="M19 4L29 11V22L19 34L9 22V11L19 4Z"
             fill={`url(#${uid}-g)`}
             stroke={p.rim}
             strokeWidth="1.8"
           />
+          <circle cx="19" cy="18" r="3.4" fill={p.gem} stroke="#FFF" strokeWidth="1" />
         </>
       )}
+
       {meta.tierKey === "emerald" && (
         <>
+          <path d="M3 16L10 9L12 24L4 25Z" fill={p.rim} fillOpacity="0.88" />
+          <path d="M35 16L28 9L26 24L34 25Z" fill={p.rim} fillOpacity="0.88" />
           <path
-            d="M18 2L32 9L29 24L18 34L7 24L4 9L18 2Z"
+            d="M19 2L32 10L29 25L19 35L9 25L6 10L19 2Z"
             fill={`url(#${uid}-g)`}
             stroke={p.rim}
             strokeWidth="1.8"
           />
-          <polygon points="18,8 25,17 18,27 11,17" fill={p.gem} fillOpacity="0.9" />
+          <polygon points="19,9 25.5,18 19,28 12.5,18" fill={p.gem} stroke="#FFF" strokeWidth="0.9" />
         </>
       )}
+
       {meta.tierKey === "sapphire" && (
         <>
+          <path d="M2 14L9 8L12 22L4 24Z" fill={p.rim} fillOpacity="0.9" />
+          <path d="M36 14L29 8L26 22L34 24Z" fill={p.rim} fillOpacity="0.9" />
           <path
-            d="M4 13L10 21L18 5L26 21L32 13L29 28H7L4 13Z"
+            d="M6 12L12 20L19 4L26 20L32 12L29 30H9L6 12Z"
             fill={`url(#${uid}-g)`}
             stroke={p.rim}
             strokeWidth="1.8"
             strokeLinejoin="round"
           />
-          <circle cx="18" cy="21" r="4.2" fill={p.gem} stroke="#FFF" strokeWidth="1.2" />
+          <circle cx="19" cy="21" r="4.2" fill={p.gem} stroke="#FFF" strokeWidth="1.2" />
         </>
       )}
+
       {meta.tierKey === "ruby" && (
         <>
-          <path d="M2 9L12 13L10 25L3 19L2 9Z" fill={p.rim} fillOpacity="0.85" />
-          <path d="M34 9L24 13L26 25L33 19L34 9Z" fill={p.rim} fillOpacity="0.85" />
+          <path d="M1 8L12 12L10 26L2 19L1 8Z" fill={p.rim} fillOpacity="0.92" />
+          <path d="M37 8L26 12L28 26L36 19L37 8Z" fill={p.rim} fillOpacity="0.92" />
           <path
-            d="M18 2L28 11L25 27L18 34L11 27L8 11L18 2Z"
+            d="M19 2L29 11L26 28L19 36L12 28L9 11L19 2Z"
             fill={`url(#${uid}-g)`}
             stroke={p.rim}
-            strokeWidth="1.8"
+            strokeWidth="1.9"
           />
-          <polygon points="18,9 23,17 18,26 13,17" fill={p.gem} />
+          <polygon points="19,9 24.5,18 19,27 13.5,18" fill={p.gem} stroke="#FFF" strokeWidth="1" />
         </>
       )}
+
       {meta.tierKey === "amethyst" && (
         <>
+          <path d="M2 9L12 14L9 26L1 19Z" fill={p.rim} />
+          <path d="M36 9L26 14L29 26L37 19Z" fill={p.rim} />
           <polygon
-            points="18,2 22.8,11.5 33.5,13 25.8,20.5 27.6,31 18,26 8.4,31 10.2,20.5 2.5,13 13.2,11.5"
+            points="19,2 23.8,11.5 34.5,13 26.8,20.5 28.6,31 19,26 9.4,31 11.2,20.5 3.5,13 14.2,11.5"
             fill={`url(#${uid}-g)`}
             stroke={p.rim}
             strokeWidth="1.8"
             strokeLinejoin="round"
           />
-          <circle cx="18" cy="18" r="4.5" fill={p.gem} stroke="#FFF" strokeWidth="1.2" />
+          <circle cx="19" cy="18" r="4.5" fill={p.gem} stroke="#FFF" strokeWidth="1.2" />
         </>
       )}
+
       {meta.tierKey === "diamond" && (
         <>
+          <path d="M1 10L10 14L9 26L1 20Z" fill="#FEF08A" />
+          <path d="M37 10L28 14L29 26L37 20Z" fill="#FEF08A" />
           <path
-            d="M3 12L10 5H26L33 12L18 34L3 12Z"
+            d="M4 13L11 4H27L34 13L19 36L4 13Z"
             fill={`url(#${uid}-g)`}
             stroke={p.rim}
             strokeWidth="2"
             strokeLinejoin="round"
           />
-          <path d="M10 5L14 14L18 34L22 14L26 5" stroke="#FFF" strokeOpacity="0.65" strokeWidth="1.2" />
-          <path d="M3 12H33" stroke="#FFF" strokeOpacity="0.65" strokeWidth="1.2" />
+          <path d="M11 4L15 14L19 36L23 14L27 4" stroke="#FFF" strokeOpacity="0.8" strokeWidth="1.2" />
+          <path d="M4 13H34" stroke="#FFF" strokeOpacity="0.8" strokeWidth="1.2" />
+          <circle cx="19" cy="13" r="2.6" fill="#FFFFFF" />
         </>
       )}
 
-      {/* Top 3D Specular Highlight Facet */}
-      <path d="M9 10L18 4L27 10L18 15L9 10Z" fill={`url(#${uid}-shine)`} />
+      <path d="M10 10L19 4L28 10L19 15L10 10Z" fill={`url(#${uid}-shine)`} />
     </svg>
   );
 
   if (size === "lg") {
     return (
       <div
-        className={`inline-flex items-center gap-2.5 rounded-2xl border px-3.5 py-2 ${p.bgClass} ${p.borderClass} ${p.glow}`}
+        className={`relative inline-flex items-center gap-2.5 overflow-hidden rounded-2xl border px-3.5 py-2 ${p.bgClass} ${p.borderClass} ${p.glow}`}
       >
+        {isHighTier && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-2 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-white/85 to-transparent"
+          />
+        )}
         {render3DCrest()}
         <div className="min-w-0 leading-tight">
           <p className="font-mono-tabular text-sm font-black tracking-tight text-white">
@@ -259,7 +305,7 @@ export function PartyLevelBadge({
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border font-extrabold whitespace-nowrap ${p.bgClass} ${p.borderClass} ${p.glow} ${
+      className={`relative inline-flex shrink-0 items-center gap-1 overflow-hidden rounded-lg border font-extrabold whitespace-nowrap ${p.bgClass} ${p.borderClass} ${p.glow} ${
         size === "xs"
           ? "px-1.5 py-0.5 text-[10px]"
           : size === "sm"
@@ -269,6 +315,12 @@ export function PartyLevelBadge({
       style={{ color: p.text }}
       title={`${meta.tierTitle} · Level ${displayLevel}`}
     >
+      {isHighTier && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-1 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/85 to-transparent"
+        />
+      )}
       {render3DCrest()}
       <span className="font-mono-tabular tracking-tight">Lv.{displayLevel}</span>
       {showTitle && <span className="ml-0.5 text-[10px] opacity-90">{meta.badgeTitle}</span>}
@@ -412,27 +464,17 @@ export function PartyAvatar({
 
   const wingInsetClass =
     size === "seat-sm"
-      ? "-inset-[15%] h-[130%] w-[130%]"
+      ? "-inset-[16%] h-[132%] w-[132%]"
       : size === "seat-md"
         ? "-inset-[18%] h-[136%] w-[136%]"
         : size === "seat-lg"
-          ? "-inset-[19%] h-[138%] w-[138%]"
-          : "-inset-[20%] h-[140%] w-[140%]";
+          ? "-inset-[20%] h-[140%] w-[140%]"
+          : "-inset-[21%] h-[142%] w-[142%]";
 
-  const isWingedTier = frame.id !== "bronze-ember";
-  const isRoyaltyTier =
-    frame.id === "emerald-lotus" ||
-    frame.id === "sapphire-crown" ||
-    frame.id === "ruby-phoenix" ||
-    frame.id === "amethyst-nebula" ||
-    frame.id === "sovereign-gold" ||
-    frame.id === "mythic-diamond";
-  const isImperialTier =
-    frame.id === "ruby-phoenix" ||
-    frame.id === "amethyst-nebula" ||
-    frame.id === "sovereign-gold" ||
-    frame.id === "mythic-diamond";
-  const fuid = `frm-${frame.id}-${size}-${reactUid}`;
+  const fid = frame.id;
+  const isFastTier = fid === "sovereign-gold" || fid === "mythic-diamond" || fid === "amethyst-nebula";
+  const isDiamondOrGold = fid === "sovereign-gold" || fid === "mythic-diamond";
+  const fuid = `frm-${fid}-${size}-${reactUid}`;
 
   return (
     <div
@@ -446,51 +488,74 @@ export function PartyAvatar({
         style={{ background: frame.glowRgba }}
       />
 
+      {/* High-Tier Extra Shimmering Prism Ring for Lv.50+ */}
+      {isDiamondOrGold && (
+        <span
+          aria-hidden="true"
+          className="tp-frame-prism pointer-events-none absolute -inset-[5px] rounded-full opacity-75 blur-[3px]"
+          style={{ background: frame.ringGradient }}
+        />
+      )}
+
       {/* Primary rotating metallic/gem conic bezel */}
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 rounded-full shadow-[inset_0_0_8px_rgba(255,255,255,0.45)] ${
-          frame.id === "mythic-diamond" || frame.id === "sovereign-gold"
-            ? "tp-frame-spin-fast"
-            : "tp-frame-spin"
+        className={`pointer-events-none absolute inset-0 rounded-full shadow-[inset_0_0_8px_rgba(255,255,255,0.48)] ${
+          isFastTier ? "tp-frame-spin-fast" : "tp-frame-spin"
         }`}
         style={{ background: frame.ringGradient }}
       />
 
-      {/* Secondary counter-rotating orbital jewels */}
+      {/* Secondary counter-rotating orbital jewels (distinct count/style per tier) */}
       <svg
         aria-hidden="true"
         viewBox="0 0 120 120"
         fill="none"
-        className="tp-frame-spin-rev pointer-events-none absolute -inset-[10%] h-[120%] w-[120%] overflow-visible"
+        className="tp-frame-spin-rev pointer-events-none absolute -inset-[11%] h-[122%] w-[122%] overflow-visible"
       >
         <circle
           cx="60"
           cy="60"
           r="55.5"
           stroke={frame.secondaryHex}
-          strokeOpacity="0.65"
-          strokeWidth="1.3"
-          strokeDasharray={isImperialTier ? "16 6 4 6" : "10 8"}
+          strokeOpacity="0.7"
+          strokeWidth={isDiamondOrGold ? "1.6" : "1.2"}
+          strokeDasharray={
+            fid === "mythic-diamond"
+              ? "12 4 3 4"
+              : fid === "sovereign-gold" || fid === "amethyst-nebula"
+                ? "16 6 4 6"
+                : "10 8"
+          }
         />
-        {[0, 90, 180, 270].map((deg) => (
+        {(fid === "mythic-diamond" || fid === "sovereign-gold"
+          ? [0, 45, 90, 135, 180, 225, 270, 315]
+          : fid === "ruby-phoenix" || fid === "amethyst-nebula"
+            ? [0, 60, 120, 180, 240, 300]
+            : [0, 90, 180, 270]
+        ).map((deg) => (
           <g key={deg} transform={`rotate(${deg} 60 60)`}>
             <polygon
-              points="60,0.5 63.2,6.5 60,11 56.8,6.5"
-              fill={frame.secondaryHex}
-              stroke={frame.accentHex}
-              strokeWidth="0.9"
+              points={
+                isDiamondOrGold
+                  ? "60,-1 63.8,6.5 60,12 56.2,6.5"
+                  : "60,0.5 63.2,6.5 60,11 56.8,6.5"
+              }
+              fill={deg % 90 === 0 ? frame.secondaryHex : frame.accentHex}
+              stroke="#FFFFFF"
+              strokeOpacity="0.85"
+              strokeWidth="0.8"
             />
           </g>
         ))}
       </svg>
 
-      {/* Static Sculpted Royal Wings, Laurel Wreath & Filigree Bezel (never blocks DP!) */}
+      {/* Tier-Specific Sculpted Wings, Crown, Lotus Petals or Crystal Diadem */}
       <svg
         aria-hidden="true"
         viewBox="0 0 140 140"
         fill="none"
-        className={`pointer-events-none absolute z-20 overflow-visible drop-shadow-[0_3px_5px_rgba(0,0,0,0.7)] ${wingInsetClass}`}
+        className={`pointer-events-none absolute z-20 overflow-visible drop-shadow-[0_3px_6px_rgba(0,0,0,0.75)] ${wingInsetClass}`}
       >
         <defs>
           <linearGradient id={`${fuid}-metal`} x1="15" y1="15" x2="125" y2="125" gradientUnits="userSpaceOnUse">
@@ -500,90 +565,122 @@ export function PartyAvatar({
           </linearGradient>
         </defs>
 
-        {/* Left & Right Sculpted Royal Wings / Laurel Flourishes */}
         {size !== "xs" && (
           <>
-            {/* Lower curved metallic garland cradle */}
+            {/* Lower Metallic Garland Cradle */}
             <path
               d="M25 84 C32 108, 52 120, 70 120 C88 120, 108 108, 115 84"
               stroke={`url(#${fuid}-metal)`}
-              strokeWidth="3.2"
-              strokeLinecap="round"
-            />
-            <path
-              d="M31 92 C40 110, 56 116, 70 116 C84 116, 100 110, 109 92"
-              stroke={frame.secondaryHex}
-              strokeOpacity="0.7"
-              strokeWidth="1.2"
+              strokeWidth={isDiamondOrGold ? "3.8" : "3"}
               strokeLinecap="round"
             />
 
-            {/* Symmetrical Wing / Plume Silhouettes at 3 & 9 o'clock */}
-            {isWingedTier ? (
+            {/* Lv.1-4 Bronze: Crisp Laurel Leaf Flanks */}
+            {fid === "bronze-ember" && (
               <>
-                <path
-                  d="M20 72 C7 64, 3 52, 8 40 C13 48, 18 52, 24 55 C14 57, 13 64, 22 68 Z"
-                  fill={`url(#${fuid}-metal)`}
-                  stroke="#FFFFFF"
-                  strokeOpacity="0.7"
-                  strokeWidth="1"
-                />
-                <path
-                  d="M120 72 C133 64, 137 52, 132 40 C127 48, 122 52, 116 55 C126 57, 127 64, 118 68 Z"
-                  fill={`url(#${fuid}-metal)`}
-                  stroke="#FFFFFF"
-                  strokeOpacity="0.7"
-                  strokeWidth="1"
-                />
-              </>
-            ) : (
-              <>
-                <path
-                  d="M21 76 C12 70, 10 58, 15 50 C18 57, 21 62, 24 67 Z"
-                  fill={`url(#${fuid}-metal)`}
-                />
-                <path
-                  d="M119 76 C128 70, 130 58, 125 50 C122 57, 119 62, 116 67 Z"
-                  fill={`url(#${fuid}-metal)`}
-                />
+                <path d="M21 76 C12 70, 10 58, 15 50 C18 57, 21 62, 24 67 Z" fill={`url(#${fuid}-metal)`} />
+                <path d="M119 76 C128 70, 130 58, 125 50 C122 57, 119 62, 116 67 Z" fill={`url(#${fuid}-metal)`} />
               </>
             )}
 
-            {/* Extra Upper Imperial Feather Plumes for Lv.30+ */}
-            {isImperialTier && (
+            {/* Lv.5-9 Silver: Sleek Falcon Wing Blades */}
+            {fid === "silver-wing" && (
               <>
-                <path
-                  d="M23 50 C13 38, 14 25, 24 20 C24 30, 27 38, 32 44 Z"
-                  fill={frame.secondaryHex}
-                  fillOpacity="0.92"
-                  stroke={frame.accentHex}
-                  strokeWidth="0.9"
-                />
-                <path
-                  d="M117 50 C127 38, 126 25, 116 20 C116 30, 113 38, 108 44 Z"
-                  fill={frame.secondaryHex}
-                  fillOpacity="0.92"
-                  stroke={frame.accentHex}
-                  strokeWidth="0.9"
-                />
+                <path d="M20 73 C6 64, 2 50, 8 36 C13 46, 18 51, 24 55 C14 58, 13 65, 22 69 Z" fill={`url(#${fuid}-metal)`} stroke="#FFF" strokeWidth="1" />
+                <path d="M120 73 C134 64, 138 50, 132 36 C127 46, 122 51, 116 55 C126 58, 127 65, 118 69 Z" fill={`url(#${fuid}-metal)`} stroke="#FFF" strokeWidth="1" />
+              </>
+            )}
+
+            {/* Lv.10-19 Emerald: Dual Sculpted Jade Lotus Petals */}
+            {fid === "emerald-lotus" && (
+              <>
+                <path d="M22 80 C6 72, 2 54, 10 40 C15 50, 19 56, 25 60 Z" fill={`url(#${fuid}-metal)`} stroke={frame.accentHex} strokeWidth="1.1" />
+                <path d="M118 80 C134 72, 138 54, 130 40 C125 50, 121 56, 115 60 Z" fill={`url(#${fuid}-metal)`} stroke={frame.accentHex} strokeWidth="1.1" />
+                <path d="M17 58 C10 48, 13 35, 22 30 C21 40, 23 48, 27 52 Z" fill={frame.accentHex} fillOpacity="0.88" />
+                <path d="M123 58 C130 48, 127 35, 118 30 C119 40, 117 48, 113 52 Z" fill={frame.accentHex} fillOpacity="0.88" />
+              </>
+            )}
+
+            {/* Lv.20-29 Sapphire: Swept Royal Sapphire Wings + Star Medallions */}
+            {fid === "sapphire-crown" && (
+              <>
+                <path d="M20 74 C4 63, 1 46, 10 31 C15 43, 19 50, 26 54 C14 58, 13 66, 22 70 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.1" />
+                <path d="M120 74 C136 63, 139 46, 130 31 C125 43, 121 50, 114 54 C126 58, 127 66, 118 70 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.1" />
+                <circle cx="14" cy="54" r="3" fill={frame.accentHex} stroke="#FFF" strokeWidth="0.9" />
+                <circle cx="126" cy="54" r="3" fill={frame.accentHex} stroke="#FFF" strokeWidth="0.9" />
+              </>
+            )}
+
+            {/* Lv.30-39 Ruby: Fiery Phoenix Swept Wing Feathers */}
+            {fid === "ruby-phoenix" && (
+              <>
+                <path d="M21 76 C4 66, -1 46, 9 28 C14 41, 19 49, 27 53 C14 57, 13 66, 23 71 Z" fill={`url(#${fuid}-metal)`} stroke="#FEF08A" strokeWidth="1.1" />
+                <path d="M119 76 C136 66, 141 46, 131 28 C126 41, 121 49, 113 53 C126 57, 127 66, 117 71 Z" fill={`url(#${fuid}-metal)`} stroke="#FEF08A" strokeWidth="1.1" />
+                <path d="M23 48 C12 34, 15 19, 26 14 C25 26, 28 35, 33 42 Z" fill={frame.accentHex} stroke="#FFF" strokeWidth="0.9" />
+                <path d="M117 48 C128 34, 125 19, 114 14 C115 26, 112 35, 107 42 Z" fill={frame.accentHex} stroke="#FFF" strokeWidth="0.9" />
+              </>
+            )}
+
+            {/* Lv.40-49 Amethyst: Baroque Imperial Plumes & Starlight Accents */}
+            {fid === "amethyst-nebula" && (
+              <>
+                <path d="M20 77 C2 64, -2 42, 10 24 C15 39, 20 48, 28 53 C14 58, 13 67, 23 72 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.2" />
+                <path d="M120 77 C138 64, 142 42, 130 24 C125 39, 120 48, 112 53 C126 58, 127 67, 117 72 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.2" />
+                <polygon points="10,44 13,50 19,52 13,54 10,60 7,54 1,52 7,50" fill="#FDE047" />
+                <polygon points="130,44 133,50 139,52 133,54 130,60 127,54 121,52 127,50" fill="#FDE047" />
+              </>
+            )}
+
+            {/* Lv.50-74 Sovereign Gold: Grand 24K Sunburst Wings */}
+            {fid === "sovereign-gold" && (
+              <>
+                <path d="M22 82 C2 69, -4 44, 11 21 C16 38, 21 47, 29 53 C14 58, 14 68, 24 74 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.3" />
+                <path d="M118 82 C138 69, 144 44, 129 21 C124 38, 119 47, 111 53 C126 58, 126 68, 116 74 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.3" />
+                <path d="M24 46 C12 30, 17 14, 29 10 C27 24, 30 34, 36 41 Z" fill="#FEF08A" stroke="#D97706" strokeWidth="1" />
+                <path d="M116 46 C128 30, 123 14, 111 10 C113 24, 110 34, 104 41 Z" fill="#FEF08A" stroke="#D97706" strokeWidth="1" />
+              </>
+            )}
+
+            {/* Lv.75+ Mythic Diamond: Triple-Feather Crystal Celestial Wings & Star Spikes */}
+            {fid === "mythic-diamond" && (
+              <>
+                <path d="M22 84 C1 70, -5 42, 12 18 C17 37, 22 47, 30 53 C14 59, 14 69, 25 75 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.4" />
+                <path d="M118 84 C139 70, 145 42, 128 18 C123 37, 118 47, 110 53 C126 59, 126 69, 115 75 Z" fill={`url(#${fuid}-metal)`} stroke="#FFFFFF" strokeWidth="1.4" />
+                <path d="M25 46 C12 28, 18 11, 31 7 C28 22, 31 33, 37 40 Z" fill="#E0F2FE" stroke="#FDE047" strokeWidth="1.1" />
+                <path d="M115 46 C128 28, 122 11, 109 7 C112 22, 109 33, 103 40 Z" fill="#E0F2FE" stroke="#FDE047" strokeWidth="1.1" />
+                <polygon points="10,74 13,80 19,82 13,84 10,90 7,84 1,82 7,80" fill="#FFFFFF" />
+                <polygon points="130,74 133,80 139,82 133,84 130,90 127,84 121,82 127,80" fill="#FFFFFF" />
               </>
             )}
 
             {/* Bottom Clasp Gemstone Ribbon at 6 o'clock */}
             <polygon
-              points="70,113 77,120 70,127 63,120"
+              points="70,112 78,120 70,128 62,120"
               fill={frame.primaryHex}
               stroke="#FFFFFF"
               strokeWidth="1.2"
             />
-            <circle cx="70" cy="120" r="2.1" fill={frame.secondaryHex} />
+            <circle cx="70" cy="120" r="2.2" fill={frame.secondaryHex} />
           </>
         )}
 
         {/* Top Crown / Diadem Crest at 12 o'clock */}
         {size !== "xs" && (
           <g className="tp-frame-crown">
-            {isRoyaltyTier ? (
+            {isDiamondOrGold ? (
+              <>
+                <path
+                  d="M44 25 L50 7 L60 16 L70 1 L80 16 L90 7 L96 25 Z"
+                  fill={`url(#${fuid}-metal)`}
+                  stroke="#FFFFFF"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+                <polygon points="70,9 74,16 70,22 66,16" fill="#FFFFFF" stroke={frame.accentHex} strokeWidth="0.9" />
+                <circle cx="53" cy="17" r="2.1" fill={frame.accentHex} />
+                <circle cx="87" cy="17" r="2.1" fill={frame.accentHex} />
+              </>
+            ) : fid === "emerald-lotus" || fid === "sapphire-crown" || fid === "ruby-phoenix" || fid === "amethyst-nebula" ? (
               <>
                 <path
                   d="M48 24 L54 9 L63 17 L70 4 L77 17 L86 9 L92 24 Z"
@@ -623,12 +720,13 @@ export function PartyAvatar({
 interface PartyEntryVehicleArtworkProps {
   level: number;
   entryBadgeId?: string;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "stage";
   className?: string;
 }
 
 /**
- * Custom Animated SVG Entry Vehicle + Glowing Royal Dome Canopy for each Level Tier.
+ * Photorealistic Luxury Vehicle Studio Showcase for Entry & Level Rules.
+ * Renders real automotive/aviation/superyacht photography framed with glowing accent rim & speed sheen.
  */
 export function PartyEntryVehicleArtwork({
   level,
@@ -637,194 +735,45 @@ export function PartyEntryVehicleArtwork({
   className = "",
 }: PartyEntryVehicleArtworkProps) {
   const badge = getPartyEntryBadge(level, entryBadgeId);
-  const wClass =
-    size === "sm" ? "h-11 w-16" : size === "lg" ? "h-20 w-28" : "h-14 w-22";
-  const vUid = `veh-${badge.id}-${size}`;
+  const imgSrc = REALISTIC_VEHICLE_IMAGES[badge.vehicleType] || entrySuperbikeImg;
+  const sizeClass =
+    size === "sm"
+      ? "h-12 w-20 rounded-xl"
+      : size === "lg"
+        ? "h-20 w-36 rounded-2xl"
+        : size === "stage"
+          ? "h-24 w-44 sm:h-32 sm:w-60 rounded-2xl"
+          : "h-14 w-24 rounded-xl";
 
   return (
-    <div className={`relative flex shrink-0 items-center justify-center ${wClass} ${className}`}>
-      {/* Glowing Dome Aura Arch */}
-      <svg
-        viewBox="0 0 120 84"
-        fill="none"
+    <div
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden border bg-[#09060D] shadow-[0_8px_24px_rgba(0,0,0,0.65)] ${sizeClass} ${className}`}
+      style={{
+        borderColor: `${badge.domeAccentHex}88`,
+        boxShadow: `0 0 22px -4px ${badge.domeAccentHex}66`,
+      }}
+    >
+      <img
+        src={imgSrc}
+        alt={badge.vehicleName}
+        referrerPolicy="no-referrer"
+        decoding="async"
+        className={`h-full w-full object-cover object-center ${
+          size === "stage" ? "tp-entry-vehicle-drive" : ""
+        }`}
+      />
+      {/* Edge vignette so dark studio seamlessly melts into the room backdrop */}
+      <div
         aria-hidden="true"
-        className="h-full w-full overflow-visible drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)]"
-      >
-        <defs>
-          <radialGradient id={`${vUid}-dome`} cx="50%" cy="62%" r="55%">
-            <stop offset="0%" stopColor={badge.domeAccentHex} stopOpacity="0.45" />
-            <stop offset="70%" stopColor={badge.domeAccentHex} stopOpacity="0.16" />
-            <stop offset="100%" stopColor={badge.domeAccentHex} stopOpacity="0" />
-          </radialGradient>
-          <linearGradient id={`${vUid}-arch`} x1="12" y1="8" x2="108" y2="68" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.88" />
-            <stop offset="50%" stopColor={badge.domeAccentHex} stopOpacity="0.95" />
-            <stop offset="100%" stopColor="#FDE047" stopOpacity="0.88" />
-          </linearGradient>
-        </defs>
-
-        {/* Dome Floor Pedestal Glow */}
-        <ellipse
-          cx="60"
-          cy="71"
-          rx="49"
-          ry="8.5"
-          fill={badge.domeAccentHex}
-          fillOpacity="0.28"
-          stroke={`url(#${vUid}-arch)`}
-          strokeWidth="1.2"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_48%,rgba(9,6,13,0.85)_100%)]"
+      />
+      {/* Animated headlight / studio spotlight sweep */}
+      {size === "stage" && (
+        <div
+          aria-hidden="true"
+          className="tp-entry-sweep pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/25 to-transparent"
         />
-
-        {/* Animated Shimmering Dome Canopy Arch */}
-        <g className="tp-dome-shimmer">
-          <path
-            d="M12 68 C12 24, 34 8, 60 8 C86 8, 108 24, 108 68"
-            fill={`url(#${vUid}-dome)`}
-            stroke={`url(#${vUid}-arch)`}
-            strokeWidth="1.8"
-          />
-          <path
-            d="M23 68 C23 32, 40 16, 60 16 C80 16, 97 32, 97 68"
-            stroke="#FFFFFF"
-            strokeOpacity="0.32"
-            strokeWidth="1"
-            strokeDasharray="4 4"
-          />
-          {/* Dome Apex Gem */}
-          <polygon
-            points="60,2 64.5,8.5 60,14 55.5,8.5"
-            fill="#FEF08A"
-            stroke="#FFFFFF"
-            strokeWidth="0.9"
-          />
-        </g>
-
-        {/* Vehicle Illustration inside Dome */}
-        <g className="tp-vehicle-glide">
-          {/* Speed Trails */}
-          <line x1="8" y1="54" x2="24" y2="54" stroke="#FFFFFF" strokeOpacity="0.55" strokeWidth="1.6" strokeLinecap="round" />
-          <line x1="4" y1="60" x2="21" y2="60" stroke={badge.domeAccentHex} strokeWidth="1.8" strokeLinecap="round" />
-
-          {(badge.vehicleType === "chariot" ||
-            badge.vehicleType === "superbike" ||
-            badge.vehicleType === "hyperbike") && (
-            <>
-              {/* Sport Bike / Hyperbike */}
-              <circle cx="38" cy="61" r="8.5" fill="#111827" stroke={badge.domeAccentHex} strokeWidth="2.4" />
-              <circle cx="38" cy="61" r="3" fill="#FEF08A" />
-              <circle cx="84" cy="61" r="8.5" fill="#111827" stroke={badge.domeAccentHex} strokeWidth="2.4" />
-              <circle cx="84" cy="61" r="3" fill="#FEF08A" />
-              <path
-                d="M36 59 L50 44 L73 42 L86 55 L68 58 L46 61 Z"
-                fill={`url(#${vUid}-arch)`}
-                stroke="#FFFFFF"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-              <path d="M70 42 L78 34 L86 38 L78 46 Z" fill="#1E293B" stroke="#FDE047" strokeWidth="1" />
-              <polygon points="88,49 107,46 107,54" fill="#FEF08A" fillOpacity="0.45" />
-            </>
-          )}
-
-          {(badge.vehicleType === "coupe" || badge.vehicleType === "rolls") && (
-            <>
-              {/* Luxury Sports Coupe / Sovereign Rolls-Royce */}
-              <path
-                d="M24 58 L28 46 L44 37 L74 37 L92 47 L96 58 Z"
-                fill={`url(#${vUid}-arch)`}
-                stroke="#FFFFFF"
-                strokeWidth="1.4"
-                strokeLinejoin="round"
-              />
-              <path d="M45 39 L71 39 L81 47 L38 47 Z" fill="#0F172A" stroke="#FEF08A" strokeWidth="0.9" />
-              {badge.vehicleType === "rolls" && (
-                <rect x="89" y="45" width="6" height="10" rx="1" fill="#FEF08A" stroke="#78350F" strokeWidth="0.8" />
-              )}
-              <circle cx="39" cy="60" r="7.5" fill="#0F172A" stroke="#FDE047" strokeWidth="2.2" />
-              <circle cx="39" cy="60" r="2.8" fill="#FFFFFF" />
-              <circle cx="81" cy="60" r="7.5" fill="#0F172A" stroke="#FDE047" strokeWidth="2.2" />
-              <circle cx="81" cy="60" r="2.8" fill="#FFFFFF" />
-              <polygon points="96,50 112,47 112,56" fill="#FEF08A" fillOpacity="0.5" />
-            </>
-          )}
-
-          {(badge.vehicleType === "speedboat" || badge.vehicleType === "yacht") && (
-            <>
-              {/* Luxury Speedboat / Diamond Mega-Yacht */}
-              <path
-                d="M20 53 L98 53 L86 65 L28 65 Z"
-                fill={`url(#${vUid}-arch)`}
-                stroke="#FFFFFF"
-                strokeWidth="1.4"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M36 53 L44 40 L74 40 L83 53 Z"
-                fill="#0F172A"
-                stroke={badge.domeAccentHex}
-                strokeWidth="1.3"
-              />
-              {badge.vehicleType === "yacht" && (
-                <path d="M48 40 L53 32 L68 32 L72 40 Z" fill="#FEF08A" stroke="#FFFFFF" strokeWidth="1" />
-              )}
-              <path d="M18 66 Q40 62 60 66 T102 66" stroke="#7DD3FC" strokeWidth="1.8" fill="none" />
-            </>
-          )}
-
-          {badge.vehicleType === "helicopter" && (
-            <>
-              {/* Crimson Phoenix Helicopter */}
-              <line x1="25" y1="29" x2="95" y2="29" stroke="#FEF08A" strokeWidth="2.4" strokeLinecap="round" />
-              <line x1="60" y1="29" x2="60" y2="37" stroke="#FFFFFF" strokeWidth="2" />
-              <path
-                d="M24 47 L42 47 L48 37 L77 37 L88 49 L76 58 L46 58 Z"
-                fill={`url(#${vUid}-arch)`}
-                stroke="#FFFFFF"
-                strokeWidth="1.4"
-                strokeLinejoin="round"
-              />
-              <path d="M58 40 L75 40 L82 48 L58 48 Z" fill="#0F172A" stroke="#FEF08A" strokeWidth="0.9" />
-              <line x1="46" y1="64" x2="80" y2="64" stroke="#FDE047" strokeWidth="2.2" strokeLinecap="round" />
-            </>
-          )}
-
-          {badge.vehicleType === "carriage" && (
-            <>
-              {/* Imperial Royal Carriage */}
-              <path
-                d="M35 34 C35 26, 85 26, 85 34 L82 55 L38 55 Z"
-                fill={`url(#${vUid}-arch)`}
-                stroke="#FFFFFF"
-                strokeWidth="1.4"
-              />
-              <rect x="49" y="36" width="22" height="12" rx="3" fill="#1E1B4B" stroke="#FEF08A" strokeWidth="1.1" />
-              <circle cx="43" cy="60" r="8.5" fill="none" stroke="#FEF08A" strokeWidth="2.4" />
-              <circle cx="43" cy="60" r="2.5" fill="#F472B6" />
-              <circle cx="77" cy="60" r="8.5" fill="none" stroke="#FEF08A" strokeWidth="2.4" />
-              <circle cx="77" cy="60" r="2.5" fill="#F472B6" />
-            </>
-          )}
-
-          {badge.vehicleType === "jet" && (
-            <>
-              {/* Celestial Maharaja Private Jet */}
-              <path
-                d="M22 48 L30 34 L42 46 L82 44 L98 51 L80 56 L42 55 Z"
-                fill={`url(#${vUid}-arch)`}
-                stroke="#FFFFFF"
-                strokeWidth="1.4"
-                strokeLinejoin="round"
-              />
-              <path d="M50 45 L66 36 L62 46 Z" fill="#FEF08A" stroke="#FFFFFF" strokeWidth="1" />
-              <path d="M48 54 L64 64 L60 54 Z" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1" />
-              <circle cx="57" cy="49" r="1.6" fill="#0F172A" />
-              <circle cx="65" cy="49" r="1.6" fill="#0F172A" />
-              <circle cx="73" cy="49" r="1.6" fill="#0F172A" />
-            </>
-          )}
-        </g>
-      </svg>
+      )}
     </div>
   );
 }
-
