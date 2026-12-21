@@ -165,6 +165,24 @@ export function usePartyVoice({
   const micRequestInFlightRef = useRef<Promise<MicRequestResult> | null>(null);
   const [speakerMutedAll, setSpeakerMutedAll] = useState(false);
   speakerMutedRef.current = speakerMutedAll;
+  const [locallyMutedPartyIds, setLocallyMutedPartyIds] = useState<string[]>([]);
+  const locallyMutedIdsRef = useRef<Set<string>>(new Set());
+  locallyMutedIdsRef.current = new Set(locallyMutedPartyIds.map((id) => id.toLowerCase()));
+
+  const toggleLocalSpeakerMute = useCallback((partyId: string) => {
+    const clean = String(partyId || "").trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    setLocallyMutedPartyIds((prev) =>
+      prev.some((id) => id.toLowerCase() === lower)
+        ? prev.filter((id) => id.toLowerCase() !== lower)
+        : [...prev, clean]
+    );
+  }, []);
+
+  useEffect(() => {
+    setLocallyMutedPartyIds([]);
+  }, [activeRoom?.roomId]);
 
   // Phone storage music state
   const [musicPlaylist, setMusicPlaylist] = useState<LocalAudioTrack[]>([]);
@@ -654,7 +672,9 @@ export function usePartyVoice({
           document.body.appendChild(audioEl);
           remoteAudioElsRef.current.set(remotePartyId, audioEl);
         }
-        audioEl.muted = speakerMutedRef.current;
+        audioEl.muted =
+          speakerMutedRef.current ||
+          locallyMutedIdsRef.current.has(remotePartyId.toLowerCase());
         audioEl.srcObject = stream;
         void audioEl.play().catch(() => {
           // Will play cleanly on next user tap via unlockRoomAudio()
@@ -1244,9 +1264,10 @@ export function usePartyVoice({
     ) {
       ensureKeepaliveAudio(true);
     }
-    for (const audioEl of remoteAudioElsRef.current.values()) {
-      audioEl.muted = speakerMutedRef.current;
-      if (audioEl.paused) {
+    for (const [remoteId, audioEl] of remoteAudioElsRef.current.entries()) {
+      audioEl.muted =
+        speakerMutedRef.current || locallyMutedIdsRef.current.has(remoteId.toLowerCase());
+      if (!audioEl.muted && audioEl.paused) {
         void audioEl.play().catch(() => {});
       }
     }
@@ -1444,15 +1465,17 @@ export function usePartyVoice({
     };
   }, [activeRoom?.roomId, ensureKeepaliveAudio]);
 
-  // Sync speaker mute toggle across all remote audio elements
+  // Sync speaker mute & per-speaker local mute toggles across all remote audio elements
   useEffect(() => {
-    for (const audioEl of remoteAudioElsRef.current.values()) {
-      audioEl.muted = speakerMutedAll;
-      if (!speakerMutedAll && audioEl.paused) {
+    const mutedSet = new Set(locallyMutedPartyIds.map((id) => id.toLowerCase()));
+    for (const [remoteId, audioEl] of remoteAudioElsRef.current.entries()) {
+      const shouldMute = speakerMutedAll || mutedSet.has(remoteId.toLowerCase());
+      audioEl.muted = shouldMute;
+      if (!shouldMute && audioEl.paused) {
         void audioEl.play().catch(() => {});
       }
     }
-  }, [speakerMutedAll]);
+  }, [speakerMutedAll, locallyMutedPartyIds]);
 
   // Synchronize mic capture & peer offers cleanly when seat state or peer list changes
   useEffect(() => {
@@ -1604,6 +1627,7 @@ export function usePartyVoice({
     releaseLocalMic();
     stopAndClearLocalMusic();
     cleanupAllPeers();
+    setLocallyMutedPartyIds([]);
     ensureKeepaliveAudio(false);
     if (keepaliveElRef.current) {
       keepaliveElRef.current.removeAttribute("src");
@@ -1642,6 +1666,8 @@ export function usePartyVoice({
     micPermission,
     speakerMutedAll,
     setSpeakerMutedAll,
+    locallyMutedPartyIds,
+    toggleLocalSpeakerMute,
     requestMicPermission,
     unlockRoomAudio,
     recoverAudioAndPeers,

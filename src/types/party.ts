@@ -287,12 +287,24 @@ export interface PartyRoomSummary {
   isActive: boolean;
 }
 
+export interface PartySeatRequest {
+  partyId: string;
+  name: string;
+  dp: string;
+  level: number;
+  equippedFrameId?: PartyProfileFrameId;
+  country: string;
+  requestedAtIso: string;
+  preferredSeatIndex?: number;
+}
+
 export interface PartyRoomSnapshot extends PartyRoomSummary {
   seats: PartySeatState[];
   viewers: PartyPublicUserCard[];
   messages: PartyChatMessage[];
   mutedUsers: Record<string, PartyRoomMuteRecord>;
   roomAdmins: string[];
+  seatRequests?: PartySeatRequest[];
   ludoGame?: PartyLudoGameState | null;
 }
 

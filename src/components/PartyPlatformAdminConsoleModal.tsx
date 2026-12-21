@@ -8,7 +8,6 @@ import {
   Megaphone,
   MessageSquareOff,
   MicOff,
-  Power,
   RefreshCw,
   Search,
   Send,
@@ -139,31 +138,31 @@ export function PartyPlatformAdminConsoleModal({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       onClick={onClose}
-      className="fixed inset-0 z-[186] flex items-center justify-center bg-black/80 p-3 backdrop-blur-md sm:p-4"
+      className="fixed inset-0 z-[186] flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
     >
       <motion.div
         initial={{ scale: 0.94, y: 14 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.94, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border-2 border-[#E2B257]/70 bg-gradient-to-b from-[#260D17] via-[#17070F] to-[#11050A] text-white shadow-2xl"
+        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2B257]/30 bg-black/50 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE047] to-[#C8923E] text-[#1E0B0E] shadow-md">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
               <Crown className="h-5 w-5" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-display text-base font-extrabold text-white">
+                <h3 className="font-display text-base font-extrabold text-slate-900">
                   Platform Admin Powers Console
                 </h3>
-                <span className="rounded-md bg-[#FDE047] px-2 py-0.5 font-mono-tabular text-[10px] font-black text-[#1E0B0E]">
+                <span className="rounded-md bg-amber-100 px-2 py-0.5 font-mono-tabular text-[10px] font-black text-amber-900">
                   {profile.partyId}
                 </span>
               </div>
-              <p className="text-[11px] text-amber-100/80">
+              <p className="text-[11px] text-slate-500">
                 {isOfficial
                   ? "Official Platform Founder ID (501001) — Full Platform Powers Active"
                   : "Authorized Platform Admin — Live Moderation & Room Control"}
@@ -175,7 +174,7 @@ export function PartyPlatformAdminConsoleModal({
             <button
               type="button"
               onClick={() => void loadOverview()}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-amber-200 hover:bg-white/15"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
               title="Refresh"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
@@ -183,7 +182,8 @@ export function PartyPlatformAdminConsoleModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-amber-200 hover:bg-white/15"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+              aria-label="Close Platform Admin Console"
             >
               <X className="h-4 w-4" />
             </button>
@@ -191,11 +191,11 @@ export function PartyPlatformAdminConsoleModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/10 bg-black/30 px-4 py-2">
+        <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-slate-200 bg-slate-50 px-4 py-2">
           {(
             [
               { key: "users", label: `Users (${users.length})`, icon: Users },
-              { key: "rooms", label: `Live Rooms (${activeRooms.length})`, icon: Power },
+              { key: "rooms", label: `Live Rooms (${activeRooms.length})`, icon: X },
               {
                 key: "reports",
                 label: `Reports (${pendingReportsCount})`,
@@ -215,8 +215,8 @@ export function PartyPlatformAdminConsoleModal({
                 onClick={() => setTab(item.key)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold transition-colors ${
                   tab === item.key
-                    ? "bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-[#1E0B0E]"
-                    : "border border-white/12 bg-white/5 text-amber-100/85 hover:bg-white/10"
+                    ? "bg-slate-900 text-white"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -227,21 +227,21 @@ export function PartyPlatformAdminConsoleModal({
         </div>
 
         {/* Content */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/50 p-4 sm:p-5">
           {loading && users.length === 0 ? (
-            <div className="py-12 text-center text-xs text-amber-200/75">
+            <div className="py-12 text-center text-xs text-slate-500">
               Loading platform moderation console...
             </div>
           ) : tab === "users" ? (
             <div className="space-y-3">
               <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-amber-200/60" />
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder="Search Party ID, name, country..."
-                  className="h-10 w-full rounded-xl border border-white/15 bg-black/45 pr-3 pl-10 text-xs text-white placeholder:text-white/45 focus:border-[#FDE047] focus:outline-none"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white pr-3 pl-10 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none"
                 />
               </div>
 
@@ -257,8 +257,8 @@ export function PartyPlatformAdminConsoleModal({
                     key={u.partyId}
                     className={`rounded-2xl border p-3.5 ${
                       targetIsOfficial
-                        ? "border-[#FDE047]/65 bg-amber-950/35"
-                        : "border-white/12 bg-white/[0.04]"
+                        ? "border-amber-300 bg-amber-50/50"
+                        : "border-slate-200 bg-white"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -266,18 +266,18 @@ export function PartyPlatformAdminConsoleModal({
                         <PartyAvatar dp={u.dp} name={u.name} level={u.level} size="sm" />
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-xs font-extrabold text-white">{u.name}</p>
+                            <p className="text-xs font-extrabold text-slate-900">{u.name}</p>
                             <PartyLevelBadge xp={u.xp} size="xs" />
-                            <span className="font-mono-tabular text-[11px] font-bold text-[#FDE047]">
+                            <span className="font-mono-tabular text-[11px] font-bold text-slate-600">
                               {u.partyId}
                             </span>
                             {targetIsOfficial && (
-                              <span className="rounded bg-[#FDE047] px-1.5 py-0.5 text-[9px] font-black text-[#1E0B0E]">
+                              <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[9px] font-black text-amber-950">
                                 OFFICIAL 501001
                               </span>
                             )}
                           </div>
-                          <p className="text-[10px] text-amber-100/75">
+                          <p className="text-[10px] text-slate-500">
                             {getCountryMeta(u.country).flag} {u.country} ·{" "}
                             {u.xp.toLocaleString("en-IN")} XP
                           </p>
@@ -303,10 +303,10 @@ export function PartyPlatformAdminConsoleModal({
                       </div>
                     </div>
 
-                    {/* Admin Level Promotion Control (Works for any user including 501001) */}
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2B257]/25 bg-black/35 px-3 py-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-200">
-                        <Trophy className="h-3.5 w-3.5 text-[#FDE047]" />
+                    {/* Admin Level Promotion Control */}
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                        <Trophy className="h-3.5 w-3.5 text-amber-600" />
                         <span>Promote Level (1–120):</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -330,8 +330,8 @@ export function PartyPlatformAdminConsoleModal({
                             }}
                             className={`rounded-lg border px-2 py-1 font-mono-tabular text-[10px] font-extrabold transition ${
                               u.level === presetLv
-                                ? "border-[#FDE047] bg-[#FDE047] text-[#1E0B0E]"
-                                : "border-white/15 bg-white/5 text-amber-100 hover:bg-white/15"
+                                ? "border-slate-900 bg-slate-900 text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
                             }`}
                           >
                             Lv.{presetLv}
@@ -348,7 +348,7 @@ export function PartyPlatformAdminConsoleModal({
                               [u.partyId]: e.target.value,
                             }))
                           }
-                          className="h-7 w-16 rounded-lg border border-white/20 bg-black/50 px-2 text-center font-mono-tabular text-xs font-extrabold text-white focus:border-[#FDE047] focus:outline-none"
+                          className="h-7 w-16 rounded-lg border border-slate-200 bg-white px-2 text-center font-mono-tabular text-xs font-extrabold text-slate-900 focus:border-rose-500 focus:outline-none"
                         />
                         <button
                           type="button"
@@ -367,7 +367,7 @@ export function PartyPlatformAdminConsoleModal({
                               return res.message;
                             });
                           }}
-                          className="rounded-lg bg-gradient-to-r from-[#C8923E] to-[#FDE047] px-2.5 py-1 text-[10px] font-black text-[#1E0B0E] hover:brightness-105 disabled:opacity-50"
+                          className="rounded-lg bg-rose-600 px-2.5 py-1 text-[10px] font-black text-white hover:bg-rose-700 disabled:opacity-50"
                         >
                           Set Level
                         </button>
@@ -375,7 +375,7 @@ export function PartyPlatformAdminConsoleModal({
                     </div>
 
                     {!targetIsOfficial && (
-                      <div className="mt-3 space-y-2 border-t border-white/10 pt-2.5">
+                      <div className="mt-3 space-y-2 border-t border-slate-100 pt-2.5">
                         <input
                           type="text"
                           value={banReasonById[u.partyId] || ""}
@@ -386,7 +386,7 @@ export function PartyPlatformAdminConsoleModal({
                             }))
                           }
                           placeholder="Reason for suspension / ban (required for Suspend)..."
-                          className="w-full rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/40"
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-900 placeholder:text-slate-400"
                         />
                         <div className="flex flex-wrap gap-1.5">
                           <button
@@ -408,7 +408,7 @@ export function PartyPlatformAdminConsoleModal({
                             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
                               isMicBanned
                                 ? "bg-emerald-600 text-white"
-                                : "bg-purple-700 text-white hover:bg-purple-600"
+                                : "bg-purple-600 text-white hover:bg-purple-700"
                             }`}
                           >
                             <MicOff className="h-3 w-3" />
@@ -434,7 +434,7 @@ export function PartyPlatformAdminConsoleModal({
                             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
                               isMuted
                                 ? "bg-emerald-600 text-white"
-                                : "bg-amber-600 text-white hover:bg-amber-500"
+                                : "bg-amber-600 text-white hover:bg-amber-700"
                             }`}
                           >
                             <MessageSquareOff className="h-3 w-3" />
@@ -464,7 +464,7 @@ export function PartyPlatformAdminConsoleModal({
                             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
                               isBanned
                                 ? "bg-emerald-600 text-white"
-                                : "bg-rose-700 text-white hover:bg-rose-600"
+                                : "bg-rose-600 text-white hover:bg-rose-700"
                             }`}
                           >
                             <Ban className="h-3 w-3" />
@@ -473,8 +473,8 @@ export function PartyPlatformAdminConsoleModal({
 
                           {normalizePartyIdInput(u.partyId) !== normalizePartyIdInput(profile.partyId) && (
                             deleteConfirmId === u.partyId ? (
-                              <div className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-rose-950/60 px-2 py-0.5">
-                                <span className="text-[10px] font-extrabold text-rose-200">
+                              <div className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5">
+                                <span className="text-[10px] font-extrabold text-rose-700">
                                   Delete forever?
                                 </span>
                                 <button
@@ -490,7 +490,7 @@ export function PartyPlatformAdminConsoleModal({
                                       return res.message;
                                     })
                                   }
-                                  className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white hover:bg-rose-500 disabled:opacity-50"
+                                  className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white hover:bg-rose-700 disabled:opacity-50"
                                 >
                                   {busyKey === `del:${u.partyId}` ? "Deleting..." : "Confirm"}
                                 </button>
@@ -498,7 +498,7 @@ export function PartyPlatformAdminConsoleModal({
                                   type="button"
                                   disabled={busyKey === `del:${u.partyId}`}
                                   onClick={() => setDeleteConfirmId("")}
-                                  className="rounded bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-white/25"
+                                  className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-300"
                                 >
                                   Cancel
                                 </button>
@@ -507,7 +507,7 @@ export function PartyPlatformAdminConsoleModal({
                               <button
                                 type="button"
                                 onClick={() => setDeleteConfirmId(u.partyId)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-900/60 px-2.5 py-1 text-[11px] font-bold text-rose-100 hover:bg-rose-700"
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
                               >
                                 <Trash2 className="h-3 w-3" />
                                 <span>Delete Account</span>
@@ -524,20 +524,20 @@ export function PartyPlatformAdminConsoleModal({
           ) : tab === "rooms" ? (
             <div className="space-y-2.5">
               {activeRooms.length === 0 ? (
-                <p className="py-10 text-center text-xs text-amber-200/70">
+                <p className="py-10 text-center text-xs text-slate-500">
                   No active Party Rooms right now.
                 </p>
               ) : (
                 activeRooms.map((rm) => (
                   <div
                     key={rm.roomId}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/[0.04] p-3.5"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <PartyAvatar dp={rm.hostDp} name={rm.hostName} size="sm" />
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold text-white">{rm.title}</p>
-                        <p className="font-mono-tabular text-[11px] text-amber-100/75">
+                        <p className="truncate text-xs font-extrabold text-slate-900">{rm.title}</p>
+                        <p className="font-mono-tabular text-[11px] text-slate-500">
                           {rm.roomId} · Host {rm.hostName} ({rm.hostPartyId}) · {rm.viewerCount}{" "}
                           viewers
                         </p>
@@ -555,9 +555,9 @@ export function PartyPlatformAdminConsoleModal({
                           return res.message;
                         })
                       }
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-rose-700"
                     >
-                      <Power className="h-3.5 w-3.5" />
+                      <X className="h-3.5 w-3.5" />
                       <span>Close Room</span>
                     </button>
                   </div>
@@ -567,21 +567,21 @@ export function PartyPlatformAdminConsoleModal({
           ) : tab === "reports" ? (
             <div className="space-y-3">
               {reports.length === 0 ? (
-                <p className="py-10 text-center text-xs text-amber-200/70">
+                <p className="py-10 text-center text-xs text-slate-500">
                   No user/comment reports submitted yet.
                 </p>
               ) : (
                 reports.slice(0, 40).map((rpt) => (
                   <div
                     key={rpt.id}
-                    className="rounded-2xl border border-white/12 bg-white/[0.04] p-3.5"
+                    className="rounded-2xl border border-slate-200 bg-white p-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE047] uppercase">
+                        <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 uppercase">
                           {rpt.reportType}
                         </span>
-                        <span className="text-xs font-extrabold text-white">
+                        <span className="text-xs font-extrabold text-slate-900">
                           Target: {rpt.targetName} ({rpt.targetPartyId})
                         </span>
                       </div>
@@ -595,18 +595,18 @@ export function PartyPlatformAdminConsoleModal({
                         {rpt.status}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-xs text-amber-100/85">
-                      Reason: <strong>{rpt.reason}</strong>
+                    <p className="mt-1.5 text-xs text-slate-600">
+                      Reason: <strong className="text-slate-900">{rpt.reason}</strong>
                       {rpt.evidenceCommentText ? ` · Comment: "${rpt.evidenceCommentText}"` : ""}
                     </p>
                     {rpt.status === "pending" ? (
                       <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {(
                           [
-                            { action: "mic_ban", label: "Mic Ban 24h", cls: "bg-purple-700" },
-                            { action: "comment_ban", label: "Chat Ban 24h", cls: "bg-amber-600" },
-                            { action: "account_suspend", label: "Suspend 24h", cls: "bg-rose-700" },
-                            { action: "dismiss", label: "Dismiss", cls: "bg-white/15" },
+                            { action: "mic_ban", label: "Mic Ban 24h", cls: "bg-purple-600 text-white" },
+                            { action: "comment_ban", label: "Chat Ban 24h", cls: "bg-amber-600 text-white" },
+                            { action: "account_suspend", label: "Suspend 24h", cls: "bg-rose-600 text-white" },
+                            { action: "dismiss", label: "Dismiss", cls: "bg-slate-200 text-slate-700" },
                           ] as Array<{
                             action: PartyReportPenaltyType | "dismiss";
                             label: string;
@@ -631,14 +631,14 @@ export function PartyPlatformAdminConsoleModal({
                                 return res.message;
                               })
                             }
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-bold text-white ${opt.cls}`}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${opt.cls}`}
                           >
                             {opt.label}
                           </button>
                         ))}
                       </div>
                     ) : (
-                      <p className="mt-1.5 flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                      <p className="mt-1.5 flex items-center gap-1 text-[11px] font-bold text-emerald-700">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>Resolved ({rpt.adminPenaltyType || "dismissed"})</span>
                       </p>
@@ -655,14 +655,14 @@ export function PartyPlatformAdminConsoleModal({
                 onChange={(e) => setSysTitle(e.target.value)}
                 maxLength={80}
                 placeholder="System broadcast title..."
-                className="h-10 w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs font-bold text-white"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900"
               />
               <select
                 value={sysPriority}
                 onChange={(e) =>
                   setSysPriority(e.target.value as "normal" | "important" | "urgent")
                 }
-                className="h-10 w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs font-bold text-white"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900"
               >
                 <option value="normal">Normal Notice</option>
                 <option value="important">Important Announcement</option>
@@ -674,7 +674,7 @@ export function PartyPlatformAdminConsoleModal({
                 onChange={(e) => setSysBody(e.target.value)}
                 maxLength={600}
                 placeholder="Write a global TEAM PARTY announcement..."
-                className="w-full rounded-xl border border-white/15 bg-black/45 p-3 text-xs text-white placeholder:text-white/40"
+                className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-900 placeholder:text-slate-400"
               />
               <button
                 type="button"
@@ -693,7 +693,7 @@ export function PartyPlatformAdminConsoleModal({
                     return res.message;
                   })
                 }
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-xs font-black text-[#1E0B0E] disabled:opacity-50"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-rose-600 text-xs font-black text-white hover:bg-rose-700 disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
                 <span>Send Global System Message</span>
@@ -704,10 +704,10 @@ export function PartyPlatformAdminConsoleModal({
                   {systemMessages.slice(0, 6).map((sm) => (
                     <div
                       key={sm.id}
-                      className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5 text-xs"
+                      className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs"
                     >
-                      <p className="font-extrabold text-[#FDE047]">{sm.title}</p>
-                      <p className="mt-0.5 text-amber-100/85">{sm.message}</p>
+                      <p className="font-extrabold text-slate-900">{sm.title}</p>
+                      <p className="mt-0.5 text-slate-600">{sm.message}</p>
                     </div>
                   ))}
                 </div>
@@ -715,9 +715,9 @@ export function PartyPlatformAdminConsoleModal({
             </div>
           ) : (
             <div className="space-y-3">
-              <p className="text-xs text-amber-100/80">
+              <p className="text-xs text-slate-600">
                 Add or remove Platform Admins here (or from Admin Portal). Official ID{" "}
-                <strong className="text-[#FDE047]">{OFFICIAL_PLATFORM_ADMIN_ID}</strong> is
+                <strong className="text-slate-900">{OFFICIAL_PLATFORM_ADMIN_ID}</strong> is
                 permanently built-in.
               </p>
               <div className="flex gap-2">
@@ -726,7 +726,7 @@ export function PartyPlatformAdminConsoleModal({
                   value={newAdminId}
                   onChange={(e) => setNewAdminId(e.target.value)}
                   placeholder="Enter Party ID (e.g. 501002 or TP-501002)..."
-                  className="h-10 flex-1 rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-white/40"
+                  className="h-10 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400"
                 />
                 <button
                   type="button"
@@ -742,7 +742,7 @@ export function PartyPlatformAdminConsoleModal({
                       return res.message;
                     })
                   }
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#C8923E] to-[#E5B85C] px-4 text-xs font-black text-[#1E0B0E] disabled:opacity-50"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
                   <span>Add Admin</span>
@@ -755,7 +755,7 @@ export function PartyPlatformAdminConsoleModal({
                   return (
                     <div
                       key={pid}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-white/[0.04] p-3"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
                     >
                       <div className="flex items-center gap-2.5">
                         <PartyAvatar
@@ -764,10 +764,10 @@ export function PartyPlatformAdminConsoleModal({
                           size="sm"
                         />
                         <div>
-                          <p className="text-xs font-extrabold text-white">
+                          <p className="text-xs font-extrabold text-slate-900">
                             {matched?.name || pid}
                           </p>
-                          <p className="font-mono-tabular text-[11px] font-bold text-[#FDE047]">
+                          <p className="font-mono-tabular text-[11px] font-bold text-slate-500">
                             {pid} {official ? "· Official Built-In (Locked)" : "· Platform Admin"}
                           </p>
                         </div>
@@ -784,7 +784,7 @@ export function PartyPlatformAdminConsoleModal({
                               return res.message;
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600/80 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-600"
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
                         >
                           <Trash2 className="h-3 w-3" />
                           <span>Remove</span>

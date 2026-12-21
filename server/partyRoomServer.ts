@@ -123,6 +123,7 @@ interface LiveRoomRuntime {
   roomAdmins: Set<string>;
   mutedUsers: Record<string, PartyRoomMuteRecord>;
   messages: PartyChatMessage[];
+  seatRequests: Array<{ partyId: string; requestedAtIso: string; preferredSeatIndex?: number }>;
   createdAtIso: string;
   isActive: boolean;
   referralAwardedPairs: Set<string>;
@@ -754,6 +755,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           createdAtIso: new Date().toISOString(),
         },
       ],
+      seatRequests: [],
       createdAtIso: stored.createdAtIso,
       isActive: true,
       referralAwardedPairs: new Set<string>(),
@@ -1128,6 +1130,30 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       };
     });
 
+    const seatedIdsLower = new Set(
+      room.seats.filter((s) => Boolean(s.occupantPartyId)).map((s) => s.occupantPartyId!.toLowerCase())
+    );
+    room.seatRequests = room.seatRequests.filter((req) => {
+      const low = req.partyId.toLowerCase();
+      return !seatedIdsLower.has(low) && audienceIds.has(req.partyId);
+    });
+    const seatRequests = room.seatRequests
+      .map((req) => {
+        const u = userById.get(req.partyId);
+        if (!u) return null;
+        return {
+          partyId: u.partyId,
+          name: u.name,
+          dp: u.dp,
+          level: calculatePartyLevel(u.xp).level,
+          equippedFrameId: u.equippedFrameId,
+          country: u.country || "India",
+          requestedAtIso: req.requestedAtIso,
+          preferredSeatIndex: req.preferredSeatIndex,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
     return {
       ...summary,
       seats,
@@ -1135,6 +1161,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       messages: enrichedMessages,
       mutedUsers: activeMutes,
       roomAdmins: Array.from(room.roomAdmins),
+      seatRequests,
       ludoGame: room.ludoGame,
     };
   }
@@ -1315,6 +1342,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     );
     if (!stillConnectedInRoom) {
       room.viewers.delete(partyId);
+      room.seatRequests = room.seatRequests.filter(
+        (req) => req.partyId.toLowerCase() !== partyId.toLowerCase()
+      );
       for (const seat of room.seats) {
         if (seat.occupantPartyId === partyId) {
           seat.occupantPartyId = null;
@@ -3417,6 +3447,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           createdAtIso: nowIso,
         },
       ],
+      seatRequests: [],
       createdAtIso: nowIso,
       isActive: true,
       referralAwardedPairs: new Set<string>(),
@@ -5357,6 +5388,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         chosenSeat.isMutedByHost = actorMicBanned;
         chosenSeat.isSelfMuted = actorMicBanned ? true : Boolean(msg.muted);
         chosenSeat.isSpeaking = false;
+        targetRoom.seatRequests = targetRoom.seatRequests.filter(
+          (r) => r.partyId.toLowerCase() !== actor.partyId.toLowerCase()
+        );
         if (actorMicBanned) {
           sendWs(ws, {
             type: "error",
@@ -5451,8 +5485,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       };
 
       if (type === "host_lock_all_seats") {
-        if (!isHost) {
-          sendWs(ws, { type: "error", message: "Only the Room Host can lock or unlock all seats." });
+        if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+          sendWs(ws, {
+            type: "error",
+            message: "Only the Room Host or Room Admin can lock or unlock all seats.",
+          });
           return;
         }
         const shouldLock = Boolean(msg.lock);
@@ -5462,6 +5499,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           }
         }
         persistRoomMetadata(room, db);
+        const actorRoleLabel = isHost
+          ? "Host"
+          : isPlatformAdm
+            ? "Admin"
+            : `Room Admin ${actor.name}`;
         appendRoomMessage(room, {
           id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
           roomId: room.roomId,
@@ -5472,8 +5514,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           senderLevel: actorLevel,
           senderCountry: actor.country,
           text: shouldLock
-            ? "🔒 Host locked all Crown Seats (Invite-Only Mode — Host can still invite guests onto locked seats)."
-            : "🔓 Host unlocked all Crown Seats! Audience can take open seats freely.",
+            ? `🔒 ${actorRoleLabel} locked all Crown Seats (participants cannot take seats unless invited or unlocked).`
+            : `🔓 ${actorRoleLabel} unlocked all Crown Seats! Participants can take open seats freely.`,
           createdAtIso: new Date().toISOString(),
         });
         broadcastRoomSnapshot(room);
@@ -5776,12 +5818,134 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         targetSeat.isMutedByHost = actorMicBanned;
         targetSeat.isSelfMuted = actorMicBanned ? true : Boolean(msg.muted);
         targetSeat.isSpeaking = false;
+        room.seatRequests = room.seatRequests.filter(
+          (req) => req.partyId.toLowerCase() !== actor.partyId.toLowerCase()
+        );
         if (actorMicBanned) {
           sendWs(ws, {
             type: "error",
             message: `Your mic is banned by Admin (${formatRemainingRestriction(actor.globalMicBannedUntilIso)}).`,
           });
         }
+        broadcastRoomSnapshot(room);
+        broadcastRoomsUpdated(db);
+        return;
+      }
+
+      if (type === "seat_request_send") {
+        if (isHost) {
+          sendWs(ws, { type: "info", message: "You are the Host — tap any seat directly." });
+          return;
+        }
+        if (room.seats.some((s) => s.occupantPartyId === actor.partyId)) {
+          sendWs(ws, { type: "info", message: "You are already on a stage seat." });
+          return;
+        }
+        const already = room.seatRequests.some(
+          (req) => req.partyId.toLowerCase() === actor.partyId.toLowerCase()
+        );
+        if (already) {
+          sendWs(ws, { type: "info", message: "Your mic request is already pending approval." });
+          return;
+        }
+        const prefIdx = Number(msg.seatIndex);
+        room.seatRequests.push({
+          partyId: actor.partyId,
+          requestedAtIso: new Date().toISOString(),
+          preferredSeatIndex:
+            Number.isInteger(prefIdx) && prefIdx >= 1 && prefIdx < room.seats.length
+              ? prefIdx
+              : undefined,
+        });
+        sendWs(ws, { type: "info", message: "Mic request sent! Waiting for Host approval." });
+        sendToPartyUser(room.hostPartyId, {
+          type: "info",
+          message: `${actor.name} requested a mic seat.`,
+        });
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "seat_request_cancel") {
+        const before = room.seatRequests.length;
+        room.seatRequests = room.seatRequests.filter(
+          (req) => req.partyId.toLowerCase() !== actor.partyId.toLowerCase()
+        );
+        if (room.seatRequests.length !== before) {
+          sendWs(ws, { type: "info", message: "Mic request cancelled." });
+          broadcastRoomSnapshot(room);
+        }
+        return;
+      }
+
+      if (type === "seat_request_resolve") {
+        if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+          sendWs(ws, {
+            type: "error",
+            message: "Only the Room Host or Room Admin can approve or reject mic requests.",
+          });
+          return;
+        }
+        const targetId = String(msg.targetPartyId || "").trim();
+        const decision = String(msg.decision || "").toLowerCase();
+        if (!targetId || (decision !== "approve" && decision !== "reject")) return;
+        const reqIdx = room.seatRequests.findIndex(
+          (r) => r.partyId.toLowerCase() === targetId.toLowerCase()
+        );
+        if (reqIdx === -1) {
+          broadcastRoomSnapshot(room);
+          return;
+        }
+        const reqItem = room.seatRequests[reqIdx];
+        const targetUser = partyData.users.find(
+          (u) => u.partyId.toLowerCase() === reqItem.partyId.toLowerCase()
+        );
+        if (decision === "reject") {
+          room.seatRequests.splice(reqIdx, 1);
+          if (targetUser) {
+            sendToPartyUser(targetUser.partyId, {
+              type: "info",
+              message: `Your mic request in "${room.title}" was declined.`,
+            });
+          }
+          broadcastRoomSnapshot(room);
+          return;
+        }
+        if (!targetUser) {
+          room.seatRequests.splice(reqIdx, 1);
+          broadcastRoomSnapshot(room);
+          return;
+        }
+        if (room.seats.some((s) => s.occupantPartyId === targetUser.partyId)) {
+          room.seatRequests.splice(reqIdx, 1);
+          broadcastRoomSnapshot(room);
+          return;
+        }
+        const pref = reqItem.preferredSeatIndex;
+        let openSeat =
+          typeof pref === "number" &&
+          pref >= 1 &&
+          pref < room.seats.length &&
+          !room.seats[pref].occupantPartyId
+            ? room.seats[pref]
+            : undefined;
+        if (!openSeat) {
+          openSeat = room.seats.find((s) => s.seatIndex >= 1 && !s.occupantPartyId);
+        }
+        if (!openSeat) {
+          sendWs(ws, { type: "error", message: "No empty seats available on stage right now." });
+          return;
+        }
+        room.seatRequests.splice(reqIdx, 1);
+        const targetMicBanned = isTimeRestrictionActive(targetUser.globalMicBannedUntilIso);
+        openSeat.occupantPartyId = targetUser.partyId;
+        openSeat.isMutedByHost = targetMicBanned;
+        openSeat.isSelfMuted = targetMicBanned ? true : false;
+        openSeat.isSpeaking = false;
+        sendToPartyUser(targetUser.partyId, {
+          type: "info",
+          message: `Approved! You are now seated on stage in "${room.title}".`,
+        });
         broadcastRoomSnapshot(room);
         broadcastRoomsUpdated(db);
         return;
@@ -5852,21 +6016,47 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       if (type === "host_seat_action") {
         const seatIndex = Number(msg.seatIndex);
         const action = String(msg.action || "");
-        if (!Number.isInteger(seatIndex) || seatIndex < 1 || seatIndex >= room.seats.length) return;
+        if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= room.seats.length) return;
         const seat = room.seats[seatIndex];
 
         if (action === "lock" || action === "unlock") {
-          if (!isHost) {
-            sendWs(ws, { type: "error", message: "Only the Room Host can lock or unlock seats." });
+          if (seatIndex < 1) return;
+          if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+            sendWs(ws, {
+              type: "error",
+              message: "Only the Room Host or Room Admin can lock or unlock individual seats.",
+            });
             return;
+          }
+          const shouldVacate = action === "lock" && Boolean(msg.vacate);
+          let vacated = false;
+          if (shouldVacate && seat.occupantPartyId) {
+            const perm = checkModerationPermission(seat.occupantPartyId);
+            if (!perm.ok) {
+              sendWs(ws, { type: "error", message: perm.error });
+              return;
+            }
+            broadcastToRoom(room.roomId, {
+              type: "webrtc_peer_left",
+              partyId: seat.occupantPartyId,
+            });
+            seat.occupantPartyId = null;
+            seat.isMutedByHost = false;
+            seat.isSelfMuted = true;
+            seat.isSpeaking = false;
+            vacated = true;
           }
           seat.isLocked = action === "lock";
           persistRoomMetadata(room, db);
           broadcastRoomSnapshot(room);
+          if (vacated) {
+            broadcastRoomsUpdated(db);
+          }
           return;
         }
 
         if (action === "mute" || action === "unmute" || action === "kick") {
+          if (action === "kick" && seatIndex < 1) return;
           if (!seat.occupantPartyId) return;
           const perm = checkModerationPermission(seat.occupantPartyId);
           if (!perm.ok) {
@@ -5877,6 +6067,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             seat.isMutedByHost = true;
             seat.isSpeaking = false;
           } else if (action === "unmute") {
+            if (isTimeRestrictionActive(perm.targetUser?.globalMicBannedUntilIso)) {
+              sendWs(ws, {
+                type: "error",
+                message: `${perm.targetUser?.name || "Speaker"} has an active global mic ban.`,
+              });
+              return;
+            }
             seat.isMutedByHost = false;
           } else if (action === "kick") {
             broadcastToRoom(room.roomId, {
@@ -5893,6 +6090,55 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             broadcastRoomsUpdated(db);
           }
           return;
+        }
+        return;
+      }
+
+      if (type === "host_mute_all_mics") {
+        if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+          sendWs(ws, {
+            type: "error",
+            message: "Only the Room Host or Room Admin can mute/unmute all stage speakers.",
+          });
+          return;
+        }
+        const shouldMute = Boolean(msg.muted);
+        let changedCount = 0;
+        for (const s of room.seats) {
+          if (s.seatIndex < 1 || !s.occupantPartyId) continue;
+          const perm = checkModerationPermission(s.occupantPartyId);
+          if (!perm.ok) continue;
+          if (shouldMute) {
+            if (!s.isMutedByHost) {
+              s.isMutedByHost = true;
+              s.isSpeaking = false;
+              changedCount++;
+            }
+          } else {
+            if (isTimeRestrictionActive(perm.targetUser?.globalMicBannedUntilIso)) continue;
+            if (s.isMutedByHost) {
+              s.isMutedByHost = false;
+              changedCount++;
+            }
+          }
+        }
+        if (changedCount > 0) {
+          const actorRole = isHost ? "Host" : `Room Admin ${actor.name}`;
+          appendRoomMessage(room, {
+            id: `SYS-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "system",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: actorLevel,
+            senderCountry: actor.country,
+            text: shouldMute
+              ? `🔇 ${actorRole} muted ${changedCount} speaker mic${changedCount > 1 ? "s" : ""} on stage.`
+              : `🎙️ ${actorRole} unmuted ${changedCount} speaker mic${changedCount > 1 ? "s" : ""} on stage.`,
+            createdAtIso: new Date().toISOString(),
+          });
+          broadcastRoomSnapshot(room);
         }
         return;
       }
