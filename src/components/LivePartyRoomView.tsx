@@ -587,6 +587,11 @@ export function LivePartyRoomView({
 
   // Modals / Sheets
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const showProfileModalRef = useRef(false);
+  showProfileModalRef.current = showProfileModal;
+  const wasProfileModalOpenRef = useRef(false);
+  const profileMutationSeqRef = useRef(0);
+  const latestSavedProfileUpdatedAtRef = useRef("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showBlacklistModal, setShowBlacklistModal] = useState(false);
   const [showViewersModal, setShowViewersModal] = useState(false);
@@ -1109,6 +1114,7 @@ export function LivePartyRoomView({
 
   // Load saved session & active rooms on mount (with silent Firebase auto-restore across deployments)
   const loadLobbyState = useCallback(async () => {
+    const seqAtStart = profileMutationSeqRef.current;
     try {
       const res = await fetchPartyMe(tokenRef.current || undefined);
       setRooms(res.rooms || []);
@@ -1118,9 +1124,18 @@ export function LivePartyRoomView({
       }
       if (res.profile) {
         manualLogoutRef.current = false;
-        setProfile(res.profile);
         if (res.sessionToken) updateToken(res.sessionToken);
-        syncProfileForm(res.profile);
+        const savedAtTs = Date.parse(latestSavedProfileUpdatedAtRef.current || "");
+        const fetchedAtTs = Date.parse(res.profile.updatedAtIso || "");
+        const isStaleFetch =
+          profileMutationSeqRef.current !== seqAtStart ||
+          (!Number.isNaN(savedAtTs) && !Number.isNaN(fetchedAtTs) && fetchedAtTs < savedAtTs);
+        if (!isStaleFetch) {
+          setProfile(res.profile);
+          if (!showProfileModalRef.current) {
+            syncProfileForm(res.profile);
+          }
+        }
         if (!res.profile.profileCompleted && !isTimeRestrictionActive(res.profile.bannedUntilIso)) {
           setShowProfileModal(true);
         }
@@ -1135,12 +1150,21 @@ export function LivePartyRoomView({
               const restored = await authPartyWithGoogle(fbIdToken, true);
               if (restored.profile) {
                 updateToken(restored.sessionToken);
-                setProfile(restored.profile);
                 setRooms(restored.rooms || []);
                 if (Array.isArray(restored.systemMessages)) {
                   setSystemMessages(restored.systemMessages);
                 }
-                syncProfileForm(restored.profile);
+                const savedAtTs = Date.parse(latestSavedProfileUpdatedAtRef.current || "");
+                const restoredAtTs = Date.parse(restored.profile.updatedAtIso || "");
+                const isStaleRestore =
+                  profileMutationSeqRef.current !== seqAtStart ||
+                  (!Number.isNaN(savedAtTs) && !Number.isNaN(restoredAtTs) && restoredAtTs < savedAtTs);
+                if (!isStaleRestore) {
+                  setProfile(restored.profile);
+                  if (!showProfileModalRef.current) {
+                    syncProfileForm(restored.profile);
+                  }
+                }
                 if (
                   !restored.profile.profileCompleted &&
                   !isTimeRestrictionActive(restored.profile.bannedUntilIso)
@@ -1388,8 +1412,11 @@ export function LivePartyRoomView({
         if (type === "profile_updated") {
           const updated = msg.profile as PartyUserProfile | undefined;
           if (updated) {
+            latestSavedProfileUpdatedAtRef.current = updated.updatedAtIso || latestSavedProfileUpdatedAtRef.current;
             setProfile(updated);
-            syncProfileForm(updated);
+            if (!showProfileModalRef.current) {
+              syncProfileForm(updated);
+            }
           }
           return;
         }
@@ -1608,7 +1635,28 @@ export function LivePartyRoomView({
         if (type === "user_moderation_updated") {
           const nextProf = msg.profile as PartyUserProfile | undefined;
           if (nextProf) {
-            setProfile(nextProf);
+            setProfile((prev) => {
+              if (prev && prev.partyId === nextProf.partyId) {
+                const prevTs = Date.parse(prev.updatedAtIso || "");
+                const nextTs = Date.parse(nextProf.updatedAtIso || "");
+                const savedTs = Date.parse(latestSavedProfileUpdatedAtRef.current || "");
+                if (
+                  (!Number.isNaN(prevTs) && !Number.isNaN(nextTs) && nextTs < prevTs) ||
+                  (!Number.isNaN(savedTs) && !Number.isNaN(nextTs) && nextTs < savedTs)
+                ) {
+                  return {
+                    ...nextProf,
+                    name: prev.name,
+                    dp: prev.dp,
+                    bio: prev.bio,
+                    gender: prev.gender,
+                    dob: prev.dob,
+                    updatedAtIso: prev.updatedAtIso,
+                  };
+                }
+              }
+              return nextProf;
+            });
             if (isTimeRestrictionActive(nextProf.globalMicBannedUntilIso)) {
               onToastRef.current(
                 `Mic Banned (${formatRemainingRestriction(nextProf.globalMicBannedUntilIso)})${
@@ -2017,9 +2065,11 @@ export function LivePartyRoomView({
     };
   }, [activeRoom?.roomId]);
 
-  // Always sync latest profile values whenever Profile Edit modal opens
+  // Sync profile fields only when Profile Edit modal transitions open (never clobber unsaved edits on focus resume)
   useEffect(() => {
-    if (showProfileModal && profile) {
+    const justOpened = showProfileModal && !wasProfileModalOpenRef.current;
+    wasProfileModalOpenRef.current = showProfileModal;
+    if (justOpened && profile) {
       syncProfileForm(profile);
       setProfileSaveError("");
     }
@@ -2374,6 +2424,7 @@ export function LivePartyRoomView({
       return;
     }
 
+    profileMutationSeqRef.current += 1;
     setSavingProfile(true);
     try {
       const res = await updatePartyProfile(
@@ -2389,6 +2440,8 @@ export function LivePartyRoomView({
       );
       const saved = res.profile;
       const savedAge = saved.dob ? calculateAgeFromDob(saved.dob) : null;
+      profileMutationSeqRef.current += 1;
+      latestSavedProfileUpdatedAtRef.current = saved.updatedAtIso || new Date().toISOString();
       setProfile(saved);
       syncProfileForm(saved);
 
@@ -7944,7 +7997,11 @@ export function LivePartyRoomView({
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
                         className="hidden"
-                        onChange={(e) => void handleDpFileUpload(e.target.files?.[0])}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.currentTarget.value = "";
+                          void handleDpFileUpload(file);
+                        }}
                       />
                     </label>
                     <div className="flex flex-wrap gap-1.5">

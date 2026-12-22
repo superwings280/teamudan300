@@ -1747,7 +1747,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
       for (const client of connectedClients) {
         if (client.partyId === u.partyId) {
-          sendWs(client.ws, { type: "user_moderation_updated", profile: u });
+          sendWs(client.ws, {
+            type: "user_moderation_updated",
+            profile: enrichProfileForClient(db, u),
+          });
         }
       }
     }
@@ -2039,7 +2042,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     user.updatedAtIso = new Date().toISOString();
     user.sheetSynced = false;
     saveDatabase(db);
-    schedulePartySheetPush(false);
+    schedulePartySheetPush(true);
 
     // Refresh any room this user is currently inside AND update lobby room cards + user sockets immediately
     const currentRoom = findLiveRoomOfUser(user.partyId);

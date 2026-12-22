@@ -1330,8 +1330,16 @@ function recordSheetSyncSnapshot(db: StoredPortalDatabase, clearTombstones = fal
       adminNote: rd.adminNote || "",
     };
   }
+  const prevUserBaselines = snap.partyUserBaselines || {};
   snap.partyUserBaselines = {};
   for (const u of partyData.users) {
+    // Never record unpushed local profile edits (especially DP) as the synced Google Sheet baseline
+    if (!clearTombstones && u.sheetSynced === false) {
+      if (prevUserBaselines[u.partyId]) {
+        snap.partyUserBaselines[u.partyId] = prevUserBaselines[u.partyId];
+      }
+      continue;
+    }
     snap.partyUserBaselines[u.partyId] = {
       name: u.name,
       gender: u.gender,
@@ -2532,7 +2540,7 @@ function applyPulledSheetState(
         rawGender === "female" || rawGender === "other" ? rawGender : "male";
       const sheetDobRaw = String(rawUser.dob ?? "").trim().slice(0, 10);
       const sheetCountryRaw = String(rawUser.country ?? "").trim().slice(0, 40) || "India";
-      const sheetDpRaw = String(rawUser.dp ?? "").trim();
+      const sheetDpRaw = String(rawUser.dp ?? "").replace(/^'+/, "").trim();
       const sheetBioRaw = String(rawUser.bio ?? "").trim().slice(0, 160);
       const sheetXpRaw = Number(rawUser.xp);
       const sheetWatchMins = Math.max(0, Math.round(Number(rawUser.watchMinutesTotal || 0) || 0));
@@ -2792,7 +2800,7 @@ function applyPulledSheetState(
       if (
         sheetNameRaw &&
         ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync) ||
           (base && sheetNameRaw !== base.name && (!hasPendingLocalSync || existing.name === base.name)))
       ) {
         const nextName = sheetNameRaw.slice(0, 32);
@@ -2803,7 +2811,7 @@ function applyPulledSheetState(
       }
       if (
         (isInitialSheetHydration && !base) ||
-        (sheetIsNewer && !hasPendingLocalSync) ||
+        (!base && sheetIsNewer && !hasPendingLocalSync) ||
         (base && sheetGender !== base.gender && (!hasPendingLocalSync || existing.gender === base.gender))
       ) {
         if (sheetGender !== existing.gender) {
@@ -2814,7 +2822,7 @@ function applyPulledSheetState(
       if (
         /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) &&
         ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync) ||
           (base && sheetDobRaw !== base.dob && (!hasPendingLocalSync || (existing.dob || "") === base.dob)))
       ) {
         if (sheetDobRaw !== existing.dob) {
@@ -2825,7 +2833,7 @@ function applyPulledSheetState(
       if (
         sheetCountryRaw &&
         ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync) ||
           (base && sheetCountryRaw !== base.country && (!hasPendingLocalSync || (existing.country || "India") === base.country)))
       ) {
         if (sheetCountryRaw !== existing.country) {
@@ -2838,7 +2846,7 @@ function applyPulledSheetState(
       if (
         !isDpPlaceholder &&
         ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync) ||
           (base && sheetDpRaw !== base.dpLabel && (!hasPendingLocalSync || localDpLabel === base.dpLabel)) ||
           (!base && isDpClear && !hasPendingLocalSync))
       ) {
@@ -2857,7 +2865,7 @@ function applyPulledSheetState(
       }
       if (
         (isInitialSheetHydration && !base) ||
-        (sheetIsNewer && !hasPendingLocalSync) ||
+        (!base && sheetIsNewer && !hasPendingLocalSync) ||
         (base && sheetBioRaw !== base.bio && (!hasPendingLocalSync || (existing.bio || "") === base.bio))
       ) {
         if (sheetBioRaw !== existing.bio) {
@@ -2870,7 +2878,7 @@ function applyPulledSheetState(
       const baseFrameId = base?.equippedFrameId || "";
       if (
         ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync) ||
           (base && (sheetFrameId || "") !== baseFrameId && (!hasPendingLocalSync || (existing.equippedFrameId || "") === baseFrameId))) &&
         (sheetFrameId || "") !== (existing.equippedFrameId || "")
       ) {
@@ -2881,7 +2889,7 @@ function applyPulledSheetState(
       const baseBadgeId = base?.equippedEntryBadgeId || "";
       if (
         ((isInitialSheetHydration && !base) ||
-          (sheetIsNewer && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync) ||
           (base && sheetEntryBadgeId !== baseBadgeId && (!hasPendingLocalSync || (existing.equippedEntryBadgeId || "") === baseBadgeId))) &&
         sheetEntryBadgeId !== (existing.equippedEntryBadgeId || "")
       ) {
@@ -3861,8 +3869,28 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
 
       const snapForPush = ensureSheetSyncSnapshot(db);
       const partyDataForPush = getPartySlice(db);
-      const pushedUserUpdatedAt = new Map<string, string>(
-        partyDataForPush.users.map((u) => [u.partyId, u.updatedAtIso || ""])
+      const pushedUserSnapshot = new Map<
+        string,
+        {
+          updatedAtIso: string;
+          dp: string;
+          name: string;
+          bio: string;
+          lastOnlineAtIso: string;
+          lastOfflineAtIso: string;
+        }
+      >(
+        partyDataForPush.users.map((u) => [
+          u.partyId,
+          {
+            updatedAtIso: u.updatedAtIso || "",
+            dp: u.dp || "",
+            name: u.name || "",
+            bio: u.bio || "",
+            lastOnlineAtIso: u.lastOnlineAtIso || "",
+            lastOfflineAtIso: u.lastOfflineAtIso || "",
+          },
+        ])
       );
       const pushedRoomSnapshot = new Map<string, { isActive: boolean; createdAtIso: string }>(
         partyDataForPush.rooms.map((rm) => [
@@ -3907,7 +3935,16 @@ async function pushFullStateToSheetNow(db: StoredPortalDatabase): Promise<{
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
       for (const u of partyDataForPush.users) {
-        if ((u.updatedAtIso || "") === (pushedUserUpdatedAt.get(u.partyId) || "")) {
+        const sent = pushedUserSnapshot.get(u.partyId);
+        if (
+          sent &&
+          (u.updatedAtIso || "") === sent.updatedAtIso &&
+          (u.dp || "") === sent.dp &&
+          (u.name || "") === sent.name &&
+          (u.bio || "") === sent.bio &&
+          (u.lastOnlineAtIso || "") === sent.lastOnlineAtIso &&
+          (u.lastOfflineAtIso || "") === sent.lastOfflineAtIso
+        ) {
           u.sheetSynced = true;
         }
       }
@@ -3983,8 +4020,28 @@ async function runBidirectionalSheetSync(): Promise<{
       // Step 2: Push reconciled 10-tab state back to Google Sheet
       const snapForSyncPush = ensureSheetSyncSnapshot(db);
       const partyDataForSync = getPartySlice(db);
-      const syncPushedUpdatedAt = new Map<string, string>(
-        partyDataForSync.users.map((u) => [u.partyId, u.updatedAtIso || ""])
+      const syncPushedUsers = new Map<
+        string,
+        {
+          updatedAtIso: string;
+          dp: string;
+          name: string;
+          bio: string;
+          lastOnlineAtIso: string;
+          lastOfflineAtIso: string;
+        }
+      >(
+        partyDataForSync.users.map((u) => [
+          u.partyId,
+          {
+            updatedAtIso: u.updatedAtIso || "",
+            dp: u.dp || "",
+            name: u.name || "",
+            bio: u.bio || "",
+            lastOnlineAtIso: u.lastOnlineAtIso || "",
+            lastOfflineAtIso: u.lastOfflineAtIso || "",
+          },
+        ])
       );
       const syncPushedRooms = new Map<string, { isActive: boolean; createdAtIso: string }>(
         partyDataForSync.rooms.map((rm) => [
@@ -4029,7 +4086,16 @@ async function runBidirectionalSheetSync(): Promise<{
       for (const p of slotData.profiles) p.sheetSynced = true;
       for (const r of slotData.redemptions) r.sheetSynced = true;
       for (const u of partyDataForSync.users) {
-        if ((u.updatedAtIso || "") === (syncPushedUpdatedAt.get(u.partyId) || "")) {
+        const sent = syncPushedUsers.get(u.partyId);
+        if (
+          sent &&
+          (u.updatedAtIso || "") === sent.updatedAtIso &&
+          (u.dp || "") === sent.dp &&
+          (u.name || "") === sent.name &&
+          (u.bio || "") === sent.bio &&
+          (u.lastOnlineAtIso || "") === sent.lastOnlineAtIso &&
+          (u.lastOfflineAtIso || "") === sent.lastOfflineAtIso
+        ) {
           u.sheetSynced = true;
         }
       }

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   calculatePartyLevel,
   getPartyEntryBadge,
@@ -349,6 +349,10 @@ export function PartyAvatar({
 }: PartyAvatarProps) {
   const [imgError, setImgError] = useState(false);
   const reactUid = useId().replace(/:/g, "");
+
+  useEffect(() => {
+    setImgError(false);
+  }, [dp]);
 
   const sizeClass =
     size === "xs"
