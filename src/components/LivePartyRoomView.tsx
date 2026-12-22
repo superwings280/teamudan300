@@ -592,6 +592,8 @@ export function LivePartyRoomView({
   const wasProfileModalOpenRef = useRef(false);
   const profileMutationSeqRef = useRef(0);
   const latestSavedProfileUpdatedAtRef = useRef("");
+  const profileRef = useRef<PartyUserProfile | null>(null);
+  profileRef.current = profile;
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showBlacklistModal, setShowBlacklistModal] = useState(false);
   const [showViewersModal, setShowViewersModal] = useState(false);
@@ -690,6 +692,135 @@ export function LivePartyRoomView({
     setEditBio(p.bio || "");
     setRoomTitle((prev) => prev || `${p.name}'s Royal Lounge`);
   }, []);
+
+  const applyUserProfileSync = useCallback(
+    (synced: {
+      partyId: string;
+      name: string;
+      dp: string;
+      bio?: string;
+      gender?: PartyGender;
+      dob?: string;
+      xp?: number;
+      level?: number;
+      equippedFrameId?: PartyProfileFrameId;
+      equippedEntryBadgeId?: string;
+      equippedChatBubbleId?: string;
+    }) => {
+      if (!synced?.partyId) return;
+      const targetIdLower = synced.partyId.toLowerCase();
+      const syncedAge = synced.dob ? calculateAgeFromDob(synced.dob) : null;
+      const syncedLevel =
+        typeof synced.level === "number"
+          ? synced.level
+          : typeof synced.xp === "number"
+            ? calculatePartyLevel(synced.xp).level
+            : undefined;
+
+      const patchPublicCard = (card: PartyPublicUserCard): PartyPublicUserCard => ({
+        ...card,
+        name: synced.name,
+        dp: synced.dp,
+        bio: synced.bio ?? card.bio,
+        gender: synced.gender ?? card.gender,
+        dob: synced.dob ?? card.dob,
+        age: syncedAge ?? card.age,
+        xp: typeof synced.xp === "number" ? synced.xp : card.xp,
+        level: syncedLevel ?? card.level,
+        equippedFrameId: synced.equippedFrameId,
+        equippedEntryBadgeId: synced.equippedEntryBadgeId,
+        equippedChatBubbleId: synced.equippedChatBubbleId,
+      });
+
+      setInspectedUser((prev) =>
+        prev && prev.partyId.toLowerCase() === targetIdLower ? patchPublicCard(prev) : prev
+      );
+      setFullProfileUser((prev) =>
+        prev && prev.partyId.toLowerCase() === targetIdLower ? patchPublicCard(prev) : prev
+      );
+      setActiveRoom((prev) => {
+        if (!prev) return prev;
+        const isHost = prev.hostPartyId.toLowerCase() === targetIdLower;
+        const hasSeat = prev.seats.some(
+          (s) => s.occupant && s.occupant.partyId.toLowerCase() === targetIdLower
+        );
+        const hasViewer = prev.viewers.some(
+          (v) => v.partyId.toLowerCase() === targetIdLower
+        );
+        const hasRequest = (prev.seatRequests || []).some(
+          (r) => r.partyId.toLowerCase() === targetIdLower
+        );
+        const hasMsg = prev.messages.some(
+          (m) => m.senderPartyId.toLowerCase() === targetIdLower
+        );
+        if (!isHost && !hasSeat && !hasViewer && !hasRequest && !hasMsg) {
+          return prev;
+        }
+        return {
+          ...prev,
+          hostName: isHost ? synced.name : prev.hostName,
+          hostDp: isHost ? synced.dp : prev.hostDp,
+          hostLevel: isHost && syncedLevel !== undefined ? syncedLevel : prev.hostLevel,
+          seats: prev.seats.map((s) =>
+            s.occupant && s.occupant.partyId.toLowerCase() === targetIdLower
+              ? { ...s, occupant: patchPublicCard(s.occupant) }
+              : s
+          ),
+          viewers: prev.viewers.map((v) =>
+            v.partyId.toLowerCase() === targetIdLower ? patchPublicCard(v) : v
+          ),
+          seatRequests: (prev.seatRequests || []).map((r) =>
+            r.partyId.toLowerCase() === targetIdLower
+              ? {
+                  ...r,
+                  name: synced.name,
+                  dp: synced.dp,
+                  level: syncedLevel ?? r.level,
+                  equippedFrameId: synced.equippedFrameId,
+                }
+              : r
+          ),
+          messages: prev.messages.map((m) =>
+            m.senderPartyId.toLowerCase() === targetIdLower
+              ? {
+                  ...m,
+                  senderName: synced.name,
+                  senderDp: synced.dp,
+                  senderLevel: syncedLevel ?? m.senderLevel,
+                  senderChatBubbleId: synced.equippedChatBubbleId ?? m.senderChatBubbleId,
+                }
+              : m
+          ),
+        };
+      });
+      setRooms((prev) =>
+        prev.map((r) => {
+          const isHost = r.hostPartyId.toLowerCase() === targetIdLower;
+          const hasSeated = (r.seatedUsers || []).some(
+            (u) => u.partyId.toLowerCase() === targetIdLower
+          );
+          if (!isHost && !hasSeated) return r;
+          return {
+            ...r,
+            hostName: isHost ? synced.name : r.hostName,
+            hostDp: isHost ? synced.dp : r.hostDp,
+            hostLevel: isHost && syncedLevel !== undefined ? syncedLevel : r.hostLevel,
+            seatedUsers: (r.seatedUsers || []).map((u) =>
+              u.partyId.toLowerCase() === targetIdLower
+                ? {
+                    ...u,
+                    name: synced.name,
+                    dp: synced.dp,
+                    level: syncedLevel ?? u.level,
+                  }
+                : u
+            ),
+          };
+        })
+      );
+    },
+    []
+  );
 
   const sendWsMessage = useCallback((payload: Record<string, unknown>) => {
     const enriched: Record<string, unknown> =
@@ -1389,6 +1520,10 @@ export function LivePartyRoomView({
             const wasAlreadyInSameRoom =
               type === "room_joined" && activeRoomIdRef.current === room.roomId;
             setActiveRoom(room);
+            const curMe = profileRef.current;
+            if (curMe && latestSavedProfileUpdatedAtRef.current) {
+              applyUserProfileSync(curMe);
+            }
             setPinPromptRoom(null);
             setPinInput("");
             if (wasAlreadyInSameRoom) {
@@ -1414,6 +1549,7 @@ export function LivePartyRoomView({
           if (updated) {
             latestSavedProfileUpdatedAtRef.current = updated.updatedAtIso || latestSavedProfileUpdatedAtRef.current;
             setProfile(updated);
+            applyUserProfileSync(updated);
             if (!showProfileModalRef.current) {
               syncProfileForm(updated);
             }
@@ -1635,6 +1771,7 @@ export function LivePartyRoomView({
         if (type === "user_moderation_updated") {
           const nextProf = msg.profile as PartyUserProfile | undefined;
           if (nextProf) {
+            let resolvedProfile: PartyUserProfile = nextProf;
             setProfile((prev) => {
               if (prev && prev.partyId === nextProf.partyId) {
                 const prevTs = Date.parse(prev.updatedAtIso || "");
@@ -1644,7 +1781,7 @@ export function LivePartyRoomView({
                   (!Number.isNaN(prevTs) && !Number.isNaN(nextTs) && nextTs < prevTs) ||
                   (!Number.isNaN(savedTs) && !Number.isNaN(nextTs) && nextTs < savedTs)
                 ) {
-                  return {
+                  resolvedProfile = {
                     ...nextProf,
                     name: prev.name,
                     dp: prev.dp,
@@ -1653,10 +1790,12 @@ export function LivePartyRoomView({
                     dob: prev.dob,
                     updatedAtIso: prev.updatedAtIso,
                   };
+                  return resolvedProfile;
                 }
               }
               return nextProf;
             });
+            applyUserProfileSync(resolvedProfile);
             if (isTimeRestrictionActive(nextProf.globalMicBannedUntilIso)) {
               onToastRef.current(
                 `Mic Banned (${formatRemainingRestriction(nextProf.globalMicBannedUntilIso)})${
@@ -2075,6 +2214,22 @@ export function LivePartyRoomView({
     }
   }, [showProfileModal, profile, syncProfileForm]);
 
+  // Keep live party room seated avatars, host header & lobby cards synced whenever profile changes
+  useEffect(() => {
+    if (!profile) return;
+    applyUserProfileSync(profile);
+  }, [
+    applyUserProfileSync,
+    profile?.partyId,
+    profile?.dp,
+    profile?.name,
+    profile?.bio,
+    profile?.level,
+    profile?.equippedFrameId,
+    profile?.equippedEntryBadgeId,
+    profile?.equippedChatBubbleId,
+  ]);
+
   // Live elapsed timer tick (1s) ONLY while inside an active room
   useEffect(() => {
     if (!activeRoom) return;
@@ -2332,6 +2487,7 @@ export function LivePartyRoomView({
     try {
       const res = await equipPartyBaggage(payload, tokenRef.current || undefined);
       setProfile(res.profile);
+      applyUserProfileSync(res.profile);
       void syncPartyUserToFirestore(res.profile).catch(() => {});
       onToast(res.message || "Baggage item equipped!");
     } catch (err) {
@@ -2424,109 +2580,57 @@ export function LivePartyRoomView({
       return;
     }
 
+    const previousProfile = profile;
+    const optimisticDp = editDp || profile.dp;
+    const optimisticDob = cleanDob || profile.dob || "";
+    const optimisticCountry =
+      !profile.profileCompleted && editCountry ? editCountry : profile.country;
+    const optimisticNowIso = new Date().toISOString();
+    const optimisticProfile: PartyUserProfile = {
+      ...profile,
+      name: cleanName,
+      gender: editGender,
+      dob: optimisticDob,
+      country: optimisticCountry,
+      dp: optimisticDp,
+      bio: cleanBio,
+      profileCompleted: true,
+      updatedAtIso: optimisticNowIso,
+    };
+
     profileMutationSeqRef.current += 1;
+    latestSavedProfileUpdatedAtRef.current = optimisticNowIso;
+    // Reflect immediately across seated avatars, host header & lobby before network finishes
+    setProfile(optimisticProfile);
+    applyUserProfileSync(optimisticProfile);
     setSavingProfile(true);
     try {
       const res = await updatePartyProfile(
         {
           name: cleanName,
           gender: editGender,
-          dob: cleanDob || profile.dob || "",
-          country: !profile.profileCompleted ? editCountry : undefined,
-          dp: editDp || profile.dp,
+          dob: optimisticDob,
+          country: !previousProfile.profileCompleted ? editCountry : undefined,
+          dp: optimisticDp,
           bio: cleanBio,
         },
         tokenRef.current || undefined
       );
       const saved = res.profile;
-      const savedAge = saved.dob ? calculateAgeFromDob(saved.dob) : null;
       profileMutationSeqRef.current += 1;
       latestSavedProfileUpdatedAtRef.current = saved.updatedAtIso || new Date().toISOString();
       setProfile(saved);
       syncProfileForm(saved);
-
-      // Update local public card & live room snapshots immediately so changes show instantaneously everywhere
-      const meIdLower = saved.partyId.toLowerCase();
-      setInspectedUser((prev) =>
-        prev && prev.partyId.toLowerCase() === meIdLower
-          ? {
-              ...prev,
-              name: saved.name,
-              dp: saved.dp,
-              bio: saved.bio,
-              gender: saved.gender,
-              dob: saved.dob,
-              age: savedAge ?? prev.age,
-              level: saved.level,
-            }
-          : prev
-      );
-      setFullProfileUser((prev) =>
-        prev && prev.partyId.toLowerCase() === meIdLower
-          ? {
-              ...prev,
-              name: saved.name,
-              dp: saved.dp,
-              bio: saved.bio,
-              gender: saved.gender,
-              dob: saved.dob,
-              age: savedAge ?? prev.age,
-              level: saved.level,
-            }
-          : prev
-      );
-      setActiveRoom((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          hostName: prev.hostPartyId.toLowerCase() === meIdLower ? saved.name : prev.hostName,
-          hostDp: prev.hostPartyId.toLowerCase() === meIdLower ? saved.dp : prev.hostDp,
-          seats: prev.seats.map((s) =>
-            s.occupant && s.occupant.partyId.toLowerCase() === meIdLower
-              ? {
-                  ...s,
-                  occupant: {
-                    ...s.occupant,
-                    name: saved.name,
-                    dp: saved.dp,
-                    bio: saved.bio,
-                    gender: saved.gender,
-                    dob: saved.dob,
-                    age: savedAge ?? s.occupant.age,
-                  },
-                }
-              : s
-          ),
-          viewers: prev.viewers.map((v) =>
-            v.partyId.toLowerCase() === meIdLower
-              ? {
-                  ...v,
-                  name: saved.name,
-                  dp: saved.dp,
-                  bio: saved.bio,
-                  gender: saved.gender,
-                  dob: saved.dob,
-                  age: savedAge ?? v.age,
-                }
-              : v
-          ),
-        };
-      });
-      setRooms((prev) =>
-        prev.map((r) => ({
-          ...r,
-          hostName: r.hostPartyId.toLowerCase() === meIdLower ? saved.name : r.hostName,
-          hostDp: r.hostPartyId.toLowerCase() === meIdLower ? saved.dp : r.hostDp,
-          seatedUsers: (r.seatedUsers || []).map((u) =>
-            u.partyId.toLowerCase() === meIdLower ? { ...u, name: saved.name, dp: saved.dp } : u
-          ),
-        }))
-      );
+      applyUserProfileSync(saved);
 
       void syncPartyUserToFirestore(saved).catch(() => {});
       setShowProfileModal(false);
       onToast(res.message || "Profile saved!");
     } catch (err) {
+      profileMutationSeqRef.current += 1;
+      latestSavedProfileUpdatedAtRef.current = previousProfile.updatedAtIso || "";
+      setProfile(previousProfile);
+      applyUserProfileSync(previousProfile);
       const msg = err instanceof Error ? err.message : "Could not save profile";
       setProfileSaveError(msg);
       onToast(msg);
@@ -4085,10 +4189,10 @@ export function LivePartyRoomView({
                     }`}
                   >
                     <PartyAvatar
-                      dp={occ.dp}
-                      name={occ.name}
-                      level={occ.level}
-                      frameId={occ.equippedFrameId}
+                      dp={isMe && profile?.dp ? profile.dp : occ.dp}
+                      name={isMe && profile?.name ? profile.name : occ.name}
+                      level={isMe && profile?.level ? profile.level : occ.level}
+                      frameId={isMe ? profile?.equippedFrameId : occ.equippedFrameId}
                       showFrame
                       size={isHostThrone ? (compact ? "seat-md" : "seat-lg") : compact ? "seat-sm" : "seat-md"}
                     />
@@ -4366,10 +4470,26 @@ export function LivePartyRoomView({
                 className="flex min-w-0 items-center gap-1.5 rounded-full border border-white/15 bg-black/40 py-0.5 pr-2 pl-1 text-left hover:bg-white/10 min-[390px]:gap-2 min-[390px]:pr-2.5"
               >
                 <PartyAvatar
-                  dp={activeRoom.seats[0]?.occupant?.dp || activeRoom.hostDp}
-                  name={activeRoom.seats[0]?.occupant?.name || activeRoom.hostName}
-                  level={activeRoom.seats[0]?.occupant?.level || activeRoom.hostLevel}
-                  frameId={activeRoom.seats[0]?.occupant?.equippedFrameId}
+                  dp={
+                    amIHost && profile?.dp
+                      ? profile.dp
+                      : activeRoom.seats[0]?.occupant?.dp || activeRoom.hostDp
+                  }
+                  name={
+                    amIHost && profile?.name
+                      ? profile.name
+                      : activeRoom.seats[0]?.occupant?.name || activeRoom.hostName
+                  }
+                  level={
+                    amIHost && profile?.level
+                      ? profile.level
+                      : activeRoom.seats[0]?.occupant?.level || activeRoom.hostLevel
+                  }
+                  frameId={
+                    amIHost
+                      ? profile?.equippedFrameId
+                      : activeRoom.seats[0]?.occupant?.equippedFrameId
+                  }
                   showFrame
                   size="xs"
                 />

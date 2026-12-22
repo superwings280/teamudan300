@@ -875,16 +875,39 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   }
 
   function findLiveRoomOfUser(partyId: string): LiveRoomRuntime | null {
+    const key = String(partyId || "").trim().toLowerCase();
+    if (!key) return null;
     for (const room of liveRooms.values()) {
       if (!room.isActive) continue;
-      if (room.hostPartyId === partyId || room.viewers.has(partyId)) {
+      if (
+        room.hostPartyId.toLowerCase() === key ||
+        Array.from(room.viewers).some((pid) => pid.toLowerCase() === key)
+      ) {
         return room;
       }
-      if (room.seats.some((s) => s.occupantPartyId === partyId)) {
+      if (room.seats.some((s) => (s.occupantPartyId || "").toLowerCase() === key)) {
         return room;
       }
     }
     return null;
+  }
+
+  function findAllLiveRoomsOfUser(partyId: string): LiveRoomRuntime[] {
+    const key = String(partyId || "").trim().toLowerCase();
+    if (!key) return [];
+    const matched: LiveRoomRuntime[] = [];
+    for (const room of liveRooms.values()) {
+      if (!room.isActive) continue;
+      const inRoom =
+        room.hostPartyId.toLowerCase() === key ||
+        Array.from(room.viewers).some((pid) => pid.toLowerCase() === key) ||
+        room.seats.some((s) => (s.occupantPartyId || "").toLowerCase() === key) ||
+        room.seatRequests.some((r) => r.partyId.toLowerCase() === key);
+      if (inRoom) {
+        matched.push(room);
+      }
+    }
+    return matched;
   }
 
   function hasActiveSocketForParty(partyId: string, excludeClient?: PartySocketClient): boolean {
@@ -1121,6 +1144,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       const senderUser = userById.get(m.senderPartyId);
       return {
         ...m,
+        senderName: senderUser ? senderUser.name : m.senderName,
+        senderDp: senderUser ? senderUser.dp : m.senderDp,
         senderLevel: senderUser ? calculatePartyLevel(senderUser.xp).level : m.senderLevel,
         senderChatBubbleId: m.senderChatBubbleId || senderUser?.equippedChatBubbleId,
         senderIsHost: m.senderPartyId === room.hostPartyId,
@@ -2044,10 +2069,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     saveDatabase(db);
     schedulePartySheetPush(true);
 
-    // Refresh any room this user is currently inside AND update lobby room cards + user sockets immediately
-    const currentRoom = findLiveRoomOfUser(user.partyId);
-    if (currentRoom) {
-      broadcastRoomSnapshot(currentRoom);
+    // Refresh EVERY live room this user hosts, occupies, or views + lobby cards + all user sockets immediately
+    for (const liveRoom of findAllLiveRoomsOfUser(user.partyId)) {
+      broadcastRoomSnapshot(liveRoom);
     }
     broadcastRoomsUpdated(db);
     const enriched = enrichProfileForClient(db, user);
@@ -2161,14 +2185,19 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     saveDatabase(db);
     schedulePartySheetPush(false);
 
-    const currentRoom = findLiveRoomOfUser(user.partyId);
-    if (currentRoom) {
-      broadcastRoomSnapshot(currentRoom);
+    for (const liveRoom of findAllLiveRoomsOfUser(user.partyId)) {
+      broadcastRoomSnapshot(liveRoom);
     }
+    broadcastRoomsUpdated(db);
+    const enrichedBaggageProfile = enrichProfileForClient(db, user);
+    sendToPartyUser(user.partyId, {
+      type: "profile_updated",
+      profile: enrichedBaggageProfile,
+    });
 
     res.json({
       success: true,
-      profile: enrichProfileForClient(db, user),
+      profile: enrichedBaggageProfile,
       message: label,
     });
   });
