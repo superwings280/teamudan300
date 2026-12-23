@@ -7,6 +7,7 @@ import {
   Coins,
   Crown,
   Dices,
+  Lock,
   Play,
   RotateCcw,
   Star,
@@ -15,6 +16,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -48,6 +50,8 @@ interface PartyLudoGameModalProps {
   defaultMode?: "solo" | "room";
   variant?: "fullpage" | "split";
   walletCredits?: number;
+  canPlayCoinGames?: boolean;
+  onOpenWallet?: () => void;
   onWalletCreditsChange?: (credits: number) => void;
   sendWsMessage?: (payload: Record<string, unknown>) => void;
   onClose: () => void;
@@ -309,6 +313,8 @@ export function PartyLudoGameModal({
   defaultMode = "solo",
   variant = "fullpage",
   walletCredits,
+  canPlayCoinGames,
+  onOpenWallet,
   onWalletCreditsChange,
   sendWsMessage,
   onClose,
@@ -322,7 +328,12 @@ export function PartyLudoGameModal({
   const [soloGame, setSoloGame] = useState<PartyLudoGameState>(() =>
     createSoloLudoMatch(profile, 4, 0, false)
   );
-  const [localCredits, setLocalCredits] = useState<number>(walletCredits ?? 0);
+  const [localCredits, setLocalCredits] = useState<number>(
+    walletCredits ?? Math.max(0, Math.round(profile.walletCoins || 0))
+  );
+  const [serverCanPlayCoins, setServerCanPlayCoins] = useState<boolean>(
+    Boolean(canPlayCoinGames ?? (profile.isOfficialAdmin || profile.isPlatformAdmin))
+  );
   const [soloMatchToken, setSoloMatchToken] = useState<string | null>(null);
   const [betError, setBetError] = useState("");
   const [startingSolo, setStartingSolo] = useState(false);
@@ -334,22 +345,33 @@ export function PartyLudoGameModal({
   const settledSoloTokensRef = useRef<Set<string>>(new Set());
 
   const effectiveCredits = walletCredits !== undefined ? walletCredits : localCredits;
+  const effectiveCanPlayCoinGames =
+    canPlayCoinGames !== undefined ? canPlayCoinGames : serverCanPlayCoins;
+
+  const onWalletCreditsChangeRef = useRef(onWalletCreditsChange);
+  onWalletCreditsChangeRef.current = onWalletCreditsChange;
 
   const updateCredits = useCallback(
-    (nextVal: number) => {
-      setLocalCredits(nextVal);
-      onWalletCreditsChange?.(nextVal);
+    (nextVal: number, notifyParent = true) => {
+      const clean = Math.max(0, Math.floor(nextVal));
+      setLocalCredits(clean);
+      if (notifyParent) {
+        onWalletCreditsChangeRef.current?.(clean);
+      }
     },
-    [onWalletCreditsChange]
+    []
   );
 
-  // Sync live wallet coins on mount
+  // Sync live Udan Coins wallet & service flag on mount
   useEffect(() => {
     let cancelled = false;
     void fetchPartyLudoWallet()
       .then((res) => {
         if (!cancelled && res.success) {
-          updateCredits(res.credits);
+          updateCredits(res.walletCoins ?? res.credits, false);
+          if (typeof res.canPlayCoinGames === "boolean") {
+            setServerCanPlayCoins(res.canPlayCoinGames);
+          }
         }
       })
       .catch(() => {
@@ -359,6 +381,12 @@ export function PartyLudoGameModal({
       cancelled = true;
     };
   }, [updateCredits]);
+
+  useEffect(() => {
+    if (!effectiveCanPlayCoinGames && soloBetCredits > 0) {
+      setSoloBetCredits(0);
+    }
+  }, [effectiveCanPlayCoinGames, soloBetCredits]);
 
   const playSfx = useCallback(
     (kind: "roll" | "hop" | "capture" | "win") => {
@@ -688,17 +716,23 @@ export function PartyLudoGameModal({
             <p className="truncate text-[10px] text-amber-100/70">
               {mode === "room" && activeRoom
                 ? `Room Split Table · ${activeRoom.title}`
-                : "Offline / Solo Mode · Same Slot Coins"}
+                : "Solo Mode · Wallet Udan Coins"}
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* Unified Coin Balance Chip */}
-          <div className="inline-flex items-center gap-1 rounded-xl border border-[#FDE047]/45 bg-[#2A111B] px-2.5 py-1.5 text-[11px] font-black text-[#FDE047]">
+          {/* Unified Wallet Udan Coins Balance Chip */}
+          <button
+            type="button"
+            onClick={() => onOpenWallet?.()}
+            className="inline-flex items-center gap-1 rounded-xl border border-[#FDE047]/45 bg-[#2A111B] px-2.5 py-1.5 text-[11px] font-black text-[#FDE047] hover:bg-[#3A1725]"
+            title="Wallet · Udan Coins"
+          >
             <Coins className="h-3.5 w-3.5" />
             <span className="font-mono-tabular">{effectiveCredits.toLocaleString()}</span>
-          </div>
+            {onOpenWallet && <Wallet className="ml-0.5 h-3 w-3 opacity-80" />}
+          </button>
           <button
             type="button"
             onClick={() => setIs3DView((v) => !v)}
@@ -872,13 +906,13 @@ export function PartyLudoGameModal({
             )}
           </div>
 
-          {/* Coin Bet Selector Strip in Lobby (Unified Slot Coins) */}
+          {/* Coin Bet Selector Strip in Lobby (Wallet · Udan Coins) */}
           {currentGame.phase === "lobby" && (
             <div className="rounded-2xl border border-[#E2B257]/30 bg-black/40 p-2.5">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#FDE047]">
                   <Coins className="h-3.5 w-3.5" />
-                  <span>Bet Per Player (Same Slot Coins)</span>
+                  <span>Bet Per Player (Wallet · Udan Coins)</span>
                 </span>
                 <span className="text-[10px] font-bold text-emerald-300">
                   Winner Pot:{" "}
@@ -889,18 +923,26 @@ export function PartyLudoGameModal({
                   Coins
                 </span>
               </div>
+              {!effectiveCanPlayCoinGames && (
+                <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-950/50 px-2.5 py-1.5 text-[10px] font-bold text-amber-200">
+                  <Lock className="h-3 w-3 shrink-0 text-amber-300" />
+                  <span>Paid Coin stakes are paused for public users (Admin Trial Only). Free practice is open.</span>
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {LUDO_BET_OPTIONS.map((opt) => {
                   const selected =
                     mode === "solo" ? soloBetCredits === opt.amount : currentBet === opt.amount;
                   const canEditRoomBet = mode === "room" && (isHost || isTableCreator);
+                  const blockedByService = opt.amount > 0 && !effectiveCanPlayCoinGames;
                   return (
                     <button
                       key={opt.amount}
                       type="button"
-                      disabled={mode === "room" && !canEditRoomBet}
+                      disabled={blockedByService || (mode === "room" && !canEditRoomBet)}
                       onClick={() => {
                         setBetError("");
+                        if (blockedByService) return;
                         if (mode === "solo") {
                           handleResetSoloToLobby(soloPlayerCount, opt.amount);
                         } else if (activeRoom && sendWsMessage && canEditRoomBet) {
@@ -914,7 +956,7 @@ export function PartyLudoGameModal({
                       className={`rounded-lg border px-2.5 py-1 text-[11px] font-black transition-all ${
                         selected
                           ? "border-[#FDE047] bg-[#FDE047] text-[#1E0B0E]"
-                          : "border-white/15 bg-white/8 text-amber-100 hover:bg-white/15 disabled:opacity-50"
+                          : "border-white/15 bg-white/8 text-amber-100 hover:bg-white/15 disabled:opacity-40"
                       }`}
                     >
                       {opt.amount === 0 ? "Free" : `🪙 ${opt.label}`}

@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowRightLeft,
   CheckCircle2,
   Clock,
   Coins,
   Crown,
-  Gift,
   Grid3X3,
+  Lock,
   Minus,
   PauseCircle,
   Plus,
   Search,
-  Send,
-  Sparkles,
   Trophy,
   Volume2,
   VolumeX,
@@ -23,15 +20,11 @@ import {
 } from "lucide-react";
 import {
   ApiError,
-  claimSlotDailyReward,
-  convertSlotCoinsToCredits,
   fetchSlotOverview,
-  redeemSlotPoppoCoins,
   spinSlotReels,
 } from "../lib/api";
 import {
   playAnticipationSound,
-  playCoinRewardSound,
   playReelLockSound,
   playSlotButtonClick,
   playSlotWinSound,
@@ -59,7 +52,6 @@ import type {
   SlotMatchedPayline,
   SlotPlayerProfile,
   SlotPublicTop3WinnerRecord,
-  SlotRedemptionRecord,
   SlotSymbolId,
   SlotWinTier,
 } from "../types/slot";
@@ -79,13 +71,16 @@ interface SlotArcadeViewProps {
   refreshSignal?: number;
   partySessionToken?: string;
   partyUser?: PartyUserProfile | null;
+  canPlayCoinGames?: boolean;
+  onOpenWallet?: () => void;
+  onWalletCoinsChange?: (coins: number) => void;
   embeddedMode?: boolean;
   onMinimize?: () => void;
   onClose: () => void;
   onToast: (message: string) => void;
 }
 
-type ActiveOverlay = "none" | "ranking" | "wallet" | "paytable" | "dailyGift";
+type ActiveOverlay = "none" | "ranking" | "wallet" | "paytable";
 type Grid5x3 = [
   [SlotSymbolId, SlotSymbolId, SlotSymbolId],
   [SlotSymbolId, SlotSymbolId, SlotSymbolId],
@@ -151,6 +146,10 @@ function formatCountdown(ms: number): string {
 export function SlotArcadeView({
   refreshSignal = 0,
   partySessionToken = "",
+  partyUser = null,
+  canPlayCoinGames: canPlayCoinGamesProp,
+  onOpenWallet,
+  onWalletCoinsChange,
   embeddedMode = false,
   onMinimize,
   onClose,
@@ -182,22 +181,25 @@ export function SlotArcadeView({
 
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<SlotGameConfig>({
-    dailyRewardCredits: 100000,
-    top1Coins: 10000,
-    top2Coins: 8000,
-    top3Coins: 6000,
-    top4To10Coins: 1000,
+    dailyRewardCredits: 0,
+    top1Coins: 0,
+    top2Coins: 0,
+    top3Coins: 0,
+    top4To10Coins: 0,
     coinsPerConversionUnit: 5000,
     creditsPerConversionUnit: 100000,
     minRedeemCoins: 500,
     rankingRetentionDays: 1,
   });
   const [profile, setProfile] = useState<SlotPlayerProfile | null>(null);
+  const [gameWalletServiceEnabled, setGameWalletServiceEnabled] = useState(false);
+  const [serverCanPlayCoinGames, setServerCanPlayCoinGames] = useState<boolean>(
+    Boolean(canPlayCoinGamesProp ?? (partyUser?.isOfficialAdmin || partyUser?.isPlatformAdmin))
+  );
   const [leaderboard, setLeaderboard] = useState<SlotLeaderboardRow[]>([]);
   const [recentTop3Winners, setRecentTop3Winners] = useState<SlotPublicTop3WinnerRecord[]>([]);
   const [rankingTab, setRankingTab] = useState<"today" | "top3">("today");
   const [rankingSearchQuery, setRankingSearchQuery] = useState("");
-  const [redemptions, setRedemptions] = useState<SlotRedemptionRecord[]>([]);
   const [progressiveJackpot, setProgressiveJackpot] = useState<number>(
     PROGRESSIVE_JACKPOT_SEED
   );
@@ -227,22 +229,17 @@ export function SlotArcadeView({
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>("none");
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [claimingDaily, setClaimingDaily] = useState(false);
-  const initialEmptyGiftPromptedRef = useRef(false);
-
-  // Wallet form state
-  const [redeemTargetId, setRedeemTargetId] = useState("");
-  const [redeemCoinsInput, setRedeemCoinsInput] = useState("500");
-  const [redeeming, setRedeeming] = useState(false);
-  const [convertCoinsInput, setConvertCoinsInput] = useState("5000");
-  const [converting, setConverting] = useState(false);
-
   const timersRef = useRef<number[]>([]);
   const mountedRef = useRef(true);
   const isSpinningRef = useRef(false);
   const pendingOverviewRefreshRef = useRef<boolean | null>(null);
   const lastMidnightRefreshKeyRef = useRef<string>(getIstDateKey());
   const displayGridRef = useRef<Grid5x3>(INITIAL_GRID);
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const onWalletCoinsChangeRef = useRef(onWalletCoinsChange);
+  onWalletCoinsChangeRef.current = onWalletCoinsChange;
+  const lastReportedCoinsRef = useRef<number | null>(null);
 
   const betCredits = SLOT_BET_OPTIONS[betIndex] ?? SLOT_BET_OPTIONS[0];
   const isGamePaused = activeOverlay !== "none" || showSplashLoader;
@@ -363,6 +360,22 @@ export function SlotArcadeView({
         if (!mountedRef.current || isSpinningRef.current) return;
         setConfig(res.config);
         setProfile(res.profile);
+        if (typeof res.gameWalletServiceEnabled === "boolean") {
+          setGameWalletServiceEnabled(res.gameWalletServiceEnabled);
+        }
+        if (typeof res.canPlayCoinGames === "boolean") {
+          setServerCanPlayCoinGames(res.canPlayCoinGames);
+        }
+        const nextCoins =
+          typeof res.walletCoins === "number"
+            ? res.walletCoins
+            : res.profile
+              ? res.profile.credits
+              : null;
+        if (typeof nextCoins === "number" && lastReportedCoinsRef.current !== nextCoins) {
+          lastReportedCoinsRef.current = nextCoins;
+          onWalletCoinsChangeRef.current?.(nextCoins);
+        }
         if (res.profile && res.sessionToken) {
           playerTokenRef.current = res.sessionToken;
         }
@@ -370,7 +383,6 @@ export function SlotArcadeView({
         if (Array.isArray(res.recentTop3Winners)) {
           setRecentTop3Winners(res.recentTop3Winners);
         }
-        setRedemptions(res.redemptions);
         setProgressiveJackpot(
           typeof res.progressiveJackpotCredits === "number"
             ? res.progressiveJackpotCredits
@@ -378,18 +390,8 @@ export function SlotArcadeView({
         );
         setIstDayKey(res.istDayKey || getIstDateKey());
         setNextResetIso(res.nextResetIso || getNextIstMidnightIso());
-        if (res.profile) {
-          setRedeemTargetId((prev) => prev || res.profile?.poppoId || "");
-          if (
-            !initialEmptyGiftPromptedRef.current &&
-            res.profile.credits < SLOT_BET_OPTIONS[0]
-          ) {
-            initialEmptyGiftPromptedRef.current = true;
-            setActiveOverlay("dailyGift");
-          }
-        }
       } catch (error) {
-        onToast(
+        onToastRef.current(
           error instanceof Error ? error.message : "Unable to load Reef Treasures"
         );
       } finally {
@@ -399,7 +401,7 @@ export function SlotArcadeView({
         }
       }
     },
-    [onToast]
+    []
   );
 
   useEffect(() => {
@@ -484,37 +486,18 @@ export function SlotArcadeView({
     });
   };
 
-  const dailyCooldownMs = useMemo(() => {
-    if (!profile?.lastDailyClaimIso) return 0;
-    const lastTs = Date.parse(profile.lastDailyClaimIso);
-    if (Number.isNaN(lastTs)) return 0;
-    const activeIstDay = istDayKey || getIstDateKey(nowMs);
-    const claimedTodayIst = getIstDateKey(lastTs) === activeIstDay;
-    if (!claimedTodayIst) return 0;
-    const midnightTarget = Date.parse(nextResetIso || getNextIstMidnightIso(nowMs));
-    if (Number.isNaN(midnightTarget)) return 0;
-    return Math.max(0, midnightTarget - nowMs);
-  }, [profile?.lastDailyClaimIso, istDayKey, nextResetIso, nowMs]);
-
   const istResetCountdownMs = useMemo(() => {
     const target = Date.parse(nextResetIso);
     if (Number.isNaN(target)) return 0;
     return Math.max(0, target - nowMs);
   }, [nextResetIso, nowMs]);
 
-  const minBetCredits = SLOT_BET_OPTIONS[0];
-  const isWalletEmpty = Boolean(profile) && (profile?.credits || 0) < minBetCredits;
-  const canClaimDaily = Boolean(profile) && dailyCooldownMs === 0;
-
-  const pendingCoins = useMemo(
-    () =>
-      redemptions
-        .filter((r) => r.status === "PENDING")
-        .reduce((sum, r) => sum + Math.max(0, Number(r.coins || 0)), 0),
-    [redemptions]
+  const effectiveCanPlayCoinGames =
+    canPlayCoinGamesProp !== undefined ? canPlayCoinGamesProp : serverCanPlayCoinGames;
+  const walletCoinsBalance = Math.max(
+    0,
+    Math.round(partyUser?.walletCoins ?? profile?.credits ?? 0)
   );
-
-  const availableCoins = Math.max(0, (profile?.poppoCoins || 0) - pendingCoins);
 
   const winningCellKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -571,63 +554,30 @@ export function SlotArcadeView({
     }
   };
 
-  const openDailyGiftOverlay = () => {
-    if (!profile) {
-      void loadOverview(false);
-      onToast("Loading your Party Room game wallet...");
+  const openWalletEntry = () => {
+    if (onOpenWallet) {
+      onOpenWallet();
       return;
     }
-    openOverlayAndPause("dailyGift");
-  };
-
-  const handleClaimDaily = async () => {
-    if (!profile) {
-      void loadOverview(false);
-      return;
-    }
-    if (!canClaimDaily) {
-      openOverlayAndPause("dailyGift");
-      onToast(
-        `Today's 1 Lakh Gift is already claimed. Next unlocks at 12:00 AM IST (${formatCountdown(dailyCooldownMs)} left).`
-      );
-      return;
-    }
-    if (claimingDaily) return;
-
-    setClaimingDaily(true);
-    try {
-      unlockSlotAudio();
-      const res = await claimSlotDailyReward(playerTokenRef.current || undefined);
-      setProfile(res.profile);
-      if (Array.isArray(res.leaderboard)) {
-        setLeaderboard(res.leaderboard);
-      }
-      playCoinRewardSound(muted);
-      setActiveOverlay("none");
-      onToast(res.message);
-    } catch (error) {
-      handleSessionExpiredError(error, "Daily 1 Lakh gift unlocks at 12:00 AM IST");
-    } finally {
-      setClaimingDaily(false);
-    }
+    openOverlayAndPause("wallet");
   };
 
   const triggerSpin = useCallback(async () => {
     if (isSpinning || isGamePaused) return;
-    if (!profile) {
-      void loadOverview(false);
-      onToast("Syncing your Party Room profile wallet...");
+    if (!effectiveCanPlayCoinGames) {
+      setAutoSpinsLeft(0);
+      onToast("Udan Coin Slot service is currently paused for public users (Admin Trial Only).");
       return;
     }
-    if (profile.credits < SLOT_BET_OPTIONS[0]) {
-      setAutoSpinsLeft(0);
-      openOverlayAndPause("dailyGift");
+    if (!profile) {
+      void loadOverview(false);
+      onToast("Syncing your Party Room Udan Coins wallet...");
       return;
     }
     if (profile.credits < betCredits) {
       setAutoSpinsLeft(0);
       onToast(
-        "Not enough credits for this stake — lower your bet or tap the Gift icon for your Daily 1 Lakh refill."
+        "Insufficient Udan Coins in Wallet for this stake — lower bet or top up in Wallet."
       );
       return;
     }
@@ -754,6 +704,10 @@ export function SlotArcadeView({
                 }, 450);
               }
 
+              if (response.profile?.credits !== undefined) {
+                lastReportedCoinsRef.current = response.profile.credits;
+                onWalletCoinsChangeRef.current?.(response.profile.credits);
+              }
               if (response.totalWinCredits > 0) {
                 playSlotWinSound(response.winTier, muted);
                 if (
@@ -764,16 +718,6 @@ export function SlotArcadeView({
                   setShowBigWin(true);
                   setAutoSpinsLeft(0);
                 }
-              }
-
-              // Automatically open Daily 1 Lakh Gift popup whenever wallet drops empty (< min bet 500)
-              if (response.profile.credits < SLOT_BET_OPTIONS[0]) {
-                setAutoSpinsLeft(0);
-                const emptyPopupTimer = window.setTimeout(() => {
-                  if (!mountedRef.current) return;
-                  openOverlayAndPause("dailyGift");
-                }, 420);
-                timersRef.current.push(emptyPopupTimer);
               }
             }
           }, settleDuration);
@@ -795,20 +739,21 @@ export function SlotArcadeView({
   }, [
     isSpinning,
     isGamePaused,
+    effectiveCanPlayCoinGames,
     profile,
     betCredits,
     clearSpinTimers,
     loadOverview,
     muted,
     turboMode,
-    onToast,
-    openOverlayAndPause,
     handleSessionExpiredError,
   ]);
 
-  // Auto-spin engine automatically pauses when Ranking/Wallet/Profile/Paytable/BigWin/Loader is open
+  // Auto-spin engine automatically pauses when Ranking/Wallet/Paytable/BigWin/Loader is open
   useEffect(() => {
-    if (autoSpinsLeft <= 0 || isSpinning || showBigWin || isGamePaused) return;
+    if (autoSpinsLeft <= 0 || isSpinning || showBigWin || isGamePaused || !effectiveCanPlayCoinGames) {
+      return;
+    }
     const id = window.setTimeout(
       () => {
         setAutoSpinsLeft((prev) => Math.max(0, prev - 1));
@@ -822,82 +767,9 @@ export function SlotArcadeView({
     isSpinning,
     showBigWin,
     isGamePaused,
+    effectiveCanPlayCoinGames,
     turboMode,
     triggerSpin,
-  ]);
-
-  const handleRedeemCoins = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile) {
-      onToast("Syncing your Wallet...");
-      return;
-    }
-    const coins = Math.round(Number(redeemCoinsInput || 0));
-    if (!Number.isFinite(coins) || coins < config.minRedeemCoins) {
-      onToast(
-        `Minimum redemption is ${formatIndianCredits(config.minRedeemCoins)} Poppo Coins`
-      );
-      return;
-    }
-    setRedeeming(true);
-    try {
-      const res = await redeemSlotPoppoCoins(
-        {
-          targetPoppoId: redeemTargetId.trim() || profile.poppoId,
-          coins,
-        },
-        playerTokenRef.current || undefined
-      );
-      setProfile(res.profile);
-      setRedemptions(res.redemptions);
-      onToast(res.message);
-      playCoinRewardSound(muted);
-    } catch (error) {
-      handleSessionExpiredError(error, "Could not submit redemption");
-    } finally {
-      setRedeeming(false);
-    }
-  };
-
-  const handleConvertCoins = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile) {
-      onToast("Syncing your Wallet...");
-      return;
-    }
-    const coins = Math.round(Number(convertCoinsInput || 0));
-    if (!Number.isFinite(coins) || coins <= 0) {
-      onToast("Enter a valid Poppo Coin amount to convert");
-      return;
-    }
-    setConverting(true);
-    try {
-      const res = await convertSlotCoinsToCredits(
-        { coins },
-        playerTokenRef.current || undefined
-      );
-      setProfile(res.profile);
-      if (Array.isArray(res.leaderboard)) {
-        setLeaderboard(res.leaderboard);
-      }
-      onToast(res.message);
-      playCoinRewardSound(muted);
-    } catch (error) {
-      handleSessionExpiredError(error, "Conversion failed");
-    } finally {
-      setConverting(false);
-    }
-  };
-
-  const estimatedConvertedCredits = useMemo(() => {
-    const c = Math.max(0, Math.round(Number(convertCoinsInput || 0)));
-    const unit = Math.max(1, config.coinsPerConversionUnit || 5000);
-    const rate = Math.max(1, config.creditsPerConversionUnit || 100000);
-    return Math.floor((c / unit) * rate);
-  }, [
-    convertCoinsInput,
-    config.coinsPerConversionUnit,
-    config.creditsPerConversionUnit,
   ]);
 
   const currentTickerLeader = leaderboard[tickerIdx] || leaderboard[0] || null;
@@ -953,71 +825,49 @@ export function SlotArcadeView({
               embeddedMode ? "px-2 py-1" : "px-2 py-1.5 sm:px-2.5"
             }`}
           >
-            {/* Left Group: Credits Wallet + Coins Wallet ONLY */}
+            {/* Left Group: Unified Wallet Udan Coins Display */}
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-              {/* Anchored Fun Credit Wallet Display */}
               <div
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-300/35 bg-[#051026]/95 pl-2.5 pr-1 shadow-inner ${
+                className={`flex shrink-0 items-center gap-2 rounded-xl border border-[#F5C451]/45 bg-[#051026]/95 pl-2.5 pr-1 shadow-inner ${
                   embeddedMode ? "h-9" : "h-10"
                 }`}
               >
+                <Coins className="h-3.5 w-3.5 shrink-0 text-[#FACC15] sm:h-4 sm:w-4" />
                 <div className="leading-tight">
-                  <p className="text-[8px] font-bold tracking-wider text-cyan-200/75 uppercase sm:text-[9px]">
-                    Credits
+                  <p className="text-[8px] font-bold tracking-wider text-amber-200/80 uppercase sm:text-[9px]">
+                    Udan Coins
                   </p>
                   <p className="font-mono-tabular text-xs font-extrabold text-[#FFE57F] sm:text-sm">
-                    {loading ? "..." : formatIndianCredits(profile?.credits || 0)}
+                    {loading ? "..." : formatIndianCredits(walletCoinsBalance)}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    canClaimDaily || isWalletEmpty
-                      ? openDailyGiftOverlay()
-                      : openOverlayAndPause("wallet")
-                  }
-                  aria-label="Open Daily 1 Lakh Gift or Wallet"
-                  title={
-                    canClaimDaily || isWalletEmpty
-                      ? "Claim Daily 1,00,000 Free Gift (12:00 AM IST)"
-                      : "Open Poppo Coin Wallet"
-                  }
+                  onClick={openWalletEntry}
+                  aria-label="Open Wallet"
+                  title="Open Party Wallet (Udan Coins)"
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-[#22D3EE] to-[#0284C7] text-[#041126] shadow-xs transition-colors hover:brightness-110"
                 >
                   <Plus className="h-3.5 w-3.5 stroke-[2.8]" />
                 </button>
               </div>
 
-              {/* Anchored Poppo Coins Balance Display */}
-              <button
-                type="button"
-                onClick={() => openOverlayAndPause("wallet")}
-                title="Open Poppo Coin Reward Wallet"
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl border border-[#F5C451]/45 bg-[#121D3D]/95 px-2.5 shadow-inner transition-colors hover:border-[#FDE047]/80 hover:bg-[#192852] ${
-                  embeddedMode ? "h-9" : "h-10"
-                }`}
-              >
-                <Coins className="h-3.5 w-3.5 shrink-0 text-[#FACC15] sm:h-4 sm:w-4" />
-                <div className="text-left leading-tight">
-                  <p className="text-[8px] font-bold tracking-wider text-amber-200/80 uppercase sm:text-[9px]">
-                    Coins
-                  </p>
-                  <p className="font-mono-tabular text-xs font-extrabold text-white sm:text-sm">
-                    {loading
-                      ? "..."
-                      : formatIndianCredits(profile?.poppoCoins || 0)}
-                  </p>
-                </div>
-              </button>
+              {!effectiveCanPlayCoinGames && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300/45 bg-amber-500/20 px-2 py-1 text-[10px] font-extrabold text-[#FDE047]">
+                  <Lock className="h-3 w-3 shrink-0" />
+                  <span className="hidden sm:inline">Paused · Admin Trial</span>
+                  <span className="sm:hidden">Paused</span>
+                </span>
+              )}
             </div>
 
-            {/* Right Group: RANKING + 1L Gift + Paytable + Mute + Minimize + Cut(X) */}
+            {/* Right Group: RANKING + Paytable + Mute + Minimize + Cut(X) */}
             <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => openOverlayAndPause("ranking")}
                 aria-label="Daily Wallet Ranking"
-                title="Daily 12:00 AM IST Wallet Leaderboard (Pauses Game)"
+                title="Daily 12:00 AM IST Udan Coins Leaderboard (Pauses Game)"
                 className={`flex shrink-0 items-center gap-1 rounded-xl border px-2 text-[11px] font-extrabold shadow-sm transition-colors sm:px-3 sm:text-xs ${
                   embeddedMode ? "h-9" : "h-10"
                 } ${
@@ -1031,40 +881,6 @@ export function SlotArcadeView({
                 {selfRank && (
                   <span className="font-mono-tabular hidden rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-black text-[#FFE57F] sm:inline">
                     #{selfRank}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                disabled={claimingDaily}
-                onClick={openDailyGiftOverlay}
-                title={
-                  canClaimDaily || !profile
-                    ? `Claim ${formatIndianCredits(config.dailyRewardCredits)} Daily Free Credits (12:00 AM IST Reset)`
-                    : `Next 1,00,000 Free Gift at 12:00 AM IST (${formatCountdown(dailyCooldownMs)})`
-                }
-                aria-label="Daily 1 Lakh Free Credits (12 AM IST)"
-                className={`relative flex shrink-0 flex-col items-center justify-center rounded-xl border px-2 transition-all sm:min-w-[40px] ${
-                  embeddedMode ? "h-9" : "h-10"
-                } ${
-                  !profile || canClaimDaily
-                    ? "border-[#FEF08A]/90 bg-gradient-to-b from-[#FBBF24] via-[#F59E0B] to-[#B45309] text-white shadow-[0_0_16px_rgba(251,191,36,0.5),inset_0_1.5px_0_rgba(255,255,255,0.55)] hover:brightness-110"
-                    : "border-cyan-300/25 bg-[#0A1D3D]/85 text-cyan-100/70 hover:border-amber-300/45 hover:text-amber-200"
-                }`}
-              >
-                {(!profile || canClaimDaily) && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -top-1 -right-1 flex h-3.5 items-center rounded-full border border-[#FEF08A] bg-[#061830] px-1 text-[8px] leading-none font-black text-[#FEF08A]"
-                  >
-                    1L
-                  </span>
-                )}
-                <Gift className={`h-3.5 w-3.5 ${!profile || canClaimDaily ? "animate-bounce" : ""}`} />
-                {profile && !canClaimDaily && (
-                  <span className="font-mono-tabular mt-0.5 text-[8px] leading-none font-bold text-amber-200/85">
-                    {formatCountdown(dailyCooldownMs).slice(0, 5)}
                   </span>
                 )}
               </button>
@@ -1316,15 +1132,17 @@ export function SlotArcadeView({
           {/* Strictly Fixed-Height Sub-Reel Status Line (Below Cabinet — Never Covers Fish) */}
           <div className={`flex items-center justify-center ${embeddedMode ? "mt-0.5 h-4" : "mt-1 h-5"}`}>
             <p className="truncate text-[10px] font-bold tracking-wide text-amber-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] sm:text-[11px]">
-              {isGamePaused
-                ? "Game Paused"
-                : isAnticipationActive
-                  ? "NEAR MISS ANTICIPATION · Watch the Final Reels!"
-                  : isSpinning
-                    ? "Spinning 9 Classic Royal Reef Lines..."
-                    : matchedPaylines.length > 0
-                      ? `${getIndianWinTierLabel(lastWinTier)} · +${formatIndianCredits(lastWinCredits)} (${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Line" : "Lines"})`
-                      : "9 Classic Lines · 5× Golden Koi = JACKPOT"}
+              {!effectiveCanPlayCoinGames
+                ? "Udan Coin Slot Paused · Admin Trial Only"
+                : isGamePaused
+                  ? "Game Paused"
+                  : isAnticipationActive
+                    ? "NEAR MISS ANTICIPATION · Watch the Final Reels!"
+                    : isSpinning
+                      ? "Spinning 9 Classic Royal Reef Lines..."
+                      : matchedPaylines.length > 0
+                        ? `${getIndianWinTierLabel(lastWinTier)} · +${formatIndianCredits(lastWinCredits)} Udan Coins (${matchedPaylines.length} ${matchedPaylines.length === 1 ? "Line" : "Lines"})`
+                        : "Wallet Udan Coins · 5× Golden Koi = JACKPOT"}
             </p>
           </div>
         </div>
@@ -1459,13 +1277,13 @@ export function SlotArcadeView({
 
             {/* Right: Sculpted 3D Royal Emerald-Gold Vegas SPIN Orb Button */}
             <motion.button
-              whileHover={!isSpinning && !isGamePaused ? { scale: 1.06 } : undefined}
-              whileTap={!isSpinning && !isGamePaused ? { scale: 0.92 } : undefined}
+              whileHover={!isSpinning && !isGamePaused && effectiveCanPlayCoinGames ? { scale: 1.06 } : undefined}
+              whileTap={!isSpinning && !isGamePaused && effectiveCanPlayCoinGames ? { scale: 0.92 } : undefined}
               type="button"
-              disabled={isSpinning || isGamePaused}
+              disabled={isSpinning || isGamePaused || !effectiveCanPlayCoinGames}
               onClick={() => void triggerSpin()}
               aria-label="Spin Reels"
-              className={`group relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#86EFAC_0%,#10B981_32%,#047857_66%,#022C22_100%)] text-xs font-black tracking-wider whitespace-nowrap text-white uppercase shadow-[0_0_28px_rgba(16,185,129,0.68),0_8px_20px_-4px_rgba(0,0,0,0.78),inset_0_4px_8px_rgba(255,255,255,0.75),inset_0_-6px_12px_rgba(2,32,24,0.82)] ring-2 ring-[#F5C451]/70 transition-all hover:brightness-110 disabled:opacity-55 ${
+              className={`group relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border-[3px] border-[#FEF08A] bg-[radial-gradient(circle_at_35%_22%,#86EFAC_0%,#10B981_32%,#047857_66%,#022C22_100%)] text-xs font-black tracking-wider whitespace-nowrap text-white uppercase shadow-[0_0_28px_rgba(16,185,129,0.68),0_8px_20px_-4px_rgba(0,0,0,0.78),inset_0_4px_8px_rgba(255,255,255,0.75),inset_0_-6px_12px_rgba(2,32,24,0.82)] ring-2 ring-[#F5C451]/70 transition-all hover:brightness-110 disabled:opacity-45 ${
                 embeddedMode ? "h-12 w-12 sm:h-13 sm:w-13" : "h-13 w-13 sm:h-15 sm:w-15 sm:text-sm"
               }`}
             >
@@ -1480,7 +1298,7 @@ export function SlotArcadeView({
                 className="pointer-events-none absolute bottom-1 left-1/2 h-[20%] w-[58%] -translate-x-1/2 rounded-full bg-gradient-to-t from-[#FDE047]/65 to-transparent blur-[1px]"
               />
               {/* Animated Diagonal Glass Specular Sheen */}
-              {!isSpinning && !isGamePaused && (
+              {!isSpinning && !isGamePaused && effectiveCanPlayCoinGames && (
                 <motion.span
                   aria-hidden="true"
                   initial={{ x: "-140%" }}
@@ -1495,7 +1313,7 @@ export function SlotArcadeView({
                 />
               )}
               <span className="relative z-10 drop-shadow-[0_2px_4px_rgba(2,24,18,0.95)]">
-                {isSpinning ? "..." : "SPIN"}
+                {!effectiveCanPlayCoinGames ? "LOCK" : isSpinning ? "..." : "SPIN"}
               </span>
             </motion.button>
           </div>
@@ -1549,48 +1367,16 @@ export function SlotArcadeView({
               <div className="mt-3 rounded-2xl border border-[#D4A85B]/45 bg-gradient-to-r from-[#FFF9EB] via-[#FAF0DC] to-[#EEF8F7] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
                   <span className="text-[#8A5D1B] uppercase">
-                    Daily Top 3 Rewards (Admin Verified)
+                    Live Udan Coins Leaderboard
                   </span>
                   <span className="font-mono-tabular inline-flex items-center gap-1 text-[#0F766E]">
                     <Clock className="h-3.5 w-3.5" />
                     Resets 12:00 AM IST ({formatCountdown(istResetCountdownMs)})
                   </span>
                 </div>
-                <div className="mt-2.5 grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-xl border border-[#D4A85B]/45 bg-white/92 p-2">
-                    <p className="text-[10px] font-bold text-[#9A6716] uppercase">
-                      1st Rank
-                    </p>
-                    <p className="font-mono-tabular text-sm font-extrabold text-stone-950">
-                      {formatIndianCredits(config.top1Coins)}
-                    </p>
-                    <p className="text-[10px] font-semibold text-stone-500">
-                      Coins
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-stone-300/70 bg-white/92 p-2">
-                    <p className="text-[10px] font-bold text-stone-600 uppercase">
-                      2nd Rank
-                    </p>
-                    <p className="font-mono-tabular text-sm font-extrabold text-stone-950">
-                      {formatIndianCredits(config.top2Coins)}
-                    </p>
-                    <p className="text-[10px] font-semibold text-stone-500">
-                      Coins
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-amber-300/70 bg-white/92 p-2">
-                    <p className="text-[10px] font-bold text-amber-800 uppercase">
-                      3rd Rank
-                    </p>
-                    <p className="font-mono-tabular text-sm font-extrabold text-stone-950">
-                      {formatIndianCredits(config.top3Coins)}
-                    </p>
-                    <p className="text-[10px] font-semibold text-stone-500">
-                      Coins
-                    </p>
-                  </div>
-                </div>
+                <p className="mt-1 text-[11px] text-stone-600">
+                  Ranked by live Wallet Udan Coins &amp; daily wins. Daily 1 Lakh &amp; free reward giveaways are closed.
+                </p>
               </div>
 
               {/* 2-Tab Switcher: Today's Live 24h Board | Yesterday & Past Top 3 Winners */}
@@ -1741,17 +1527,17 @@ export function SlotArcadeView({
                               </div>
                               <div className="shrink-0 text-right">
                                 <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
-                                  +{formatIndianCredits(row.rewardCoins)}
+                                  {formatIndianCredits(walletBalance)}
                                 </p>
                                 <p className="text-[10px] font-semibold text-stone-500">
-                                  Coins
+                                  Udan Coins
                                 </p>
                               </div>
                             </div>
                           );
                         })}
                         <p className="pt-1 text-center text-[10px] font-medium text-stone-500">
-                          Only players who play today appear in ranking. Top 3 lock at 12:00 AM IST for Admin verification &amp; payout.
+                          Only players who spin today appear on the leaderboard.
                         </p>
                       </>
                     );
@@ -1818,21 +1604,10 @@ export function SlotArcadeView({
                               </div>
                               <div className="shrink-0 text-right">
                                 <p className="font-mono-tabular text-xs font-extrabold text-[#8A5D1B]">
-                                  +{formatIndianCredits(rec.rewardCoins)}
+                                  {formatIndianCredits(rec.walletCredits)}
                                 </p>
-                                <span
-                                  className={`mt-0.5 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                                    rec.payoutStatus === "PAID"
-                                      ? "bg-emerald-100 text-emerald-800"
-                                      : "bg-amber-100 text-amber-900"
-                                  }`}
-                                >
-                                  {rec.payoutStatus === "PAID" && (
-                                    <CheckCircle2 className="h-2.5 w-2.5" />
-                                  )}
-                                  <span>
-                                    {rec.payoutStatus === "PAID" ? "Paid" : "Pending"}
-                                  </span>
+                                <span className="text-[10px] font-semibold text-stone-500">
+                                  Udan Coins
                                 </span>
                               </div>
                             </div>
@@ -1856,7 +1631,7 @@ export function SlotArcadeView({
         )}
       </AnimatePresence>
 
-      {/* 2. REWARD WALLET MODAL (Redeem Poppo Coins + Scalable 5,000 -> 1,00,000 Conversion) */}
+      {/* 2. WALLET STATUS MODAL (Udan Coins Only — Daily 1L & PoppoCoin Rewards Closed) */}
       <AnimatePresence>
         {activeOverlay === "wallet" && (
           <motion.div
@@ -1871,16 +1646,16 @@ export function SlotArcadeView({
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-3xl border-2 border-[#D4A85B]/75 bg-[#FFFDF9] p-5 text-stone-900 shadow-2xl"
+              className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-5 text-stone-900 shadow-2xl"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[#0F766E] uppercase">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-amber-700 uppercase">
                     <Wallet className="h-3.5 w-3.5" />
-                    <span>Game Paused · Poppo Reward Wallet</span>
+                    <span>Wallet · Udan Coins</span>
                   </p>
                   <h2 className="font-display mt-0.5 text-lg font-extrabold text-stone-950">
-                    Redeem &amp; Convert Coins
+                    Game Wallet Balance
                   </h2>
                 </div>
                 <button
@@ -1893,310 +1668,29 @@ export function SlotArcadeView({
                 </button>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
-                <div className="rounded-2xl border border-[#D4A85B]/45 bg-[#FDF9F1] p-3">
-                  <p className="text-[10px] font-bold text-stone-500 uppercase">
-                    Fun Credits
-                  </p>
-                  <p className="font-mono-tabular mt-0.5 text-lg font-extrabold text-stone-950">
-                    {formatIndianCredits(profile?.credits || 0)}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-[#9D2B48]/30 bg-[#FCF2F5] p-3">
-                  <p className="text-[10px] font-bold text-[#9D2B48] uppercase">
-                    Available Poppo Coins
-                  </p>
-                  <p className="font-mono-tabular mt-0.5 text-lg font-extrabold text-[#8A1F3B]">
-                    {formatIndianCredits(availableCoins)}
-                  </p>
-                  {pendingCoins > 0 && (
-                    <p className="font-mono-tabular text-[10px] font-semibold text-amber-800">
-                      {formatIndianCredits(pendingCoins)} pending payout
-                    </p>
-                  )}
-                </div>
+              <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+                <p className="text-[11px] font-bold text-amber-800 uppercase">
+                  Available Udan Coins
+                </p>
+                <p className="font-mono-tabular mt-1 text-2xl font-black text-stone-950">
+                  {formatIndianCredits(walletCoinsBalance)} Coins
+                </p>
+                <p className="mt-1.5 text-xs text-stone-600">
+                  {gameWalletServiceEnabled
+                    ? "Live Wallet Udan Coins are active for all 3D Slot spins."
+                    : effectiveCanPlayCoinGames
+                      ? "Admin Trial Mode active — spins debit & credit your Udan Coins directly."
+                      : "Coin games & Wallet recharge service are currently paused for public users."}
+                </p>
               </div>
 
-              {/* Redeem to Poppo ID */}
-              <form
-                onSubmit={(e) => void handleRedeemCoins(e)}
-                className="mt-4 space-y-2.5 rounded-2xl border border-[#D4A85B]/45 bg-white p-4"
-              >
-                <p className="flex items-center gap-1.5 text-xs font-extrabold text-stone-900">
-                  <Send className="h-3.5 w-3.5 text-[#9D2B48]" />
-                  <span>Redeem Poppo Coins to Poppo ID</span>
-                </p>
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-stone-600">
-                      Target Poppo ID
-                    </span>
-                    <input
-                      type="text"
-                      value={redeemTargetId}
-                      onChange={(e) => setRedeemTargetId(e.target.value)}
-                      placeholder="e.g. 49201844"
-                      className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-xs font-bold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-stone-600">
-                      Coins (Min {formatIndianCredits(config.minRedeemCoins)})
-                    </span>
-                    <input
-                      type="number"
-                      min={config.minRedeemCoins}
-                      value={redeemCoinsInput}
-                      onChange={(e) => setRedeemCoinsInput(e.target.value)}
-                      className="font-mono-tabular mt-1 w-full rounded-xl border border-stone-300 bg-[#FDFBF7] px-3 py-2 text-xs font-bold text-stone-900 focus:border-[#9D2B48] focus:outline-none"
-                    />
-                  </label>
-                </div>
-                <button
-                  type="submit"
-                  disabled={redeeming || availableCoins < config.minRedeemCoins}
-                  className="btn-luxury-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold text-white disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>
-                    {redeeming ? "Submitting..." : "Request Coin Redemption"}
-                  </span>
-                </button>
-              </form>
-
-              {/* Convert Poppo Coins -> Fun Credits (5,000 Coins = 1,00,000 Credits, scalable) */}
-              <form
-                onSubmit={(e) => void handleConvertCoins(e)}
-                className="mt-3 space-y-2.5 rounded-2xl border border-[#0F766E]/30 bg-[#F2FAF9] p-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F766E]">
-                    <ArrowRightLeft className="h-3.5 w-3.5" />
-                    <span>Convert Coins to Fun Credits</span>
-                  </p>
-                  <span className="font-mono-tabular text-[11px] font-bold text-[#0F766E]">
-                    {formatIndianCredits(config.coinsPerConversionUnit)} ={" "}
-                    {formatIndianCredits(config.creditsPerConversionUnit)}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={Math.max(1, availableCoins)}
-                    value={convertCoinsInput}
-                    onChange={(e) => setConvertCoinsInput(e.target.value)}
-                    className="font-mono-tabular w-full rounded-xl border border-[#0F766E]/35 bg-white px-3 py-2 text-xs font-bold text-stone-900 focus:border-[#0F766E] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConvertCoinsInput(String(availableCoins || 5000))
-                    }
-                    className="shrink-0 rounded-xl border border-[#0F766E]/35 bg-white px-3 py-2 text-xs font-bold text-[#0F766E] hover:bg-[#E0F2F1]"
-                  >
-                    Max
-                  </button>
-                </div>
-
-                <p className="font-mono-tabular text-xs font-bold text-stone-700">
-                  You receive:{" "}
-                  <span className="text-[#0F766E]">
-                    +{formatIndianCredits(estimatedConvertedCredits)} Fun Credits
-                  </span>
-                </p>
-
-                <button
-                  type="submit"
-                  disabled={
-                    converting ||
-                    availableCoins <= 0 ||
-                    estimatedConvertedCredits <= 0
-                  }
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#0D655E] disabled:opacity-50"
-                >
-                  <ArrowRightLeft className="h-3.5 w-3.5" />
-                  <span>
-                    {converting ? "Converting..." : "Convert to Fun Credits"}
-                  </span>
-                </button>
-              </form>
-
-              {redemptions.length > 0 && (
-                <div className="mt-4">
-                  <p className="mb-2 text-[11px] font-bold tracking-wider text-stone-500 uppercase">
-                    Recent Redemptions
-                  </p>
-                  <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
-                    {redemptions.map((rec) => (
-                      <div
-                        key={rec.redemptionId}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-[#FDFBF7] px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-mono-tabular font-bold text-stone-900">
-                            {formatIndianCredits(rec.coins)} Coins → ID{" "}
-                            {rec.targetPoppoId}
-                          </p>
-                          <p className="truncate text-[10px] text-stone-500">
-                            {rec.requestedAt}
-                          </p>
-                        </div>
-                        <span
-                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                            rec.status === "PAID"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : rec.status === "REJECTED"
-                                ? "bg-rose-100 text-rose-800"
-                                : "bg-amber-100 text-amber-900"
-                          }`}
-                        >
-                          {rec.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 3B. DAILY 1 LAKH FREE GIFT POPUP (12:00 AM IST RESET & EMPTY-WALLET PROMPT) */}
-      <AnimatePresence>
-        {activeOverlay === "dailyGift" && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setActiveOverlay("none")}
-            className="fixed inset-0 z-[260] flex items-center justify-center bg-[#020A1A]/75 p-4 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.94, y: 14 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-md overflow-hidden rounded-3xl border-2 border-[#F5C451]/85 bg-gradient-to-b from-[#0A1F44] via-[#071633] to-[#040D21] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
-            >
               <button
                 type="button"
                 onClick={() => setActiveOverlay("none")}
-                aria-label="Close Daily 1 Lakh Gift popup"
-                className="absolute top-4 right-4 rounded-lg p-1.5 text-cyan-200/75 transition-colors hover:bg-white/10 hover:text-white"
+                className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-2xl bg-stone-900 text-xs font-extrabold text-white hover:bg-stone-800"
               >
-                <X className="h-4 w-4" />
+                Back to Reels
               </button>
-
-              <div className="flex flex-col items-center text-center">
-                <div
-                  className={`flex h-16 w-16 items-center justify-center rounded-2xl border-2 shadow-[0_0_28px_rgba(251,191,36,0.45)] ${
-                    canClaimDaily
-                      ? "border-[#FEF08A] bg-gradient-to-b from-[#FBBF24] via-[#F59E0B] to-[#B45309] text-white"
-                      : "border-cyan-300/40 bg-[#0D254E] text-[#FDE047]"
-                  }`}
-                >
-                  {canClaimDaily ? (
-                    <Gift className="h-8 w-8 animate-bounce" />
-                  ) : (
-                    <Clock className="h-8 w-8" />
-                  )}
-                </div>
-
-                <p className="mt-3 text-[11px] font-extrabold tracking-widest text-[#FDE047] uppercase">
-                  {isWalletEmpty
-                    ? "Wallet Empty · Free Daily Refill"
-                    : "Daily 12:00 AM IST Bonus"}
-                </p>
-
-                <h3 className="font-display mt-1 text-2xl font-extrabold text-white">
-                  {canClaimDaily
-                    ? `+${formatIndianCredits(config.dailyRewardCredits)} Free Credits`
-                    : "Today's 1,00,000 Gift Claimed"}
-                </h3>
-
-                <div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-cyan-300/25 bg-[#051026]/85 px-3.5 py-2 text-xs">
-                  <span className="font-semibold text-cyan-200/80">
-                    Current Credits:
-                  </span>
-                  <span className="font-mono-tabular font-black text-[#FFE57F]">
-                    {formatIndianCredits(profile?.credits || 0)}
-                  </span>
-                </div>
-
-                {canClaimDaily ? (
-                  <>
-                    <p className="mt-3 max-w-xs text-xs leading-relaxed text-cyan-100/85">
-                      Claim your daily{" "}
-                      <strong className="text-[#FFE57F]">
-                        {formatIndianCredits(config.dailyRewardCredits)} Fun Credits
-                      </strong>{" "}
-                      refill right now. Resets automatically every night at{" "}
-                      <strong className="text-white">12:00 AM IST</strong>.
-                    </p>
-
-                    <button
-                      type="button"
-                      disabled={claimingDaily}
-                      onClick={() => void handleClaimDaily()}
-                      className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-[#FEF08A] bg-gradient-to-b from-[#FACC15] via-[#F59E0B] to-[#B45309] px-5 py-3.5 text-sm font-black tracking-wide text-[#071426] shadow-[0_10px_28px_rgba(245,158,11,0.45),inset_0_2px_0_rgba(255,255,255,0.6)] transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span>
-                        {claimingDaily
-                          ? "Crediting 1,00,000..."
-                          : `Claim ${formatIndianCredits(config.dailyRewardCredits)} Free Credits Now`}
-                      </span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <div className="mt-4 w-full rounded-2xl border border-[#F5C451]/40 bg-[#051026]/90 px-4 py-3.5">
-                      <p className="text-[10px] font-bold tracking-wider text-amber-200/85 uppercase">
-                        Next 1,00,000 Free Gift Unlocks In
-                      </p>
-                      <p className="font-mono-tabular mt-1 text-2xl font-black tracking-widest text-[#FFE57F]">
-                        {formatCountdown(dailyCooldownMs)}
-                      </p>
-                      <p className="mt-1 text-[11px] text-cyan-200/75">
-                        Auto-resets daily at 12:00 AM IST
-                      </p>
-                    </div>
-
-                    {isWalletEmpty && (
-                      <p className="mt-3 text-xs leading-relaxed text-amber-100/85">
-                        Your Fun Credits are below the {formatIndianCredits(minBetCredits)} minimum spin bet. Wait until 12:00 AM IST for your next free 1,00,000 refill
-                        {availableCoins > 0
-                          ? " or convert your Poppo Coins right now."
-                          : "."}
-                      </p>
-                    )}
-
-                    {availableCoins > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveOverlay("wallet")}
-                        className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-cyan-300/60 bg-gradient-to-b from-[#06B6D4] to-[#0E7490] px-4 py-3 text-xs font-extrabold text-white shadow-md transition-all hover:brightness-110"
-                      >
-                        <ArrowRightLeft className="h-4 w-4" />
-                        <span>
-                          Convert Poppo Coins ({formatIndianCredits(availableCoins)}) to Credits
-                        </span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveOverlay("none")}
-                      className="mt-3 inline-flex w-full items-center justify-center rounded-xl border border-white/15 bg-white/5 py-2.5 text-xs font-bold text-cyan-100 transition-colors hover:bg-white/10"
-                    >
-                      Back to Reels
-                    </button>
-                  </>
-                )}
-              </div>
             </motion.div>
           </motion.div>
         )}
@@ -2283,14 +1777,14 @@ export function SlotArcadeView({
 
                 <div className="rounded-2xl border border-[#0F766E]/35 bg-[#F2FAF9] p-3">
                   <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F766E]">
-                    <Gift className="h-3.5 w-3.5" />
-                    <span>Daily 1 Lakh Free Gift</span>
+                    <Wallet className="h-3.5 w-3.5" />
+                    <span>Wallet · Udan Coins</span>
                   </p>
                   <p className="font-mono-tabular mt-1 text-base font-black text-stone-950">
-                    +{formatIndianCredits(config.dailyRewardCredits)} Credits
+                    {formatIndianCredits(walletCoinsBalance)} Udan Coins
                   </p>
                   <p className="mt-0.5 text-[11px] text-stone-600">
-                    Claim once every day after 12:00 AM IST. Max bet available up to 2,40,000 Credits!
+                    All spins bet &amp; win directly from your Wallet Udan Coins. Max bet up to 2,40,000 Coins!
                   </p>
                 </div>
               </div>

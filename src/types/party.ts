@@ -103,6 +103,16 @@ export interface PartySeatInvite {
   expiresAtMs: number;
 }
 
+export interface PartyWeeklyLiveRecord {
+  weekKey: string; // e.g. "2026-12-21" (IST Monday start date)
+  weekLabel: string; // e.g. "21 Dec – 27 Dec"
+  weekStartDateKey: string; // YYYY-MM-DD (Monday IST)
+  liveMinutes: number; // Live Host / seated mic time
+  watchMinutes: number; // Listener / room time
+  totalMinutes: number;
+  updatedAtIso: string;
+}
+
 export interface PartyUserProfile {
   partyId: string; // Unique platform ID e.g. TP-501001
   googleUid: string;
@@ -119,6 +129,7 @@ export interface PartyUserProfile {
   liveMinutesTotal?: number;
   dailyRoomMinutesDateKey?: string;
   dailyRoomMinutesCount?: number;
+  weeklyLiveRecords?: PartyWeeklyLiveRecord[];
   sharesCount: number;
   dailyShareDateKey?: string;
   dailyShareCount?: number;
@@ -149,6 +160,140 @@ export interface PartyUserProfile {
   isOfficialAdmin?: boolean;
   isPlatformAdmin?: boolean;
   officialTitle?: string;
+  walletCoins?: number; // Udan Coins (spendable for Gifts & Games)
+  withdrawalDiamonds?: number; // Royal Diamonds (earned from received gifts; withdrawal virtual currency)
+  walletTransactions?: PartyWalletTransaction[];
+  connectedAgentPartyId?: string; // Future Agent Program binding
+  agentLevel?: number; // Agent tier level (1..4 -> 4%, 6%, 8%, 10%)
+  agentCommissionPct?: number; // Cached agent commission rate when Agent Program launches
+}
+
+export type PartyWalletCurrency = "coins" | "diamonds";
+
+export type PartyWalletTxType =
+  | "trial_recharge"
+  | "admin_adjust"
+  | "gift_sent"
+  | "gift_received"
+  | "withdrawal_request"
+  | "withdrawal_refund"
+  | "game_bet"
+  | "game_win";
+
+export interface PartyWalletTransaction {
+  id: string;
+  type: PartyWalletTxType;
+  currency: PartyWalletCurrency;
+  amount: number; // positive credit, negative debit
+  balanceAfter: number;
+  note: string;
+  counterpartyPartyId?: string;
+  counterpartyName?: string;
+  giftId?: string;
+  createdAtIso: string;
+}
+
+export interface PartyServiceSettings {
+  walletServiceEnabled: boolean;
+  giftingServiceEnabled: boolean;
+  gameWalletServiceEnabled: boolean;
+}
+
+export interface PartyRechargePackTemplate {
+  id: string;
+  title: string;
+  coins: number;
+  bonusLabel: string;
+  priceLabel: string; // e.g. "Price TBD"
+  popular?: boolean;
+}
+
+export type PartyWithdrawalStatus = "PENDING" | "APPROVED" | "PAID" | "REJECTED";
+
+export interface PartyWithdrawalRequest {
+  requestId: string;
+  partyId: string;
+  userName: string;
+  diamonds: number;
+  rateLabel: string;
+  payoutMethod: string;
+  payoutAccount: string;
+  status: PartyWithdrawalStatus;
+  adminNote: string;
+  createdAtIso: string;
+  processedAtIso: string;
+}
+
+export interface PartyWithdrawalScheduleStatus {
+  isOpenToday: boolean;
+  currentIstDayName: string;
+  allowedDaysLabel: string;
+  nextWindowLabel: string;
+}
+
+export type PartyGiftCategory = "classic" | "romance" | "luxury" | "royal";
+
+export type PartyGiftEffectId =
+  | "lucky_clover"
+  | "heart_pop"
+  | "rose_petals"
+  | "champagne_toast"
+  | "neon_mic"
+  | "crystal_perfume"
+  | "velvet_teddy"
+  | "firework_burst"
+  | "solitaire_ring"
+  | "royal_scepter"
+  | "empress_crown"
+  | "diamond_chandelier"
+  | "golden_supercar"
+  | "luxury_yacht"
+  | "private_jet"
+  | "royal_throne"
+  | "imperial_phoenix"
+  | "cosmic_dragon"
+  | "galaxy_castle"
+  | "sovereign_universe";
+
+export interface PartyGiftCatalogItem {
+  id: string;
+  name: string;
+  coins: number;
+  tier: "classic" | "luxury" | "royal";
+  category: PartyGiftCategory;
+  effectId: PartyGiftEffectId;
+  durationMs: number;
+  accentHex: string;
+  subtitle: string;
+}
+
+export interface PartyGiftSendEvent {
+  eventId: string;
+  roomId: string;
+  giftId: string;
+  giftName: string;
+  effectId: PartyGiftEffectId;
+  tier: "classic" | "luxury" | "royal";
+  accentHex: string;
+  quantity: number;
+  unitCoins: number;
+  totalCoins: number;
+  diamondsCredited: number;
+  hostSharePct?: number;
+  agentCommissionCoins?: number;
+  agentCommissionPct?: number;
+  platformProfitCoins?: number;
+  senderPartyId: string;
+  senderName: string;
+  senderDp: string;
+  senderLevel: number;
+  targetMode: "single" | "all_seated";
+  recipientPartyId: string;
+  recipientName: string;
+  recipientDp: string;
+  recipientCount: number;
+  durationMs: number;
+  createdAtIso: string;
 }
 
 export interface PartyPublicUserCard {
@@ -167,6 +312,7 @@ export interface PartyPublicUserCard {
   equippedChatBubbleId?: string;
   watchMinutesTotal: number;
   liveMinutesTotal?: number;
+  weeklyLiveRecords?: PartyWeeklyLiveRecord[];
   sharesCount: number;
   isOnline?: boolean;
   lastOnlineAtIso?: string;
@@ -202,7 +348,7 @@ export interface PartySeatState {
 export interface PartyChatMessage {
   id: string;
   roomId: string;
-  type: "chat" | "system" | "entry" | "share" | "reaction";
+  type: "chat" | "system" | "entry" | "share" | "reaction" | "gift";
   senderPartyId: string;
   senderName: string;
   senderDp: string;
@@ -368,4 +514,6 @@ export interface PartyDatabaseSlice {
   systemMessages?: PartySystemMessage[];
   reports?: PartyReportRecord[];
   platformAdminPartyIds?: string[];
+  serviceSettings?: PartyServiceSettings;
+  withdrawalRequests?: PartyWithdrawalRequest[];
 }

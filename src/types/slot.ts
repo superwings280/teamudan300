@@ -197,6 +197,9 @@ export interface SlotOverviewResponse {
   istDayKey: string;
   nextResetIso: string;
   prunedCount?: number;
+  gameWalletServiceEnabled?: boolean;
+  canPlayCoinGames?: boolean;
+  walletCoins?: number;
 }
 
 export interface SlotLuckyDropResponse {

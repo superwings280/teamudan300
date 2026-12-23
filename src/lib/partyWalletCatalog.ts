@@ -1,0 +1,388 @@
+import type {
+  PartyGiftCatalogItem,
+  PartyRechargePackTemplate,
+  PartyServiceSettings,
+  PartyWithdrawalScheduleStatus,
+} from "../types/party";
+
+export const PARTY_WALLET_CONFIG = {
+  coinName: "Udan Coins",
+  coinShortName: "Coins",
+  diamondName: "Royal Diamonds",
+  diamondShortName: "Diamonds",
+  diamondRatioPerCoin: 0.75, // 75% to Host/Recipient
+  hostDiamondSharePct: 0.75,
+  platformBaseProfitPct: 0.25, // 25% platform share (split with Agent when Agent Program launches)
+  agentProgramEnabled: false,
+  agentLevelCommissionRates: {
+    1: 0.04, // Agent Lv.1 -> 4%
+    2: 0.06, // Agent Lv.2 -> 6%
+    3: 0.08, // Agent Lv.3 -> 8%
+    4: 0.1, // Agent Lv.4 -> 10%
+  } as Record<number, number>,
+  minWithdrawalDiamonds: 1000,
+  withdrawalScheduleDays: "Every Monday & Wednesday (IST)",
+  trialSeedCoinsForAdmin: 500000,
+  priceNotice:
+    "Host earns 75% Royal Diamonds on gifts. Coin recharge & withdrawal payout rates will be finalized in the next update.",
+} as const;
+
+export const DEFAULT_PARTY_SERVICE_SETTINGS: PartyServiceSettings = {
+  walletServiceEnabled: false,
+  giftingServiceEnabled: false,
+  gameWalletServiceEnabled: false,
+};
+
+/**
+ * Checks whether today in Asia/Kolkata (IST) is Monday or Wednesday for Host withdrawals.
+ */
+export function getWithdrawalScheduleStatus(nowMs = Date.now()): PartyWithdrawalScheduleStatus {
+  const istMs = nowMs + 5.5 * 60 * 60 * 1000;
+  const istDate = new Date(istMs);
+  const dow = istDate.getUTCDay(); // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
+  const dayNames = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ];
+  const currentIstDayName = dayNames[dow] || "Monday";
+  const isOpenToday = dow === 1 || dow === 3;
+
+  let nextWindowLabel = "Open Today (IST)";
+  if (!isOpenToday) {
+    if (dow === 0) nextWindowLabel = "Opens Tomorrow (Monday IST)";
+    else if (dow === 2) nextWindowLabel = "Opens Tomorrow (Wednesday IST)";
+    else nextWindowLabel = "Opens Next Monday (IST)";
+  }
+
+  return {
+    isOpenToday,
+    currentIstDayName,
+    allowedDaysLabel: PARTY_WALLET_CONFIG.withdrawalScheduleDays,
+    nextWindowLabel,
+  };
+}
+
+export function computeGiftRevenueSplit(
+  totalCoins: number,
+  opts?: {
+    hasConnectedAgent?: boolean;
+    agentLevel?: number;
+    agentCommissionPct?: number;
+  }
+): {
+  hostDiamonds: number;
+  hostSharePct: number;
+  agentCommissionCoins: number;
+  agentCommissionPct: number;
+  platformProfitCoins: number;
+} {
+  const cleanCoins = Math.max(0, Math.round(totalCoins));
+  const hostSharePct = PARTY_WALLET_CONFIG.hostDiamondSharePct;
+  const hostDiamonds = Math.floor(cleanCoins * hostSharePct);
+
+  let agentCommissionPct = 0;
+  if (PARTY_WALLET_CONFIG.agentProgramEnabled && opts?.hasConnectedAgent) {
+    if (typeof opts.agentCommissionPct === "number" && opts.agentCommissionPct > 0) {
+      agentCommissionPct = Math.min(0.2, opts.agentCommissionPct);
+    } else if (opts.agentLevel && PARTY_WALLET_CONFIG.agentLevelCommissionRates[opts.agentLevel]) {
+      agentCommissionPct = PARTY_WALLET_CONFIG.agentLevelCommissionRates[opts.agentLevel];
+    } else {
+      agentCommissionPct = PARTY_WALLET_CONFIG.agentLevelCommissionRates[1];
+    }
+  }
+
+  const agentCommissionCoins =
+    agentCommissionPct > 0 ? Math.floor(cleanCoins * agentCommissionPct) : 0;
+  const platformProfitCoins = Math.max(0, cleanCoins - hostDiamonds - agentCommissionCoins);
+
+  return {
+    hostDiamonds,
+    hostSharePct,
+    agentCommissionCoins,
+    agentCommissionPct,
+    platformProfitCoins,
+  };
+}
+
+export const PARTY_RECHARGE_PACKS: readonly PartyRechargePackTemplate[] = [
+  {
+    id: "pack-starter-1k",
+    title: "Starter Pouch",
+    coins: 1000,
+    bonusLabel: "Standard Pack",
+    priceLabel: "Price TBD",
+  },
+  {
+    id: "pack-silver-5k",
+    title: "Silver Chest",
+    coins: 5000,
+    bonusLabel: "Popular Choice",
+    priceLabel: "Price TBD",
+    popular: true,
+  },
+  {
+    id: "pack-gold-15k",
+    title: "Gold Vault",
+    coins: 15000,
+    bonusLabel: "Live Supporter",
+    priceLabel: "Price TBD",
+  },
+  {
+    id: "pack-ruby-50k",
+    title: "Ruby Reserve",
+    coins: 50000,
+    bonusLabel: "VIP Gifter",
+    priceLabel: "Price TBD",
+    popular: true,
+  },
+  {
+    id: "pack-diamond-150k",
+    title: "Royal Treasury",
+    coins: 150000,
+    bonusLabel: "High Roller",
+    priceLabel: "Price TBD",
+  },
+  {
+    id: "pack-sovereign-500k",
+    title: "Sovereign Crown",
+    coins: 500000,
+    bonusLabel: "Grand Patron",
+    priceLabel: "Price TBD",
+  },
+] as const;
+
+export const PARTY_GIFT_CATALOG: readonly PartyGiftCatalogItem[] = [
+  {
+    id: "lucky-clover",
+    name: "Lucky Clover",
+    coins: 10,
+    tier: "classic",
+    category: "classic",
+    effectId: "lucky_clover",
+    durationMs: 2400,
+    accentHex: "#10B981",
+    subtitle: "Emerald good luck charm",
+  },
+  {
+    id: "heart-pop",
+    name: "Sweet Heart",
+    coins: 25,
+    tier: "classic",
+    category: "romance",
+    effectId: "heart_pop",
+    durationMs: 2500,
+    accentHex: "#F43F5E",
+    subtitle: "Warm glowing love pop",
+  },
+  {
+    id: "rose-bouquet",
+    name: "Velvet Rose",
+    coins: 50,
+    tier: "classic",
+    category: "romance",
+    effectId: "rose_petals",
+    durationMs: 2900,
+    accentHex: "#E11D48",
+    subtitle: "Crimson petal shower",
+  },
+  {
+    id: "neon-mic",
+    name: "Golden Mic",
+    coins: 99,
+    tier: "classic",
+    category: "classic",
+    effectId: "neon_mic",
+    durationMs: 2800,
+    accentHex: "#F59E0B",
+    subtitle: "Stage star spotlight",
+  },
+  {
+    id: "champagne-toast",
+    name: "Champagne",
+    coins: 199,
+    tier: "classic",
+    category: "classic",
+    effectId: "champagne_toast",
+    durationMs: 3000,
+    accentHex: "#D97706",
+    subtitle: "Golden fizz celebration",
+  },
+  {
+    id: "crystal-perfume",
+    name: "Crystal Perfume",
+    coins: 299,
+    tier: "classic",
+    category: "romance",
+    effectId: "crystal_perfume",
+    durationMs: 3200,
+    accentHex: "#8B5CF6",
+    subtitle: "Sparkling crystal mist",
+  },
+  {
+    id: "velvet-teddy",
+    name: "Love Teddy",
+    coins: 499,
+    tier: "classic",
+    category: "romance",
+    effectId: "velvet_teddy",
+    durationMs: 3300,
+    accentHex: "#EC4899",
+    subtitle: "Plush heart cuddle",
+  },
+  {
+    id: "firework-burst",
+    name: "Star Firework",
+    coins: 799,
+    tier: "luxury",
+    category: "classic",
+    effectId: "firework_burst",
+    durationMs: 3600,
+    accentHex: "#F97316",
+    subtitle: "Skyburst celebration",
+  },
+  {
+    id: "diamond-ring",
+    name: "Solitaire Ring",
+    coins: 999,
+    tier: "luxury",
+    category: "romance",
+    effectId: "solitaire_ring",
+    durationMs: 3800,
+    accentHex: "#0284C7",
+    subtitle: "Brilliant platinum sparkle",
+  },
+  {
+    id: "royal-scepter",
+    name: "Royal Scepter",
+    coins: 1999,
+    tier: "luxury",
+    category: "luxury",
+    effectId: "royal_scepter",
+    durationMs: 4000,
+    accentHex: "#B45309",
+    subtitle: "Ruby-crowned authority",
+  },
+  {
+    id: "royal-tiara",
+    name: "Empress Crown",
+    coins: 2500,
+    tier: "luxury",
+    category: "luxury",
+    effectId: "empress_crown",
+    durationMs: 4200,
+    accentHex: "#D97706",
+    subtitle: "24K coronation halo",
+  },
+  {
+    id: "diamond-chandelier",
+    name: "Crystal Gala",
+    coins: 3999,
+    tier: "luxury",
+    category: "luxury",
+    effectId: "diamond_chandelier",
+    durationMs: 4400,
+    accentHex: "#38BDF8",
+    subtitle: "Diamond chandelier rain",
+  },
+  {
+    id: "neon-supercar",
+    name: "Golden Supercar",
+    coins: 5999,
+    tier: "royal",
+    category: "luxury",
+    effectId: "golden_supercar",
+    durationMs: 5000,
+    accentHex: "#EA580C",
+    subtitle: "Full-screen turbo drift",
+  },
+  {
+    id: "luxury-yacht",
+    name: "Royal Yacht",
+    coins: 8888,
+    tier: "royal",
+    category: "luxury",
+    effectId: "luxury_yacht",
+    durationMs: 5200,
+    accentHex: "#0EA5E9",
+    subtitle: "Oceanic diamond cruise",
+  },
+  {
+    id: "private-jet",
+    name: "Royal Private Jet",
+    coins: 12999,
+    tier: "royal",
+    category: "royal",
+    effectId: "private_jet",
+    durationMs: 5400,
+    accentHex: "#0F766E",
+    subtitle: "Supersonic gold flyby",
+  },
+  {
+    id: "royal-throne",
+    name: "Emperor Throne",
+    coins: 19999,
+    tier: "royal",
+    category: "royal",
+    effectId: "royal_throne",
+    durationMs: 5600,
+    accentHex: "#CA8A04",
+    subtitle: "Sovereign gold majesty",
+  },
+  {
+    id: "imperial-phoenix",
+    name: "Imperial Phoenix",
+    coins: 24999,
+    tier: "royal",
+    category: "royal",
+    effectId: "imperial_phoenix",
+    durationMs: 5800,
+    accentHex: "#DC2626",
+    subtitle: "Blazing golden wings",
+  },
+  {
+    id: "cosmic-dragon",
+    name: "Cosmic Dragon",
+    coins: 34999,
+    tier: "royal",
+    category: "royal",
+    effectId: "cosmic_dragon",
+    durationMs: 6000,
+    accentHex: "#9333EA",
+    subtitle: "Celestial flame roar",
+  },
+  {
+    id: "galaxy-castle",
+    name: "Galaxy Castle",
+    coins: 49999,
+    tier: "royal",
+    category: "royal",
+    effectId: "galaxy_castle",
+    durationMs: 6500,
+    accentHex: "#6D28D9",
+    subtitle: "Grand celestial fireworks",
+  },
+  {
+    id: "sovereign-universe",
+    name: "Universe Crown",
+    coins: 99999,
+    tier: "royal",
+    category: "royal",
+    effectId: "sovereign_universe",
+    durationMs: 7000,
+    accentHex: "#F59E0B",
+    subtitle: "Supreme nebula coronation",
+  },
+] as const;
+
+export function getPartyGiftById(giftId: string): PartyGiftCatalogItem | undefined {
+  return PARTY_GIFT_CATALOG.find((g) => g.id === giftId);
+}
+
+export function getRechargePackById(packId: string): PartyRechargePackTemplate | undefined {
+  return PARTY_RECHARGE_PACKS.find((p) => p.id === packId);
+}

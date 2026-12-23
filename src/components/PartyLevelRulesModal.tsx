@@ -53,10 +53,10 @@ export function PartyLevelRulesModal({
             </span>
             <div>
               <h3 className="font-display text-base font-black text-slate-900">
-                Level Rules, XP &amp; Badges
+                Wealth Level Rules, XP &amp; Badges
               </h3>
               <p className="text-[11px] text-slate-500">
-                Animated Profile Frames, 3D Crests &amp; Room Entry Badges
+                Gift-Based Wealth Prestige · Animated Profile Frames &amp; Entry Vehicles
               </p>
             </div>
           </div>
@@ -91,7 +91,7 @@ export function PartyLevelRulesModal({
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  Total XP:{" "}
+                  Total Wealth XP:{" "}
                   <span className="font-mono-tabular font-black text-slate-900">
                     {myMeta.xp.toLocaleString()} XP
                   </span>{" "}
@@ -99,7 +99,7 @@ export function PartyLevelRulesModal({
                   <span className="font-mono-tabular font-black text-emerald-700">
                     {xpToNext.toLocaleString()} XP
                   </span>{" "}
-                  for Lv.{myMeta.level + 1}
+                  for Wealth Lv.{myMeta.level + 1}
                 </p>
                 <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
                   <div
@@ -111,40 +111,41 @@ export function PartyLevelRulesModal({
             </div>
           </div>
 
-          {/* How to Earn XP */}
+          {/* How to Earn Wealth XP (Gifts Only) */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
               <p className="text-[10px] font-extrabold tracking-wider text-amber-800 uppercase">
-                Room &amp; Seat Time (1x Rate)
+                Send Live Gifts
               </p>
               <p className="font-mono-tabular mt-1 text-lg font-black text-slate-900">
-                +{PARTY_XP_REWARDS.ROOM_PER_MINUTE} XP
-                <span className="text-xs font-semibold text-slate-500"> / min</span>
+                +{PARTY_XP_REWARDS.GIFT_SENT_XP_PER_COIN} XP
+                <span className="text-xs font-semibold text-slate-500"> / Coin</span>
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
-                Unified 1x rate whether Hosting, Seated, or Watching · Max 3 Hours (180 min) per day.
+                Every Udan Coin spent sending gifts boosts your high-prestige Wealth Level.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-3">
+              <p className="text-[10px] font-extrabold tracking-wider text-rose-700 uppercase">
+                Receive Live Gifts
+              </p>
+              <p className="font-mono-tabular mt-1 text-lg font-black text-slate-900">
+                +{PARTY_XP_REWARDS.GIFT_RECEIVED_XP_PER_COIN} XP
+                <span className="text-xs font-semibold text-slate-500"> / Coin</span>
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-600">
+                Hosts &amp; speakers gain Wealth XP on gifts received (self-gifts count once).
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
               <p className="text-[10px] font-extrabold tracking-wider text-sky-700 uppercase">
-                Share Room Link
+                Host Weekly Record
               </p>
               <p className="font-mono-tabular mt-1 text-lg font-black text-slate-900">
-                +{PARTY_XP_REWARDS.SHARE_ROOM} XP
+                2-Week Log
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
-                Max {PARTY_XP_REWARDS.SHARE_MAX_PER_DAY}/day · 5m cooldown · resets 12:00 AM.
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-              <p className="text-[10px] font-extrabold tracking-wider text-emerald-700 uppercase">
-                Friend Referral Join
-              </p>
-              <p className="font-mono-tabular mt-1 text-lg font-black text-slate-900">
-                +{PARTY_XP_REWARDS.SHARE_REFERRAL_JOIN} XP
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-600">
-                Bonus when someone joins via your shared link.
+                Weekly live hours are saved to your account &amp; auto-delete after 2 weeks (no XP).
               </p>
             </div>
           </div>
@@ -294,7 +295,7 @@ export function PartyLevelRulesModal({
         {/* Footer */}
         <div className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-2.5 text-[10px] font-bold tracking-[0.16em] text-slate-500 uppercase">
           <span>© 2026 TEAM PARTY</span>
-          <span>Level &amp; Frame System</span>
+          <span>Wealth Level &amp; Frame System</span>
         </div>
       </div>
     </div>

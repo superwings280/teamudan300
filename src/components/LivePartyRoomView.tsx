@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Coins,
   Copy,
   Copyright,
   Crown,
@@ -21,6 +22,8 @@ import {
   ExternalLink,
   FileText,
   Flag,
+  Gem,
+  Gift,
   Globe,
   Heart,
   Home,
@@ -64,6 +67,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wallet,
   X,
   XCircle,
 } from "lucide-react";
@@ -87,8 +91,6 @@ import {
 } from "../lib/firebase";
 import {
   authPartyWithGoogle,
-  claimPartyReferralXp,
-  claimPartyShareXp,
   claimPartyWatchXp,
   clearPartyDmConversation,
   clearPartyNotifications,
@@ -104,6 +106,7 @@ import {
   fetchPartyNotifications,
   fetchPartySystemMessages,
   fetchPartyUserCard,
+  fetchPartyWallet,
   logoutPartySession,
   markPartyNotificationsRead,
   searchPartyUsers,
@@ -135,15 +138,12 @@ import {
   PARTY_ROOM_MAPS,
   PARTY_ROOM_THEMES,
   PARTY_SEAT_REACTIONS,
-  PARTY_XP_REWARDS,
   calculateAgeFromDob,
   calculatePartyLevel,
   formatOnlinePresenceLabel,
   formatRemainingRestriction,
   formatSmartMessageTime,
   getCountryMeta,
-  getDailyRoomTimeUsage,
-  getDailyShareUsage,
   getPartyChatBubble,
   getPartyEntryBadge,
   getPartyProfileFrame,
@@ -156,6 +156,7 @@ import type {
   PartyDirectMessage,
   PartyDmThreadSummary,
   PartyGender,
+  PartyGiftSendEvent,
   PartyLudoInvite,
   PartyNotification,
   PartyProfileFrameId,
@@ -168,12 +169,23 @@ import type {
   PartyRoomTheme,
   PartySeatInvite,
   PartySeatState,
+  PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyWalletTransaction,
 } from "../types/party";
 import type { LanguageCode } from "../types/portal";
+import {
+  DEFAULT_PARTY_SERVICE_SETTINGS,
+  PARTY_WALLET_CONFIG,
+} from "../lib/partyWalletCatalog";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
 import { PartyAvatar, PartyEntryVehicleArtwork, PartyLevelBadge } from "./PartyLevelBadge";
+import {
+  PartyGiftDrawerModal,
+  PartyFullScreenGiftOverlay,
+  PartyStickyGiftBanner,
+} from "./PartyGiftSystem";
 import { PartyLevelRulesModal } from "./PartyLevelRulesModal";
 import { PartyLobbySlideBanner } from "./PartyLobbySlideBanner";
 import { PartyLudoGameModal } from "./PartyLudoGameModal";
@@ -187,6 +199,7 @@ import {
   type PartyReactionMatchEvent,
   type PartyStageReactionBurst,
 } from "./PartyReactionStudio";
+import { PartyWalletModal } from "./PartyWalletModal";
 import { SlotArcadeView } from "./SlotArcadeView";
 import { PlayerDpAvatar, SLOT_PRESET_AVATARS, SlotSymbolGraphic } from "./SlotArtwork";
 
@@ -433,6 +446,8 @@ export function LivePartyRoomView({
   onToast,
 }: LivePartyRoomViewProps) {
   const tokenRef = useRef<string>(readPartyToken());
+  const onBalanceChangedRef = useRef(onBalanceChanged);
+  onBalanceChangedRef.current = onBalanceChanged;
   const wsRef = useRef<WebSocket | null>(null);
   const wsAuthedRef = useRef<boolean>(false);
   const pendingWsQueueRef = useRef<Record<string, unknown>[]>([]);
@@ -533,6 +548,15 @@ export function LivePartyRoomView({
   const [inRoomSlotMode, setInRoomSlotMode] = useState<"closed" | "split" | "minimized">("closed");
   const [inRoomLudoMode, setInRoomLudoMode] = useState<"closed" | "split">("closed");
   const [walletCredits, setWalletCredits] = useState<number>(0);
+  const [showWalletModal, setShowWalletModal] = useState(false);
+  const [walletInitialTab, setWalletInitialTab] = useState<"coins" | "withdraw" | "history">("coins");
+  const [showGiftDrawer, setShowGiftDrawer] = useState(false);
+  const [giftTargetPartyId, setGiftTargetPartyId] = useState<string | undefined>(undefined);
+  const [serviceSettings, setServiceSettings] = useState<PartyServiceSettings>(
+    DEFAULT_PARTY_SERVICE_SETTINGS
+  );
+  const [giftQueue, setGiftQueue] = useState<PartyGiftSendEvent[]>([]);
+  const [stickyGiftEvents, setStickyGiftEvents] = useState<PartyGiftSendEvent[]>([]);
   const [pendingLudoInvite, setPendingLudoInvite] = useState<PartyLudoInvite | null>(null);
   const [reactionCategoryFilter, setReactionCategoryFilter] = useState<"all" | PartyReactionCategory>("all");
   const [reactionMatchEvent, setReactionMatchEvent] = useState<PartyReactionMatchEvent | null>(null);
@@ -565,7 +589,6 @@ export function LivePartyRoomView({
   const seatReactionTimersRef = useRef<Record<number, number>>({});
   const [reactionTargetSeatIdx, setReactionTargetSeatIdx] = useState<number | null>(null);
   const [equippingBaggage, setEquippingBaggage] = useState(false);
-  const [showShareReminder, setShowShareReminder] = useState(false);
   const [entryBanner, setEntryBanner] = useState<PartyChatMessage | null>(null);
   const entryBannerTimerRef = useRef<number | null>(null);
   const [showCloseRoomConfirm, setShowCloseRoomConfirm] = useState(false);
@@ -638,7 +661,6 @@ export function LivePartyRoomView({
   const [showProfileMoreMenu, setShowProfileMoreMenu] = useState(false);
   const dismissedNotifIdsRef = useRef<Set<string>>(new Set());
   const clearedNotifsBeforeMsRef = useRef<number>(0);
-  const dailyCapNotifiedDateRef = useRef<string>("");
   useEffect(() => {
     setShowProfileMoreMenu(false);
   }, [inspectedUser?.partyId]);
@@ -663,6 +685,8 @@ export function LivePartyRoomView({
   const [profileSaveError, setProfileSaveError] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingDp, setUploadingDp] = useState(false);
+  const [dpUploadError, setDpUploadError] = useState("");
+  const dpFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Create Room Form State
   const [roomVisibility, setRoomVisibility] = useState<"public" | "private">("public");
@@ -681,6 +705,83 @@ export function LivePartyRoomView({
     const clean = next.trim();
     tokenRef.current = clean;
     writePartyToken(clean);
+  }, []);
+
+  const applyWalletState = useCallback(
+    (
+      next: {
+        walletCoins?: number;
+        withdrawalDiamonds?: number;
+        walletTransactions?: PartyWalletTransaction[];
+      },
+      notifyParent = true
+    ) => {
+      if (typeof next.walletCoins === "number" && Number.isFinite(next.walletCoins)) {
+        const cleanCoins = Math.max(0, Math.round(next.walletCoins));
+        setWalletCredits((prev) => {
+          if (notifyParent && prev !== cleanCoins) {
+            onBalanceChangedRef.current?.();
+          }
+          return cleanCoins;
+        });
+      }
+      setProfile((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          walletCoins:
+            typeof next.walletCoins === "number" && Number.isFinite(next.walletCoins)
+              ? Math.max(0, Math.round(next.walletCoins))
+              : prev.walletCoins,
+          withdrawalDiamonds:
+            typeof next.withdrawalDiamonds === "number" && Number.isFinite(next.withdrawalDiamonds)
+              ? Math.max(0, Math.round(next.withdrawalDiamonds))
+              : prev.withdrawalDiamonds,
+          walletTransactions: Array.isArray(next.walletTransactions)
+            ? next.walletTransactions
+            : prev.walletTransactions,
+        };
+      });
+    },
+    []
+  );
+
+  const handleOpenWalletCoins = useCallback(() => {
+    setWalletInitialTab("coins");
+    setShowWalletModal(true);
+  }, []);
+
+  const handleSlotWalletCoinsChange = useCallback(
+    (coins: number) => {
+      applyWalletState({ walletCoins: coins }, false);
+    },
+    [applyWalletState]
+  );
+
+  const handleLudoWalletCreditsChange = useCallback(
+    (next: number) => {
+      applyWalletState({ walletCoins: next }, true);
+    },
+    [applyWalletState]
+  );
+
+  const handleWalletUpdated = useCallback(
+    (next: {
+      walletCoins: number;
+      withdrawalDiamonds: number;
+      walletTransactions: PartyWalletTransaction[];
+    }) => {
+      applyWalletState(next, true);
+    },
+    [applyWalletState]
+  );
+
+  const handleConsumeGiftHead = useCallback((eventId: string) => {
+    setGiftQueue((prev) => prev.filter((g) => g.eventId !== eventId));
+  }, []);
+
+  const handleClearStickyGift = useCallback((eventId: string) => {
+    setStickyGiftEvents((prev) => prev.filter((g) => g.eventId !== eventId));
   }, []);
 
   const syncProfileForm = useCallback((p: PartyUserProfile) => {
@@ -1273,6 +1374,19 @@ export function LivePartyRoomView({
         void syncPartyProfileAndFollowsFromFirestore(res.profile);
         void refreshNotifications();
         void refreshDmThreads();
+        void fetchPartyWallet(tokenRef.current || undefined)
+          .then((w) => {
+            if (w.serviceSettings) setServiceSettings(w.serviceSettings);
+            applyWalletState(
+              {
+                walletCoins: w.walletCoins,
+                withdrawalDiamonds: w.withdrawalDiamonds,
+                walletTransactions: w.walletTransactions,
+              },
+              false
+            );
+          })
+          .catch(() => {});
       } else {
         if (!manualLogoutRef.current && !signingInRef.current) {
           const fbIdToken = await getSavedFirebaseIdToken(false);
@@ -1305,6 +1419,19 @@ export function LivePartyRoomView({
                 void syncPartyProfileAndFollowsFromFirestore(restored.profile, true);
                 void refreshNotifications();
                 void refreshDmThreads();
+                void fetchPartyWallet(tokenRef.current || undefined)
+                  .then((w) => {
+                    if (w.serviceSettings) setServiceSettings(w.serviceSettings);
+                    applyWalletState(
+                      {
+                        walletCoins: w.walletCoins,
+                        withdrawalDiamonds: w.withdrawalDiamonds,
+                        walletTransactions: w.walletTransactions,
+                      },
+                      false
+                    );
+                  })
+                  .catch(() => {});
                 return;
               }
             } catch {
@@ -1326,7 +1453,14 @@ export function LivePartyRoomView({
     } finally {
       setLoading(false);
     }
-  }, [refreshDmThreads, refreshNotifications, syncPartyProfileAndFollowsFromFirestore, syncProfileForm, updateToken]);
+  }, [
+    applyWalletState,
+    refreshDmThreads,
+    refreshNotifications,
+    syncPartyProfileAndFollowsFromFirestore,
+    syncProfileForm,
+    updateToken,
+  ]);
 
   const loadLobbyStateRef = useRef(loadLobbyState);
   useEffect(() => {
@@ -1338,12 +1472,21 @@ export function LivePartyRoomView({
   }, [loadLobbyState]);
 
   useEffect(() => {
+    if (typeof profile?.walletCoins === "number") {
+      setWalletCredits(Math.max(0, Math.round(profile.walletCoins)));
+    }
+  }, [profile?.walletCoins]);
+
+  useEffect(() => {
     if (!profile?.partyId) return;
     let cancelled = false;
     void fetchPartyLudoWallet(tokenRef.current || undefined)
       .then((res) => {
-        if (!cancelled && typeof res.credits === "number") {
-          setWalletCredits(res.credits);
+        if (!cancelled) {
+          const coinsVal = res.walletCoins ?? res.credits;
+          if (typeof coinsVal === "number") {
+            setWalletCredits(coinsVal);
+          }
         }
       })
       .catch(() => {});
@@ -1993,13 +2136,52 @@ export function LivePartyRoomView({
         if (type === "wallet_credits_updated") {
           const nextCredits = Number(msg.credits);
           if (Number.isFinite(nextCredits)) {
-            setWalletCredits(Math.max(0, Math.floor(nextCredits)));
-            onBalanceChanged?.();
+            applyWalletState({ walletCoins: Math.max(0, Math.floor(nextCredits)) });
           }
           if (msg.wonCredits && Number(msg.wonCredits) > 0) {
             onToastRef.current(
-              `🏆 Royal Ludo Won +${Number(msg.wonCredits).toLocaleString("en-IN")} coins!`
+              `🏆 Royal Ludo Won +${Number(msg.wonCredits).toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.coinName}!`
             );
+          }
+          return;
+        }
+
+        if (type === "wallet_updated") {
+          applyWalletState({
+            walletCoins:
+              typeof msg.walletCoins === "number" ? msg.walletCoins : undefined,
+            withdrawalDiamonds:
+              typeof msg.withdrawalDiamonds === "number"
+                ? msg.withdrawalDiamonds
+                : undefined,
+            walletTransactions: Array.isArray(msg.walletTransactions)
+              ? (msg.walletTransactions as PartyWalletTransaction[])
+              : undefined,
+          });
+          return;
+        }
+
+        if (type === "gift_sent") {
+          const giftEvent = msg.giftEvent as PartyGiftSendEvent | undefined;
+          if (giftEvent?.eventId) {
+            setGiftQueue((prev) =>
+              prev.some((g) => g.eventId === giftEvent.eventId)
+                ? prev
+                : [...prev.slice(-14), giftEvent]
+            );
+            setStickyGiftEvents((prev) =>
+              prev.some((g) => g.eventId === giftEvent.eventId)
+                ? prev
+                : [...prev.slice(-5), giftEvent]
+            );
+          }
+          return;
+        }
+
+        if (type === "service_settings_updated") {
+          const nextSettings = msg.serviceSettings as PartyServiceSettings | undefined;
+          if (nextSettings) {
+            setServiceSettings(nextSettings);
           }
           return;
         }
@@ -2028,6 +2210,9 @@ export function LivePartyRoomView({
           stopVoiceRef.current();
           setInRoomSlotMode("closed");
           setInRoomLudoMode("closed");
+          setShowGiftDrawer(false);
+          setGiftQueue([]);
+          setStickyGiftEvents([]);
           setPendingLudoInvite(null);
           setReactionMatchEvent(null);
           setSeatReactions({});
@@ -2146,10 +2331,7 @@ export function LivePartyRoomView({
     }
     autoJoinedInitialRef.current = true;
     sendWsMessage({ type: "join_room", roomId: initialRoomId });
-    if (initialRefPartyId && initialRefPartyId !== profile.partyId) {
-      void claimPartyReferralXp(initialRoomId, initialRefPartyId, tokenRef.current || undefined);
-    }
-  }, [initialRoomId, initialRefPartyId, wsConnected, profile, sendWsMessage]);
+  }, [initialRoomId, wsConnected, profile, sendWsMessage]);
 
   // Auto-scroll live chat smoothly
   useEffect(() => {
@@ -2211,6 +2393,7 @@ export function LivePartyRoomView({
     if (justOpened && profile) {
       syncProfileForm(profile);
       setProfileSaveError("");
+      setDpUploadError("");
     }
   }, [showProfileModal, profile, syncProfileForm]);
 
@@ -2252,43 +2435,36 @@ export function LivePartyRoomView({
       ) {
         return;
       }
+      const seqBefore = profileMutationSeqRef.current;
       try {
         const res = await claimPartyWatchXp(roomId, tokenRef.current || undefined);
-        if (res.profile) setProfile(res.profile);
-        if (res.dailyLimitReached && res.mode === "cap_reached") {
-          const todayKey = res.profile?.dailyRoomMinutesDateKey || new Date().toDateString();
-          if (dailyCapNotifiedDateRef.current !== todayKey) {
-            dailyCapNotifiedDateRef.current = todayKey;
-            onToast("Daily 3-hour (180 min) Room/Seat XP limit reached for today.");
-          }
-        }
-        if (res.leveledUp && res.newLevel) {
-          onToast(`Level Up! You reached Level ${res.newLevel}!`);
+        if (res.profile) {
+          const fresh = res.profile;
+          setProfile((prev) => {
+            if (!prev) return fresh;
+            const savedAtTs = Date.parse(latestSavedProfileUpdatedAtRef.current || "");
+            const freshAtTs = Date.parse(fresh.updatedAtIso || "");
+            const wasMutated =
+              seqBefore !== profileMutationSeqRef.current ||
+              (!Number.isNaN(savedAtTs) && !Number.isNaN(freshAtTs) && freshAtTs < savedAtTs);
+            if (!wasMutated) return fresh;
+            return {
+              ...fresh,
+              name: prev.name,
+              dp: prev.dp,
+              bio: prev.bio,
+              gender: prev.gender,
+              dob: prev.dob,
+              updatedAtIso: prev.updatedAtIso,
+            };
+          });
         }
       } catch {
         // Ignore transient heartbeat errors
       }
     }, 60_000);
     return () => window.clearInterval(id);
-  }, [activeRoom?.roomId, profile?.partyId, onToast]);
-
-  // Periodic Share-for-Bonus-XP Reminder inside live room (gentle non-blocking prompt)
-  useEffect(() => {
-    if (!activeRoom) {
-      setShowShareReminder(false);
-      return;
-    }
-    const firstTimer = window.setTimeout(() => {
-      setShowShareReminder(true);
-    }, 90_000);
-    const repeatTimer = window.setInterval(() => {
-      setShowShareReminder(true);
-    }, 5 * 60_000);
-    return () => {
-      window.clearTimeout(firstTimer);
-      window.clearInterval(repeatTimer);
-    };
-  }, [activeRoom?.roomId]);
+  }, [activeRoom?.roomId, profile?.partyId]);
 
   // Global Team Party ID / Name Search (debounced — Express + Firebase Firestore exact ID fallback)
   useEffect(() => {
@@ -2501,6 +2677,10 @@ export function LivePartyRoomView({
     manualLogoutRef.current = true;
     setInRoomSlotMode("closed");
     setInRoomLudoMode("closed");
+    setShowWalletModal(false);
+    setShowGiftDrawer(false);
+    setGiftQueue([]);
+    setStickyGiftEvents([]);
     setPendingLudoInvite(null);
     setReactionMatchEvent(null);
     setShowRoomAdminsModal(false);
@@ -2540,15 +2720,21 @@ export function LivePartyRoomView({
 
   const handleDpFileUpload = async (file: File | undefined) => {
     if (!file) return;
+    setDpUploadError("");
     setUploadingDp(true);
     try {
       const compressed = await compressDpImageFile(file);
       setEditDp(compressed);
       onToast("Profile photo ready — tap Save Profile.");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not process photo");
+      const msg = err instanceof Error ? err.message : "Could not process photo";
+      setDpUploadError(msg);
+      onToast(msg);
     } finally {
       setUploadingDp(false);
+      if (dpFileInputRef.current) {
+        dpFileInputRef.current.value = "";
+      }
     }
   };
 
@@ -2719,6 +2905,9 @@ export function LivePartyRoomView({
     stopVoice();
     setInRoomSlotMode("closed");
     setInRoomLudoMode("closed");
+    setShowGiftDrawer(false);
+    setGiftQueue([]);
+    setStickyGiftEvents([]);
     setPendingLudoInvite(null);
     setReactionMatchEvent(null);
     setSeatReactions({});
@@ -2750,6 +2939,9 @@ export function LivePartyRoomView({
     setShowRoomHubSheet(false);
     setInRoomSlotMode("closed");
     setInRoomLudoMode("closed");
+    setShowGiftDrawer(false);
+    setGiftQueue([]);
+    setStickyGiftEvents([]);
     setPendingLudoInvite(null);
     setReactionMatchEvent(null);
     setSeatReactions({});
@@ -3026,14 +3218,7 @@ export function LivePartyRoomView({
       }
     }
 
-    setShowShareReminder(false);
-    try {
-      const res = await claimPartyShareXp(activeRoom.roomId, tokenRef.current || undefined);
-      if (res.profile) setProfile(res.profile);
-      onToast(res.message || "Room invite link copied!");
-    } catch {
-      onToast("Party Room invite link copied!");
-    }
+    onToast("Party Room invite link copied!");
   };
 
   const handleCopyInviteLinkOnly = async () => {
@@ -3250,18 +3435,6 @@ export function LivePartyRoomView({
     activeRoom?.seats.slice(1).some((s) => !s.occupantPartyId && !s.isLocked)
   );
   const activeRoomMap: PartyRoomMap = activeRoom?.roomMap || "square-grid";
-  const myShareQuota = useMemo(
-    () =>
-      profile
-        ? getDailyShareUsage(profile)
-        : {
-            dateKey: "",
-            usedToday: 0,
-            remainingToday: PARTY_XP_REWARDS.SHARE_MAX_PER_DAY,
-            maxPerDay: PARTY_XP_REWARDS.SHARE_MAX_PER_DAY,
-          },
-    [profile]
-  );
   const roomLiveElapsedSec = useMemo(() => {
     if (!activeRoom?.createdAtIso) return 0;
     const startedMs = Date.parse(activeRoom.createdAtIso);
@@ -4689,41 +4862,13 @@ export function LivePartyRoomView({
                   })()}
               </AnimatePresence>
 
-              {/* Periodic Share-for-Bonus-XP Reminder */}
-              <AnimatePresence>
-                {!isSplitView && showShareReminder && myShareQuota.remainingToday > 0 && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    className="mb-1.5 flex w-full max-w-lg items-center justify-between gap-2 rounded-xl border border-[#FDE047]/65 bg-[#3D1D06]/90 px-3 py-1.5 shadow-lg backdrop-blur-md"
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FDE047]" />
-                      <p className="truncate text-[11px] font-bold text-amber-100">
-                        Share for +{PARTY_XP_REWARDS.SHARE_ROOM} XP ({myShareQuota.remainingToday}/
-                        {myShareQuota.maxPerDay} left today)
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleShareActiveRoom()}
-                        className="rounded-lg bg-[#FDE047] px-2 py-0.5 text-[10px] font-extrabold text-[#230E07]"
-                      >
-                        Share
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowShareReminder(false)}
-                        className="rounded-lg p-1 text-amber-200 hover:bg-white/10"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              {/* Sticky On-Screen Live Gift Banner */}
+              {!isSplitView && stickyGiftEvents.length > 0 && (
+                <PartyStickyGiftBanner
+                  events={stickyGiftEvents}
+                  onClearExpired={handleClearStickyGift}
+                />
+              )}
 
               {/* STAGE MAP RENDERER: Split Upper Stage OR 6 Full Stage Maps (Poppo 6/9/12/16 Chair Stage Default) */}
               {isSplitView ? (
@@ -5054,6 +5199,9 @@ export function LivePartyRoomView({
                   refreshSignal={balanceRefreshVersion}
                   partySessionToken={tokenRef.current}
                   partyUser={profile}
+                  canPlayCoinGames={serviceSettings.gameWalletServiceEnabled || amIPlatformAdmin}
+                  onOpenWallet={handleOpenWalletCoins}
+                  onWalletCoinsChange={handleSlotWalletCoinsChange}
                   onMinimize={() => setInRoomSlotMode("minimized")}
                   onClose={() => setInRoomSlotMode("closed")}
                   onToast={onToast}
@@ -5067,10 +5215,9 @@ export function LivePartyRoomView({
                   defaultMode="room"
                   variant="split"
                   walletCredits={walletCredits}
-                  onWalletCreditsChange={(next) => {
-                    setWalletCredits(next);
-                    onBalanceChanged?.();
-                  }}
+                  canPlayCoinGames={serviceSettings.gameWalletServiceEnabled || amIPlatformAdmin}
+                  onOpenWallet={handleOpenWalletCoins}
+                  onWalletCreditsChange={handleLudoWalletCreditsChange}
                   sendWsMessage={sendWsMessage}
                   onClose={() => setInRoomLudoMode("closed")}
                 />
@@ -5117,11 +5264,13 @@ export function LivePartyRoomView({
                         className={`relative w-fit max-w-[94%] overflow-hidden rounded-2xl px-3 py-1.5 text-xs leading-snug backdrop-blur-md transition-colors ${
                           m.type === "system"
                             ? "border border-[#E2B257]/35 bg-[#3B190B]/75 text-amber-100"
-                            : m.type === "share"
-                              ? "border border-emerald-400/40 bg-emerald-950/75 text-emerald-100"
-                              : m.type === "entry" && entryBadge
-                                ? `border bg-gradient-to-r ${entryBadge.bannerGradient} ${entryBadge.borderClass} text-white`
-                                : `${chatBubble.containerClass} ${chatBubble.bodyTextClass}`
+                            : m.type === "gift"
+                              ? "border border-amber-300/60 bg-gradient-to-r from-rose-950/85 to-amber-950/80 text-amber-100 shadow-xs"
+                              : m.type === "share"
+                                ? "border border-emerald-400/40 bg-emerald-950/75 text-emerald-100"
+                                : m.type === "entry" && entryBadge
+                                  ? `border bg-gradient-to-r ${entryBadge.bannerGradient} ${entryBadge.borderClass} text-white`
+                                  : `${chatBubble.containerClass} ${chatBubble.bodyTextClass}`
                         }`}
                       >
                         {m.type === "chat" && (
@@ -5537,6 +5686,20 @@ export function LivePartyRoomView({
                   ) : (
                     <Volume2 className="h-4 w-4 text-emerald-300" />
                   )}
+                </button>
+
+                {/* Live Gift Drawer Trigger */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGiftTargetPartyId(undefined);
+                    setShowGiftDrawer(true);
+                  }}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-300/45 bg-gradient-to-br from-[#E11D48] to-[#D97706] text-white shadow-sm hover:brightness-110"
+                  title="Send Live Full-Screen Gift"
+                  aria-label="Send Live Gift"
+                >
+                  <Gift className="h-4 w-4" />
                 </button>
 
                 {/* Reactions Popover Trigger */}
@@ -6957,7 +7120,6 @@ export function LivePartyRoomView({
                       myLevelMeta.level,
                       profile.equippedEntryBadgeId
                     );
-                    const myDailyRoomUsage = getDailyRoomTimeUsage(profile);
                     const openMyCard = () =>
                       void handleInspectUser(profile.partyId, {
                         partyId: profile.partyId,
@@ -6995,6 +7157,7 @@ export function LivePartyRoomView({
                         isOnline: true,
                         lastOnlineAtIso: profile.lastOnlineAtIso,
                         lastOfflineAtIso: profile.lastOfflineAtIso,
+                        weeklyLiveRecords: profile.weeklyLiveRecords,
                       });
 
                     return (
@@ -7140,13 +7303,91 @@ export function LivePartyRoomView({
                                 )}
                               </p>
                               <p className="text-[11px] font-medium text-stone-500">
-                                Room · {myDailyRoomUsage.usedToday}/180m
+                                Live &amp; Room Time
                               </p>
                             </button>
                           </div>
                         </div>
 
-                        {/* Royal Tier & XP Progress Card */}
+                        {/* Clean White Dual-Currency Wallet Card */}
+                        <div className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                                <Wallet className="h-4 w-4" />
+                              </div>
+                              <div>
+                                <p className="text-xs font-extrabold text-stone-950">My Wallet</p>
+                                <p className="text-[10px] font-medium text-stone-500">
+                                  {PARTY_WALLET_CONFIG.coinName} &amp; {PARTY_WALLET_CONFIG.diamondName}
+                                </p>
+                              </div>
+                            </div>
+                            <span
+                              className={`rounded-lg px-2 py-1 text-[10px] font-extrabold ${
+                                serviceSettings.walletServiceEnabled
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : amIPlatformAdmin
+                                    ? "bg-amber-50 text-amber-800"
+                                    : "bg-stone-100 text-stone-600"
+                              }`}
+                            >
+                              {serviceSettings.walletServiceEnabled
+                                ? "Live"
+                                : amIPlatformAdmin
+                                  ? "Admin Trial"
+                                  : "Coming Soon"}
+                            </span>
+                          </div>
+
+                          <div className="mt-3 grid grid-cols-2 gap-2.5">
+                            <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 p-3">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900">
+                                <Coins className="h-3.5 w-3.5 text-amber-600" />
+                                <span>{PARTY_WALLET_CONFIG.coinName}</span>
+                              </div>
+                              <p className="font-mono-tabular mt-1 text-lg font-black text-stone-950">
+                                {Math.max(0, Math.round(profile.walletCoins ?? walletCredits)).toLocaleString("en-IN")}
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-900">
+                                <Gem className="h-3.5 w-3.5 text-sky-600" />
+                                <span>{PARTY_WALLET_CONFIG.diamondName}</span>
+                              </div>
+                              <p className="font-mono-tabular mt-1 text-lg font-black text-stone-950">
+                                {Math.max(0, Math.round(profile.withdrawalDiamonds ?? 0)).toLocaleString("en-IN")}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWalletInitialTab("coins");
+                                setShowWalletModal(true);
+                              }}
+                              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-stone-950 px-3 text-xs font-extrabold text-white hover:bg-stone-800"
+                            >
+                              <Wallet className="h-3.5 w-3.5 text-amber-300" />
+                              <span>Open Wallet</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWalletInitialTab("withdraw");
+                                setShowWalletModal(true);
+                              }}
+                              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-extrabold text-stone-800 hover:bg-stone-50"
+                            >
+                              <Gem className="h-3.5 w-3.5 text-sky-600" />
+                              <span>Withdraw</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Royal Wealth Tier & XP Progress Card */}
                         <div
                           className={`rounded-2xl bg-gradient-to-r ${palette.bannerGradient} p-4 text-white shadow-sm`}
                         >
@@ -7155,11 +7396,11 @@ export function LivePartyRoomView({
                               <div className="flex items-center gap-1.5">
                                 <Crown className="h-4 w-4 text-[#FDE047]" />
                                 <p className="truncate text-sm font-extrabold">
-                                  Lv.{myLevelMeta.level} · {myLevelMeta.tierTitle}
+                                  Wealth Lv.{myLevelMeta.level} · {myLevelMeta.tierTitle}
                                 </p>
                               </div>
                               <p className="mt-0.5 truncate text-[11px] text-white/80">
-                                {myEntryBadge.vehicleName} · {myEntryBadge.domeLabel}
+                                Gifts Only · {myEntryBadge.vehicleName}
                               </p>
                             </div>
                             <button
@@ -7167,13 +7408,13 @@ export function LivePartyRoomView({
                               onClick={() => setShowLevelRulesModal(true)}
                               className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-black/25 px-3 py-1.5 text-xs font-extrabold text-[#FDE68A] hover:bg-black/40"
                             >
-                              <span>Level Rules</span>
+                              <span>Wealth Rules</span>
                               <ChevronRight className="h-3.5 w-3.5" />
                             </button>
                           </div>
                           <div className="mt-3">
                             <div className="flex items-center justify-between text-[11px] font-bold text-white/85">
-                              <span>Progress to Next Level</span>
+                              <span>Wealth XP to Next Level</span>
                               <span className="font-mono-tabular">
                                 {profile.xp.toLocaleString("en-IN")} /{" "}
                                 {myLevelMeta.nextLevelXp.toLocaleString("en-IN")} XP
@@ -7186,6 +7427,50 @@ export function LivePartyRoomView({
                               />
                             </div>
                           </div>
+                        </div>
+
+                        {/* Host Weekly Live Time Record (Auto-deletes after 2 weeks) */}
+                        <div className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-extrabold text-stone-950">
+                                Weekly Live Time Record
+                              </p>
+                              <p className="text-[10px] font-medium text-stone-500">
+                                Saved on host account · Auto-deletes after 2 weeks
+                              </p>
+                            </div>
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[10px] font-extrabold text-stone-600">
+                              2W Auto-Clear
+                            </span>
+                          </div>
+                          {(profile.weeklyLiveRecords || []).length === 0 ? (
+                            <p className="mt-2.5 text-xs text-stone-500">
+                              Go live on stage or host a room to start recording your weekly live time.
+                            </p>
+                          ) : (
+                            <div className="mt-2.5 space-y-1.5">
+                              {(profile.weeklyLiveRecords || []).map((rec) => (
+                                <div
+                                  key={rec.weekStartDateKey}
+                                  className="flex items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50/75 px-3 py-2"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-stone-900">
+                                      {rec.weekLabel}
+                                    </p>
+                                    <p className="font-mono-tabular text-[10px] text-stone-500">
+                                      Live Mic: {formatWatchDuration(rec.liveMinutes)} · Room:{" "}
+                                      {formatWatchDuration(rec.watchMinutes)}
+                                    </p>
+                                  </div>
+                                  <span className="font-mono-tabular shrink-0 text-xs font-black text-[#E11D48]">
+                                    {formatWatchDuration(rec.totalMinutes)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         {/* Poppo-Style 4-Column Feature Grid (Real Features Only) */}
@@ -8110,26 +8395,40 @@ export function LivePartyRoomView({
                     size="lg"
                   />
                   <div className="min-w-0 flex-1 space-y-2">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100">
-                      <Upload className="h-3.5 w-3.5 text-rose-600" />
-                      <span>{uploadingDp ? "Processing..." : "Upload Photo DP"}</span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          e.currentTarget.value = "";
-                          void handleDpFileUpload(file);
-                        }}
-                      />
-                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100">
+                        <Upload className="h-3.5 w-3.5 text-rose-600" />
+                        <span>{uploadingDp ? "Processing..." : "Upload Photo DP"}</span>
+                        <input
+                          ref={dpFileInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            void handleDpFileUpload(file);
+                          }}
+                        />
+                      </label>
+                      {editDp !== profile.dp && (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>Ready to Save</span>
+                        </span>
+                      )}
+                    </div>
+                    {dpUploadError && (
+                      <p className="text-[11px] font-semibold text-rose-600">{dpUploadError}</p>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
-                      {SLOT_PRESET_AVATARS.slice(0, 5).map((av) => (
+                      {SLOT_PRESET_AVATARS.map((av) => (
                         <button
                           key={av.id}
                           type="button"
-                          onClick={() => setEditDp(av.id)}
+                          onClick={() => {
+                            setDpUploadError("");
+                            setEditDp(av.id);
+                          }}
                           className={`rounded-full p-0.5 ${
                             editDp === av.id ? "ring-2 ring-rose-600" : "opacity-75 hover:opacity-100"
                           }`}
@@ -9179,16 +9478,14 @@ export function LivePartyRoomView({
                     </div>
                     <div className="mt-1.5 flex items-center justify-between text-[9px] font-semibold text-stone-500">
                       <span>
-                        Room{" "}
+                        Live{" "}
                         {formatWatchDuration(
                           (inspectedUser.liveMinutesTotal || 0) +
                             (inspectedUser.watchMinutesTotal || 0)
                         )}
                       </span>
                       <span>
-                        {isOwnProfileCard && profile
-                          ? `${getDailyRoomTimeUsage(profile).usedToday}/180m today`
-                          : "1x · 3h/day"}
+                        {isOwnProfileCard ? "Wealth XP · Gifts Only" : `Wealth Lv.${lv.level}`}
                       </span>
                     </div>
                   </div>
@@ -9376,6 +9673,23 @@ export function LivePartyRoomView({
                       </button>
                     )}
 
+                    {activeRoom && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetPartyId = inspectedUser.partyId;
+                          closeInspectedCard();
+                          setGiftTargetPartyId(targetPartyId);
+                          setShowGiftDrawer(true);
+                        }}
+                        title="Send Gift"
+                        aria-label="Send Gift"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-[#E11D48] transition-colors hover:bg-rose-100"
+                      >
+                        <Gift className="h-4 w-4" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -9521,8 +9835,6 @@ export function LivePartyRoomView({
                 includeTimeForPast: true,
               })
             : "—";
-          const dailyUsage =
-            isOwnFullProfile && profile ? getDailyRoomTimeUsage(profile) : null;
 
           return (
             <motion.div
@@ -9721,16 +10033,16 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
-                  {/* Level & Unified Room Time Card */}
+                  {/* Wealth Level & Host Weekly Live Record */}
                   <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-extrabold text-stone-900">
-                          Lv.{lv.level} · {lv.tierTitle}
+                          Wealth Lv.{lv.level} · {lv.tierTitle}
                         </p>
                         <p className="font-mono-tabular mt-0.5 text-[11px] font-semibold text-stone-500">
                           {safeXp.toLocaleString("en-IN")} /{" "}
-                          {lv.nextLevelXp.toLocaleString("en-IN")} XP
+                          {lv.nextLevelXp.toLocaleString("en-IN")} Wealth XP
                         </p>
                       </div>
                       <div className="text-right">
@@ -9738,9 +10050,7 @@ export function LivePartyRoomView({
                           {formatWatchDuration(totalRoomMinutes)}
                         </p>
                         <p className="text-[10px] font-semibold text-stone-500">
-                          {dailyUsage
-                            ? `Today ${dailyUsage.usedToday}/180m`
-                            : "Unified Room Time (3h/day cap)"}
+                          Total Live &amp; Room Time
                         </p>
                       </div>
                     </div>
@@ -9751,6 +10061,51 @@ export function LivePartyRoomView({
                       />
                     </div>
                   </div>
+
+                  {(isOwnFullProfile || (fullProfileUser.weeklyLiveRecords || []).length > 0) && (
+                    <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-extrabold text-stone-900">
+                            Weekly Live Time Record
+                          </p>
+                          <p className="text-[10px] text-stone-500">
+                            Auto-deletes after 2 weeks
+                          </p>
+                        </div>
+                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">
+                          2W Retention
+                        </span>
+                      </div>
+                      {(fullProfileUser.weeklyLiveRecords || []).length === 0 ? (
+                        <p className="mt-2 text-xs text-stone-500">
+                          No weekly live time recorded yet.
+                        </p>
+                      ) : (
+                        <div className="mt-2.5 space-y-1.5">
+                          {(fullProfileUser.weeklyLiveRecords || []).map((rec) => (
+                            <div
+                              key={rec.weekStartDateKey}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-stone-900">
+                                  {rec.weekLabel}
+                                </p>
+                                <p className="font-mono-tabular text-[10px] text-stone-500">
+                                  Live Mic: {formatWatchDuration(rec.liveMinutes)} · Room:{" "}
+                                  {formatWatchDuration(rec.watchMinutes)}
+                                </p>
+                              </div>
+                              <span className="font-mono-tabular shrink-0 text-xs font-black text-[#E11D48]">
+                                {formatWatchDuration(rec.totalMinutes)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -10663,8 +11018,7 @@ export function LivePartyRoomView({
                       Direct Room Invite Link
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
-                      Invite friends directly into your live room (+
-                      {PARTY_XP_REWARDS.SHARE_ROOM} XP).
+                      Invite friends directly into your live party room.
                     </p>
                     <div className="mt-2.5 flex gap-2">
                       <button
@@ -12130,6 +12484,24 @@ export function LivePartyRoomView({
                       type="button"
                       onClick={() => {
                         setShowRoomHubSheet(false);
+                        setWalletInitialTab("coins");
+                        setShowWalletModal(true);
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-left text-xs font-extrabold text-amber-950 hover:bg-amber-100/70"
+                    >
+                      <span className="flex items-center gap-3">
+                        <Wallet className="h-4 w-4 text-amber-600" />
+                        <span>My Wallet ({PARTY_WALLET_CONFIG.coinName} &amp; {PARTY_WALLET_CONFIG.diamondName})</span>
+                      </span>
+                      <span className="font-mono-tabular text-[11px] font-black text-amber-800">
+                        {Math.max(0, Math.round(profile?.walletCoins ?? walletCredits)).toLocaleString("en-IN")}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRoomHubSheet(false);
                         void handleOpenPmInbox();
                       }}
                       className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-left text-xs font-bold text-slate-800 hover:bg-slate-100"
@@ -12199,14 +12571,7 @@ export function LivePartyRoomView({
                     >
                       <span className="flex items-center gap-3">
                         <Share2 className="h-4 w-4 text-rose-600" />
-                        <span>
-                          {myShareQuota.remainingToday > 0
-                            ? `Share Room Invite (+${PARTY_XP_REWARDS.SHARE_ROOM} XP)`
-                            : "Copy Room Share Link"}
-                        </span>
-                      </span>
-                      <span className="font-mono-tabular text-[10px] font-extrabold text-slate-600">
-                        {myShareQuota.usedToday}/{myShareQuota.maxPerDay}
+                        <span>Share Room Invite Link</span>
                       </span>
                     </button>
 
@@ -12482,10 +12847,9 @@ export function LivePartyRoomView({
             defaultMode={ludoDefaultMode}
             variant="fullpage"
             walletCredits={walletCredits}
-            onWalletCreditsChange={(next) => {
-              setWalletCredits(next);
-              onBalanceChanged?.();
-            }}
+            canPlayCoinGames={serviceSettings.gameWalletServiceEnabled || amIPlatformAdmin}
+            onOpenWallet={handleOpenWalletCoins}
+            onWalletCreditsChange={handleLudoWalletCreditsChange}
             sendWsMessage={sendWsMessage}
             onClose={() => setShowLudoModal(false)}
           />
@@ -13014,6 +13378,60 @@ export function LivePartyRoomView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 18: CLEAN WHITE WALLET & ROYAL DIAMONDS WITHDRAWAL          */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {showWalletModal && profile && (
+          <PartyWalletModal
+            profile={profile}
+            sessionToken={tokenRef.current || undefined}
+            initialTab={walletInitialTab}
+            onWalletUpdated={handleWalletUpdated}
+            onToast={onToast}
+            onClose={() => setShowWalletModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 19: LIVE GIFT DRAWER (FULL-SCREEN ANIMATED GIFTS)           */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {showGiftDrawer && activeRoom && profile && (
+          <PartyGiftDrawerModal
+            room={activeRoom}
+            profile={profile}
+            sessionToken={tokenRef.current || undefined}
+            initialTargetPartyId={giftTargetPartyId}
+            canUseGifting={serviceSettings.giftingServiceEnabled || amIPlatformAdmin}
+            onOpenWallet={handleOpenWalletCoins}
+            onWalletUpdated={handleWalletUpdated}
+            onProfileUpdated={(updated) => setProfile(updated)}
+            onGiftSentLocal={(giftEvent) => {
+              setGiftQueue((prev) =>
+                prev.some((g) => g.eventId === giftEvent.eventId)
+                  ? prev
+                  : [...prev.slice(-14), giftEvent]
+              );
+              setStickyGiftEvents((prev) =>
+                prev.some((g) => g.eventId === giftEvent.eventId)
+                  ? prev
+                  : [...prev.slice(-5), giftEvent]
+              );
+            }}
+            onToast={onToast}
+            onClose={() => setShowGiftDrawer(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* FULL-SCREEN ANIMATED GIFT STAGE OVERLAY */}
+      <PartyFullScreenGiftOverlay
+        queue={giftQueue}
+        onConsumeHead={handleConsumeGiftHead}
+      />
     </div>
   );
 }

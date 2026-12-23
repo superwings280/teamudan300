@@ -477,7 +477,7 @@ export function buildIstLeaderboardForDay(
     totalScore: row.currentCredits,
     spinsToday: row.spinsToday,
     bestWinToday: row.bestWinToday,
-    rewardCoins: getLeaderboardPrizeForRank(idx + 1, config),
+    rewardCoins: 0,
   }));
 }
 

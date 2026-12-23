@@ -81,14 +81,14 @@ export function getCountryMeta(countryNameOrCode: string): CountryOption {
 }
 
 /**
- * Challenging Prestige XP Curve to reach `level` (1-indexed):
- * Lv 1: 0, Lv 2: 449, Lv 5: 4,016, Lv 10: 22,401, Lv 20: 1,43,481, Lv 50: 19,38,881, Lv 75: 63,26,556
+ * High-Prestige Wealth Level XP Curve to reach `level` (1-indexed):
+ * Lv 1: 0, Lv 2: 2,535, Lv 5: 23,040, Lv 10: 1,30,815, Lv 20: 8,51,865, Lv 50: 1,16,58,615, Lv 75: 3,81,42,240
  */
 export function getXpThresholdForLevel(level: number): number {
   const lv = Math.max(1, Math.floor(level));
   if (lv <= 1) return 0;
   const n = lv - 1;
-  return Math.round(320 * n + 115 * n * n + 14 * n * n * n);
+  return Math.round(1800 * n + 650 * n * n + 85 * n * n * n);
 }
 
 export function calculatePartyLevel(rawXp: number): PartyLevelMeta {
@@ -373,16 +373,70 @@ export function formatOnlinePresenceLabel(user?: {
   };
 }
 
+const WEEKLY_RECORD_RETENTION_DAYS = 14; // Auto-delete after 2 weeks
+
+function getIstDayStartUtcMs(nowMs = Date.now()): number {
+  const istMs = nowMs + 5.5 * 60 * 60 * 1000;
+  const d = new Date(istMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+function formatUtcDayShort(utcMs: number): string {
+  const d = new Date(utcMs);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]}`;
+}
+
+export function getWeeklyLiveRecordMeta(nowMs = Date.now()): {
+  weekKey: string;
+  weekStartDateKey: string;
+  weekLabel: string;
+} {
+  const istDayUtcMs = getIstDayStartUtcMs(nowMs);
+  const d = new Date(istDayUtcMs);
+  const dow = d.getUTCDay(); // 0=Sun..6=Sat
+  const offsetFromMonday = dow === 0 ? 6 : dow - 1;
+  const mondayUtcMs = istDayUtcMs - offsetFromMonday * 86_400_000;
+  const sundayUtcMs = mondayUtcMs + 6 * 86_400_000;
+  const weekStartDateKey = new Date(mondayUtcMs).toISOString().slice(0, 10);
+  const weekLabel = `${formatUtcDayShort(mondayUtcMs)} – ${formatUtcDayShort(sundayUtcMs)}`;
+  return {
+    weekKey: weekStartDateKey,
+    weekStartDateKey,
+    weekLabel,
+  };
+}
+
+export function pruneWeeklyLiveRecords<
+  T extends { weekStartDateKey?: string; weekKey?: string }
+>(records: T[] | undefined, nowMs = Date.now()): T[] {
+  if (!Array.isArray(records) || records.length === 0) return [];
+  const currentWeekMondayMs = Date.parse(
+    `${getWeeklyLiveRecordMeta(nowMs).weekStartDateKey}T00:00:00.000Z`
+  );
+  const maxAgeMs = WEEKLY_RECORD_RETENTION_DAYS * 86_400_000;
+  return records
+    .filter((rec) => {
+      const startKey = String(rec.weekStartDateKey || rec.weekKey || "").trim();
+      const startMs = Date.parse(`${startKey}T00:00:00.000Z`);
+      if (Number.isNaN(startMs)) return false;
+      return currentWeekMondayMs - startMs < maxAgeMs;
+    })
+    .slice(0, 4);
+}
+
 export const PARTY_XP_REWARDS = {
-  ROOM_PER_MINUTE: 10, // Unified 1x XP rate for room & seat time
-  WATCH_PER_MINUTE: 10, // Kept aligned to unified 1x room/seat rate
-  LIVE_PER_MINUTE: 10, // Kept aligned to unified 1x room/seat rate
-  ROOM_MAX_MINUTES_PER_DAY: 180, // Strict max 3 hours (180 min) counted per day
-  SHARE_ROOM: 40, // Strict share reward
-  SHARE_REFERRAL_JOIN: 60, // Strict referral bonus
-  SHARE_MAX_PER_DAY: 4, // Max 4 shares per 24h cycle (resets daily 12:00 AM midnight IST)
-  SHARE_COOLDOWN_MS: 5 * 60 * 1000, // 5-minute cooldown between rewarded shares
-  WATCH_TICK_MIN_INTERVAL_MS: 58 * 1000, // Strict ~1 min server anti-cheat guard
+  GIFT_SENT_XP_PER_COIN: 1, // Wealth Level XP: +1 XP per 1 Udan Coin gifted
+  GIFT_RECEIVED_XP_PER_COIN: 1, // Wealth Level XP: +1 XP per 1 Udan Coin gift received
+  ROOM_PER_MINUTE: 0, // Time does NOT grant Wealth Level XP (saved in Weekly Live Record instead)
+  WATCH_PER_MINUTE: 0,
+  LIVE_PER_MINUTE: 0,
+  ROOM_MAX_MINUTES_PER_DAY: 1440,
+  SHARE_ROOM: 0,
+  SHARE_REFERRAL_JOIN: 0,
+  SHARE_MAX_PER_DAY: 0,
+  SHARE_COOLDOWN_MS: 5 * 60 * 1000,
+  WATCH_TICK_MIN_INTERVAL_MS: 58 * 1000, // 1 min server guard for weekly live time record
 } as const;
 
 export type PartyEntryVehicleType =
@@ -1188,14 +1242,14 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
   }
   const maintenanceNote =
     lv >= 75
-      ? "Mythic Crown Tier · Full-room Celestial spotlight + top rank prestige"
+      ? "Mythic Wealth Crown · Full-room Celestial spotlight & top prestige"
       : lv >= 50
-        ? "Emperor Tier · Priority Grand Entrance & 24K animated aura"
+        ? "Emperor Wealth Tier · Priority Grand Entrance & 24K animated aura"
         : lv >= 30
-          ? "VIP Flyer Tier · Sweeping room spotlight & Phoenix/Carriage showcase"
+          ? "VIP Wealth Tier · Sweeping room spotlight & Phoenix/Carriage showcase"
           : lv >= 10
-            ? "Royal Elite · Daily 180 min XP + Share bonus unlocks high-tier frames"
-            : "Starter Rank · Stay active on seats & share daily to unlock next frame";
+            ? "Royal Wealth Tier · Send & receive live gifts to climb high-prestige ranks"
+            : "Starter Wealth Tier · Send or receive gifts in live rooms to build Wealth XP";
 
   return {
     level: lv,
@@ -1205,7 +1259,7 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
     entryBadge,
     profileFrame,
     chatBubble,
-    unlockNote: unlocks.length > 0 ? unlocks.join(" • ") : `Level ${lv} Rank Upgrade`,
+    unlockNote: unlocks.length > 0 ? unlocks.join(" • ") : `Wealth Lv.${lv} Rank`,
     maintenanceNote,
   };
 }

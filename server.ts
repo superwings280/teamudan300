@@ -19,6 +19,10 @@ import {
   isTimeRestrictionActive,
   resolvePlatformAdminIds,
 } from "./src/lib/partyEngine.ts";
+import {
+  DEFAULT_PARTY_SERVICE_SETTINGS,
+  PARTY_WALLET_CONFIG,
+} from "./src/lib/partyWalletCatalog.ts";
 import type {
   PartyDirectMessage,
   PartyGender,
@@ -28,8 +32,11 @@ import type {
   PartyReportRecord,
   PartyRoomMuteRecord,
   PartyRoomTheme,
+  PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyWalletTransaction,
+  PartyWithdrawalRequest,
   StoredPartyRoomRecord,
 } from "./src/types/party.ts";
 import {
@@ -544,10 +551,10 @@ function ensureSlotProfileForPartyUser(
   const partyDp = sanitizeSlotDp(partyUser.dp);
 
   if (existing) {
-    // Keep linked Slot profile identity in sync whenever Party Room profile was edited more recently
+    // Keep linked Slot profile identity & Wallet Coin balance synchronized with Party Room profile
     const partyTs = Date.parse(partyUser.updatedAtIso || "");
     const slotTs = Date.parse(existing.updatedAtIso || "");
-    const partyIsNewer = !Number.isNaN(partyTs) && (Number.isNaN(slotTs) || partyTs > slotTs + 1000);
+    const partyIsNewer = Number.isNaN(partyTs) || Number.isNaN(slotTs) || partyTs >= slotTs - 500;
     let identityUpdated = false;
     if (partyIsNewer) {
       if (partyName && existing.name !== partyName) {
@@ -559,6 +566,16 @@ function ensureSlotProfileForPartyUser(
         identityUpdated = true;
       }
     }
+    const walletBal =
+      typeof partyUser.walletCoins === "number" && Number.isFinite(partyUser.walletCoins)
+        ? Math.max(0, Math.round(partyUser.walletCoins))
+        : isOfficialPlatformId(partyUser.partyId)
+          ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+          : 0;
+    if (existing.credits !== walletBal) {
+      existing.credits = walletBal;
+      identityUpdated = true;
+    }
     if (identityUpdated) {
       existing.updatedAtIso = partyUser.updatedAtIso || new Date().toISOString();
       existing.sheetSynced = false;
@@ -569,12 +586,18 @@ function ensureSlotProfileForPartyUser(
   }
 
   const nowIso = new Date().toISOString();
+  const initialCoins =
+    typeof partyUser.walletCoins === "number" && Number.isFinite(partyUser.walletCoins)
+      ? Math.max(0, Math.round(partyUser.walletCoins))
+      : isOfficialPlatformId(partyUser.partyId)
+        ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+        : 0;
   const created: SlotPlayerProfile = {
     poppoId: partyUser.partyId,
     name: partyName || `Party ${partyUser.partyId}`,
     phone: "",
     dp: partyDp || "avatar:champagne-crown",
-    credits: Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000)),
+    credits: initialCoins,
     poppoCoins: 0,
     totalSpins: 0,
     totalWonCredits: 0,
@@ -960,6 +983,9 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     const nts = Array.isArray(u.notifications) ? u.notifications.slice(0, 6) : [];
     const drmc = Math.max(0, Math.round(u.dailyRoomMinutesCount || 0));
     const ntd = Array.isArray(u.dismissedNotificationIds) ? u.dismissedNotificationIds.slice(0, 20) : [];
+    const wc = Math.max(0, Math.round(u.walletCoins || 0));
+    const wd = Math.max(0, Math.round(u.withdrawalDiamonds || 0));
+    const wtx = Array.isArray(u.walletTransactions) ? u.walletTransactions.slice(0, 20) : [];
     const entry: Record<string, unknown> = {};
     if (fl.length > 0) entry.fl = fl;
     if (fg.length > 0) entry.fg = fg;
@@ -977,6 +1003,9 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     if (u.privacyAccepted) entry.pa = 1;
     if (u.globalMicBannedUntilIso) entry.mb = u.globalMicBannedUntilIso;
     if (u.globalMicBanReason) entry.mbr = u.globalMicBanReason;
+    if (wc > 0) entry.wc = wc;
+    if (wd > 0) entry.wd = wd;
+    if (wtx.length > 0) entry.wtx = wtx;
     if (nts.length > 0) entry.nt = nts;
     if (Object.keys(entry).length > 0) {
       socialBackup[u.partyId] = entry;
@@ -1052,6 +1081,12 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
 
   const platAdmins = resolvePlatformAdminIds(party.platformAdminPartyIds);
   out.PARTY_PLATFORM_ADMINS = JSON.stringify(platAdmins);
+
+  out.PARTY_SERVICE_SETTINGS = JSON.stringify(
+    party.serviceSettings || DEFAULT_PARTY_SERVICE_SETTINGS
+  );
+  const withdrawalRows = (party.withdrawalRequests || []).slice(0, 100);
+  writeChunkedSetting(out, "PARTY_WITHDRAWALS_CHUNK", JSON.stringify(withdrawalRows));
 
   const roomAdminsMap: Record<string, string[]> = {};
   for (const rm of party.rooms || []) {
@@ -1584,6 +1619,49 @@ function applyPulledSheetState(
       }
     } catch {
       // Ignore malformed platform admins JSON
+    }
+  }
+
+  const pulledServiceRaw = String(pulledSettingsObj.PARTY_SERVICE_SETTINGS || "").trim().replace(/^'+/, "");
+  if (pulledServiceRaw.startsWith("{")) {
+    try {
+      const parsedSvc = JSON.parse(pulledServiceRaw) as Partial<PartyServiceSettings>;
+      const partyData = getPartySlice(db);
+      const localStr = JSON.stringify(partyData.serviceSettings || DEFAULT_PARTY_SERVICE_SETTINGS);
+      const normalizedPulledSvc: PartyServiceSettings = {
+        walletServiceEnabled: Boolean(parsedSvc.walletServiceEnabled),
+        giftingServiceEnabled: Boolean(parsedSvc.giftingServiceEnabled),
+        gameWalletServiceEnabled: Boolean(parsedSvc.gameWalletServiceEnabled),
+      };
+      const pulledStr = JSON.stringify(normalizedPulledSvc);
+      const baselineSvc = snap.settings.PARTY_SERVICE_SETTINGS;
+      const localUnpushed = baselineSvc !== undefined && localStr !== baselineSvc;
+      const changedInSheet =
+        isInitialSheetHydration || baselineSvc === undefined || pulledStr !== baselineSvc;
+      if (!localUnpushed && changedInSheet && pulledStr !== localStr) {
+        partyData.serviceSettings = normalizedPulledSvc;
+        changes++;
+      }
+    } catch {
+      // Ignore malformed service settings JSON
+    }
+  }
+
+  const withdrawalsChunkRaw = readChunkedSetting(pulledSettingsObj, "PARTY_WITHDRAWALS_CHUNK");
+  if (withdrawalsChunkRaw && withdrawalsChunkRaw.startsWith("[")) {
+    try {
+      const parsedWithdrawals = JSON.parse(withdrawalsChunkRaw) as PartyWithdrawalRequest[];
+      const partyData = getPartySlice(db);
+      if (
+        Array.isArray(parsedWithdrawals) &&
+        isInitialSheetHydration &&
+        (!partyData.withdrawalRequests || partyData.withdrawalRequests.length === 0)
+      ) {
+        partyData.withdrawalRequests = parsedWithdrawals.slice(0, 250);
+        changes++;
+      }
+    } catch {
+      // Ignore malformed withdrawals chunk
     }
   }
 
@@ -2651,6 +2729,20 @@ function applyPulledSheetState(
         continue;
       }
 
+      const backupWalletCoins =
+        typeof backup?.wc === "number" && Number.isFinite(backup.wc)
+          ? Math.max(0, Math.round(backup.wc))
+          : isOfficialPlatformId(partyId)
+            ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+            : 0;
+      const backupWalletDiamonds =
+        typeof backup?.wd === "number" && Number.isFinite(backup.wd)
+          ? Math.max(0, Math.round(backup.wd))
+          : 0;
+      const backupWalletTxs = Array.isArray(backup?.wtx)
+        ? (backup!.wtx as PartyWalletTransaction[]).slice(0, 40)
+        : [];
+
       if (!existing) {
         const xpVal = Number.isFinite(sheetXpRaw) ? Math.max(0, Math.round(sheetXpRaw)) : 50;
         const restoredDp = decodePartyDpFromSheet(sheetDpRaw) || "avatar:champagne-crown";
@@ -2690,6 +2782,9 @@ function applyPulledSheetState(
           blacklist: sheetBlacklistArr,
           followers: sheetFollowersArr,
           following: sheetFollowingArr,
+          walletCoins: backupWalletCoins,
+          withdrawalDiamonds: backupWalletDiamonds,
+          walletTransactions: backupWalletTxs,
           notifications: backupNotifications,
           createdAtIso: String(rawUser.createdAtIso || "").trim() || nowIso,
           updatedAtIso: String(rawUser.updatedAtIso || "").trim() || nowIso,
@@ -2841,16 +2936,32 @@ function applyPulledSheetState(
           userChanged = true;
         }
       }
-      const isDpClear = sheetDpRaw === "" || /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
-      const isDpPlaceholder = sheetDpRaw === "Custom Uploaded DP";
+      if (isInitialSheetHydration && !hasPendingLocalSync) {
+        if ((existing.walletCoins === undefined || existing.walletCoins === 0) && backupWalletCoins > 0) {
+          existing.walletCoins = backupWalletCoins;
+          userChanged = true;
+        }
+        if ((existing.withdrawalDiamonds === undefined || existing.withdrawalDiamonds === 0) && backupWalletDiamonds > 0) {
+          existing.withdrawalDiamonds = backupWalletDiamonds;
+          userChanged = true;
+        }
+        if ((!existing.walletTransactions || existing.walletTransactions.length === 0) && backupWalletTxs.length > 0) {
+          existing.walletTransactions = backupWalletTxs;
+          userChanged = true;
+        }
+      }
+
+      const isExplicitDpClear = /^(REMOVE|RESET|CLEAR|DELETE|DEFAULT)$/i.test(sheetDpRaw);
+      const isDpPlaceholder = sheetDpRaw === "" || sheetDpRaw === "Custom Uploaded DP";
+      const localDpRecentlyEdited = !Number.isNaN(localUpdatedTs) && Date.now() - localUpdatedTs < 90000;
       if (
-        !isDpPlaceholder &&
-        ((isInitialSheetHydration && !base) ||
-          (!base && sheetIsNewer && !hasPendingLocalSync) ||
+        (!isDpPlaceholder || isExplicitDpClear) &&
+        ((isInitialSheetHydration && !base && !hasPendingLocalSync) ||
+          (!base && sheetIsNewer && !hasPendingLocalSync && !localDpRecentlyEdited) ||
           (base && sheetDpRaw !== base.dpLabel && (!hasPendingLocalSync || localDpLabel === base.dpLabel)) ||
-          (!base && isDpClear && !hasPendingLocalSync))
+          (!base && isExplicitDpClear && !hasPendingLocalSync && !localDpRecentlyEdited))
       ) {
-        if (isDpClear) {
+        if (isExplicitDpClear) {
           if (existing.dp !== "avatar:champagne-crown") {
             existing.dp = "avatar:champagne-crown";
             userChanged = true;
@@ -4759,8 +4870,11 @@ function sanitizeSlotDp(rawDp: unknown): string {
   if (dp.startsWith("avatar:") && /^avatar:[a-z0-9-]+$/i.test(dp)) {
     return dp;
   }
-  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(dp) && dp.length <= 220000) {
-    return dp;
+  if (dp.startsWith("data:image/")) {
+    const compact = dp.replace(/\s+/g, "");
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(compact) && compact.length <= 220000) {
+      return compact;
+    }
   }
   return "avatar:champagne-crown";
 }
@@ -5005,23 +5119,43 @@ async function startServer(): Promise<void> {
     markReportDeletedTombstone,
     markPartyRoomClosedState,
     clearPartyRoomClosedState,
-    getPartySlotCredits: (db, user) => ensureSlotProfileForPartyUser(db, user).credits,
+    getPartySlotCredits: (db, user) => {
+      const current =
+        typeof user.walletCoins === "number" && Number.isFinite(user.walletCoins)
+          ? Math.max(0, Math.round(user.walletCoins))
+          : isOfficialPlatformId(user.partyId)
+            ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+            : 0;
+      user.walletCoins = current;
+      return current;
+    },
     adjustPartySlotCredits: (db, user, delta) => {
-      const prof = ensureSlotProfileForPartyUser(db, user);
+      const current =
+        typeof user.walletCoins === "number" && Number.isFinite(user.walletCoins)
+          ? Math.max(0, Math.round(user.walletCoins))
+          : isOfficialPlatformId(user.partyId)
+            ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+            : 0;
       const cleanDelta = Math.round(delta);
-      if (prof.credits + cleanDelta < 0) {
+      if (current + cleanDelta < 0) {
         return {
           ok: false,
-          credits: prof.credits,
-          message: `Insufficient coins! Need ${Math.abs(cleanDelta).toLocaleString()}, you have ${prof.credits.toLocaleString()}.`,
+          credits: current,
+          message: `Insufficient ${PARTY_WALLET_CONFIG.coinName}! Need ${Math.abs(cleanDelta).toLocaleString("en-IN")}, Wallet has ${current.toLocaleString("en-IN")}.`,
         };
       }
-      prof.credits += cleanDelta;
+      const nextCoins = current + cleanDelta;
+      user.walletCoins = nextCoins;
+      user.updatedAtIso = new Date().toISOString();
+      user.sheetSynced = false;
+
+      const prof = ensureSlotProfileForPartyUser(db, user);
+      prof.credits = nextCoins;
       if (cleanDelta > 0) {
         prof.totalWonCredits += cleanDelta;
         if (cleanDelta > prof.biggestWin) prof.biggestWin = cleanDelta;
       }
-      prof.updatedAtIso = new Date().toISOString();
+      prof.updatedAtIso = user.updatedAtIso;
       prof.sheetSynced = false;
       saveDatabase(db);
       broadcastPortalUpdate(db);
@@ -5033,7 +5167,7 @@ async function startServer(): Promise<void> {
           liveClients.delete(client);
         }
       }
-      return { ok: true, credits: prof.credits };
+      return { ok: true, credits: nextCoins };
     },
   });
   getActivePartyRoomsSummaryRef = partyRuntime.getActivePartyRoomSummaries;
@@ -6061,7 +6195,33 @@ async function startServer(): Promise<void> {
       slotData.config,
       nowMs
     );
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const services = partyData.serviceSettings || DEFAULT_PARTY_SERVICE_SETTINGS;
     const safeProfile = authProfile ? sanitizeSlotProfileForClient(authProfile) : null;
+    const linkedPartyUser = safeProfile
+      ? partyData.users.find(
+          (u) => normalizePoppoIdKey(u.partyId) === normalizePoppoIdKey(safeProfile.poppoId)
+        )
+      : null;
+    if (safeProfile && linkedPartyUser) {
+      const walletCoins =
+        typeof linkedPartyUser.walletCoins === "number" && Number.isFinite(linkedPartyUser.walletCoins)
+          ? Math.max(0, Math.round(linkedPartyUser.walletCoins))
+          : isOfficialPlatformId(linkedPartyUser.partyId)
+            ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+            : 0;
+      safeProfile.credits = walletCoins;
+      safeProfile.poppoCoins = 0;
+    }
+    const isTrialAdmin = Boolean(
+      linkedPartyUser &&
+        (isOfficialPlatformId(linkedPartyUser.partyId) ||
+          resolvePlatformAdminIds(partyData.platformAdminPartyIds).includes(
+            linkedPartyUser.partyId.toUpperCase()
+          ))
+    );
+    const canPlayCoinGames = Boolean(services.gameWalletServiceEnabled || isTrialAdmin);
     const playerRedemptions = safeProfile
       ? slotData.redemptions.filter((r) => r.poppoId === safeProfile.poppoId)
       : [];
@@ -6084,7 +6244,7 @@ async function startServer(): Promise<void> {
           dp: prof?.dp || rec.dp || "avatar:champagne-crown",
           walletCredits: Math.max(0, Math.round(rec.walletCredits || 0)),
           bestWinToday: Math.max(0, Math.round(rec.bestWinToday || 0)),
-          rewardCoins: Math.max(0, Math.round(rec.rewardCoins || 0)),
+          rewardCoins: 0,
           payoutStatus: rec.payoutStatus,
           paidAtIso: rec.paidAtIso || "",
         };
@@ -6094,6 +6254,9 @@ async function startServer(): Promise<void> {
       success: true,
       config: slotData.config,
       profile: safeProfile,
+      walletCoins: safeProfile ? safeProfile.credits : 0,
+      gameWalletServiceEnabled: Boolean(services.gameWalletServiceEnabled),
+      canPlayCoinGames,
       ...(sessionToken ? { sessionToken } : {}),
       leaderboard,
       recentTop3Winners,
@@ -6228,7 +6391,7 @@ async function startServer(): Promise<void> {
       phone: rawPhone,
       dp,
       passwordHash: hashPassword(password),
-      credits: Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000)),
+      credits: 0,
       poppoCoins: 0,
       totalSpins: 0,
       totalWonCredits: 0,
@@ -6278,7 +6441,7 @@ async function startServer(): Promise<void> {
       success: true,
       isNew: true,
       sessionToken: token,
-      message: `Welcome ${safeProfile.name}! 1,00,000 Free Fun Credits added to your permanent profile.`,
+      message: `Welcome ${safeProfile.name}! Games now play using Udan Coins from your Wallet.`,
       profile: safeProfile,
       overview: buildSlotOverviewPayload(slotData, created, token),
     });
@@ -6514,93 +6677,17 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post("/api/slot/daily-claim", async (req, res) => {
-    const db = ensureDatabase();
-    const auth = resolveAuthenticatedPlayer(req, db, true);
-    if (!auth) {
-      res.status(401).json({
-        success: false,
-        authRequired: true,
-        message: "Please login or create your player profile first.",
-      });
-      return;
-    }
-
-    const slotData = getSlotSlice(db);
-    const profile = auth.profile;
-
-    const nowMs = Date.now();
-    const todayIstKey = getIstDateKey(nowMs);
-    const lastMs = Date.parse(profile.lastDailyClaimIso || "");
-    const lastClaimIstKey = !Number.isNaN(lastMs) ? getIstDateKey(lastMs) : "";
-    const nextMidnightIso = getNextIstMidnightIso(nowMs);
-
-    if (lastClaimIstKey && lastClaimIstKey === todayIstKey) {
-      const remainingMs = Math.max(0, Date.parse(nextMidnightIso) - nowMs);
-      const hrs = Math.floor(remainingMs / 3600000);
-      const mins = Math.ceil((remainingMs % 3600000) / 60000);
-      res.status(400).json({
-        success: false,
-        message: `Today's 1 Lakh Gift is already claimed. Next free 1 Lakh unlocks at 12:00 AM IST (in ${hrs}h ${mins}m).`,
-      });
-      return;
-    }
-
-    const grant = Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
-    profile.credits += grant;
-    profile.lastDailyClaimIso = new Date(nowMs).toISOString();
-    profile.updatedAtIso = profile.lastDailyClaimIso;
-    profile.sheetSynced = false;
-    saveDatabase(db);
-
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      await enqueueSheetSync(async () => {
-        const sheetRes = await forwardToGoogleSheetWebhook(webhookUrl, {
-          action: "upsertSlotProfile",
-          spinOnly: true,
-          profile: serializeSlotProfileForSheet(profile),
-        });
-        if (sheetRes.ok) {
-          profile.sheetSynced = true;
-          if (!slotData.sheetProfileBaselines) slotData.sheetProfileBaselines = {};
-          const prevBase = slotData.sheetProfileBaselines[profile.poppoId];
-          slotData.sheetProfileBaselines[profile.poppoId] = {
-            name: prevBase ? prevBase.name : profile.name,
-            phone: prevBase ? (prevBase.phone ?? profile.phone ?? "") : (profile.phone || ""),
-            credits: profile.credits,
-            poppoCoins: prevBase ? prevBase.poppoCoins : profile.poppoCoins,
-            dpLabel: prevBase ? prevBase.dpLabel : getProfileDpSheetLabel(profile.dp),
-            syncedAtIso: profile.updatedAtIso,
-          };
-          saveDatabase(db);
-        }
-      });
-    }
-
-    const leaderboard = buildDailyIstLeaderboard(
-      slotData.profiles,
-      slotData.rankingHistory,
-      slotData.config,
-      nowMs
-    );
-    res.json({
-      success: true,
-      grantedCredits: grant,
-      nextResetIso: nextMidnightIso,
-      sheetSynced: Boolean(profile.sheetSynced),
-      message: `+${grant.toLocaleString("en-IN")} Free Fun Credits claimed! Next 1 Lakh gift unlocks at 12:00 AM IST.`,
-      profile: sanitizeSlotProfileForClient(profile),
-      leaderboard,
+  app.post("/api/slot/daily-claim", (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message: `Daily 1 Lakh free credit system is permanently closed. Games now run on ${PARTY_WALLET_CONFIG.coinName} from your Wallet.`,
     });
   });
 
-  // 3-minute Lucky Drop credit faucet disabled — only Daily 1 Lakh Gift (12:00 AM IST) refills free Fun Credits
   app.post("/api/slot/lucky-drop", (_req, res) => {
     res.status(410).json({
       success: false,
-      message:
-        "3-minute Lucky Drop is disabled. Claim your free 1,00,000 Daily Gift (resets every day at 12:00 AM IST).",
+      message: `Free credit drops are closed. Games now run on ${PARTY_WALLET_CONFIG.coinName} from your Wallet.`,
     });
   });
 
@@ -6611,25 +6698,61 @@ async function startServer(): Promise<void> {
       res.status(401).json({
         success: false,
         authRequired: true,
-        message: "Please login or create your player profile to spin.",
+        message: "Please sign in to play with Wallet Udan Coins.",
       });
       return;
     }
 
+    const partyData = getPartySlice(db);
+    const services = partyData.serviceSettings || DEFAULT_PARTY_SERVICE_SETTINGS;
     const slotData = getSlotSlice(db);
     const profile = auth.profile;
+    const partyUser = partyData.users.find(
+      (u) => normalizePoppoIdKey(u.partyId) === normalizePoppoIdKey(profile.poppoId)
+    );
+    const isTrialAdmin = Boolean(
+      partyUser &&
+        (isOfficialPlatformId(partyUser.partyId) ||
+          resolvePlatformAdminIds(partyData.platformAdminPartyIds).includes(
+            partyUser.partyId.toUpperCase()
+          ))
+    );
+    if (!services.gameWalletServiceEnabled && !isTrialAdmin) {
+      res.status(403).json({
+        success: false,
+        message: "Slot Udan Coin play is currently paused — active for Admin trial only.",
+      });
+      return;
+    }
+    if (!partyUser) {
+      res.status(403).json({
+        success: false,
+        message: "Sign in with your Party Wallet account to play with Udan Coins.",
+      });
+      return;
+    }
+
+    const currentWalletCoins =
+      typeof partyUser.walletCoins === "number" && Number.isFinite(partyUser.walletCoins)
+        ? Math.max(0, Math.round(partyUser.walletCoins))
+        : isOfficialPlatformId(partyUser.partyId)
+          ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
+          : 0;
+    partyUser.walletCoins = currentWalletCoins;
+    profile.credits = currentWalletCoins;
+
     const body = (req.body || {}) as { betCredits?: number };
     const betCredits = Math.round(Number(body.betCredits || 0));
 
     const allowedBets: readonly number[] = SLOT_BET_OPTIONS;
     if (!allowedBets.includes(betCredits)) {
-      res.status(400).json({ success: false, message: "Please select a valid fun credit stake." });
+      res.status(400).json({ success: false, message: "Please select a valid Udan Coins stake." });
       return;
     }
-    if (profile.credits < betCredits) {
+    if (currentWalletCoins < betCredits) {
       res.status(400).json({
         success: false,
-        message: "Not enough fun credits for this stake. Lower your stake, convert Poppo Coins, or claim your Daily 1 Lakh Free Gift (12:00 AM IST).",
+        message: `Insufficient ${PARTY_WALLET_CONFIG.coinName} in Wallet (${currentWalletCoins.toLocaleString("en-IN")} available).`,
       });
       return;
     }
@@ -6667,7 +6790,30 @@ async function startServer(): Promise<void> {
 
     const nowMs = Date.now();
     const todayIstKey = getIstDateKey(nowMs);
-    profile.credits = Math.max(0, profile.credits - betCredits + combinedWinCredits);
+    const nextWalletCoins = Math.max(0, currentWalletCoins - betCredits + combinedWinCredits);
+    partyUser.walletCoins = nextWalletCoins;
+    partyUser.updatedAtIso = nowIso;
+    partyUser.sheetSynced = false;
+    const netDelta = combinedWinCredits - betCredits;
+    if (netDelta !== 0) {
+      const txType = netDelta > 0 ? "game_win" : "game_bet";
+      const tx = {
+        id: `WTX-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+        currency: "coins" as const,
+        type: txType as "game_win" | "game_bet",
+        amount: netDelta,
+        balanceAfter: nextWalletCoins,
+        note:
+          netDelta > 0
+            ? `3D Slot Win (+${combinedWinCredits.toLocaleString("en-IN")} / Bet ${betCredits.toLocaleString("en-IN")})`
+            : `3D Slot Spin (-${betCredits.toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.coinName})`,
+        createdAtIso: nowIso,
+      };
+      partyUser.walletTransactions = [tx, ...(partyUser.walletTransactions || [])].slice(0, 40);
+    }
+
+    profile.credits = nextWalletCoins;
+    profile.poppoCoins = 0;
     profile.totalSpins += 1;
     profile.totalWonCredits += combinedWinCredits;
     if (combinedWinCredits > profile.biggestWin) {
@@ -6678,7 +6824,6 @@ async function startServer(): Promise<void> {
     profile.updatedAtIso = nowIso;
     profile.sheetSynced = false;
 
-    // Maintain 1 compact daily leaderboard row per active player per IST day (only players who actually spin today)
     const roundId = `RND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const rankingEntry = upsertDailyRankingEntry(slotData, profile, {
       betCredits,
@@ -6691,8 +6836,8 @@ async function startServer(): Promise<void> {
     pruneSlotRankingHistoryInPlace(slotData);
     saveDatabase(db);
     broadcastLeaderboardRefresh();
+    broadcastPortalUpdate(db);
 
-    // Serialized background Google Sheet sync so spin latency stays snappy & Sheet never reverts fresh spins
     const webhookUrl = getEffectiveSheetWebhookUrl(db);
     if (webhookUrl) {
       const profilePoppoId = profile.poppoId;
@@ -6759,164 +6904,17 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post("/api/slot/redeem", async (req, res) => {
-    const db = ensureDatabase();
-    const auth = resolveAuthenticatedPlayer(req, db, true);
-    if (!auth) {
-      res.status(401).json({
-        success: false,
-        authRequired: true,
-        message: "Please login to submit a Poppo Coin redemption.",
-      });
-      return;
-    }
-
-    const slotData = getSlotSlice(db);
-    const profile = auth.profile;
-    const body = (req.body || {}) as {
-      targetPoppoId?: string;
-      coins?: number;
-    };
-
-    const targetPoppoId = String(body.targetPoppoId || profile.poppoId).trim().slice(0, 24);
-    const coins = Math.round(Number(body.coins || 0));
-
-    if (!/^[A-Za-z0-9_-]{4,24}$/.test(targetPoppoId)) {
-      res.status(400).json({ success: false, message: "Enter a valid Poppo ID for coin delivery." });
-      return;
-    }
-
-    const minRedeem = Math.max(1, Math.round(slotData.config.minRedeemCoins || 500));
-    if (coins < minRedeem) {
-      res.status(400).json({
-        success: false,
-        message: `Minimum Poppo Coin redemption is ${minRedeem.toLocaleString("en-IN")} Coins.`,
-      });
-      return;
-    }
-
-    const pendingHeld = getPendingCoinsForPlayer(slotData, profile.poppoId);
-    const availableCoins = Math.max(0, profile.poppoCoins - pendingHeld);
-    if (coins > availableCoins) {
-      res.status(400).json({
-        success: false,
-        message: `Available Poppo Coins: ${availableCoins.toLocaleString("en-IN")} (${pendingHeld.toLocaleString("en-IN")} pending admin payout).`,
-      });
-      return;
-    }
-
-    const now = new Date();
-    const record: SlotRedemptionRecord = {
-      redemptionId: `RDM-${Date.now().toString().slice(-6)}`,
-      poppoId: profile.poppoId,
-      playerName: profile.name,
-      targetPoppoId,
-      coins,
-      status: "PENDING",
-      requestedAt: formatDateTime(now),
-      requestedAtIso: now.toISOString(),
-      processedAt: "",
-      adminNote: "Queued for Admin payout verification.",
-      sheetSynced: false,
-    };
-
-    slotData.redemptions.unshift(record);
-    saveDatabase(db);
-
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      void enqueueSheetSync(() =>
-        forwardToGoogleSheetWebhook(webhookUrl, {
-          action: "submitSlotRedemption",
-          redemption: record,
-        })
-      ).then((sheetRes) => {
-        if (sheetRes.ok && !isTombstoned(ensureSheetSyncSnapshot(db), "redemptions", record.redemptionId)) {
-          record.sheetSynced = true;
-          saveDatabase(db);
-        }
-      });
-    }
-
-    res.json({
-      success: true,
-      message: `Redemption ${record.redemptionId} submitted for ${coins.toLocaleString("en-IN")} Poppo Coins to ID ${targetPoppoId}. Balance deducts automatically when Admin marks Paid.`,
-      redemption: record,
-      profile: sanitizeSlotProfileForClient(profile),
-      redemptions: slotData.redemptions.filter((r) => r.poppoId === profile.poppoId),
+  app.post("/api/slot/redeem", (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message: "Free coin reward redemption is closed. Use Royal Diamonds in Wallet for withdrawals.",
     });
   });
 
-  app.post("/api/slot/convert", async (req, res) => {
-    const db = ensureDatabase();
-    const auth = resolveAuthenticatedPlayer(req, db, true);
-    if (!auth) {
-      res.status(401).json({
-        success: false,
-        authRequired: true,
-        message: "Please login to convert Poppo Coins.",
-      });
-      return;
-    }
-
-    const slotData = getSlotSlice(db);
-    const profile = auth.profile;
-    const body = (req.body || {}) as { coins?: number };
-    const coins = Math.round(Number(body.coins || 0));
-
-    const pendingHeld = getPendingCoinsForPlayer(slotData, profile.poppoId);
-    const availableCoins = Math.max(0, profile.poppoCoins - pendingHeld);
-    if (coins <= 0 || coins > availableCoins) {
-      res.status(400).json({
-        success: false,
-        message: `Enter a coin amount between 1 and ${availableCoins.toLocaleString("en-IN")}.`,
-      });
-      return;
-    }
-
-    const unit = Math.max(1, Number(slotData.config.coinsPerConversionUnit || 5000));
-    const rate = Math.max(1, Number(slotData.config.creditsPerConversionUnit || 100000));
-    const addedCredits = Math.floor((coins / unit) * rate);
-    if (addedCredits <= 0) {
-      res.status(400).json({
-        success: false,
-        message: "Coin amount is too small for the current conversion rate.",
-      });
-      return;
-    }
-
-    profile.poppoCoins = Math.max(0, profile.poppoCoins - coins);
-    profile.credits += addedCredits;
-    profile.updatedAtIso = new Date().toISOString();
-    saveDatabase(db);
-
-    const webhookUrl = getEffectiveSheetWebhookUrl(db);
-    if (webhookUrl) {
-      void enqueueSheetSync(() =>
-        forwardToGoogleSheetWebhook(webhookUrl, {
-          action: "upsertSlotProfile",
-          profile: serializeSlotProfileForSheet(profile),
-        })
-      ).then((sheetRes) => {
-        if (sheetRes.ok) {
-          profile.sheetSynced = true;
-          saveDatabase(db);
-        }
-      });
-    }
-
-    const leaderboard = buildDailyIstLeaderboard(
-      slotData.profiles,
-      slotData.rankingHistory,
-      slotData.config,
-      Date.now()
-    );
-    res.json({
-      success: true,
-      addedCredits,
-      message: `Converted ${coins.toLocaleString("en-IN")} Poppo Coins into +${addedCredits.toLocaleString("en-IN")} Fun Credits!`,
-      profile: sanitizeSlotProfileForClient(profile),
-      leaderboard,
+  app.post("/api/slot/convert", (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message: `Coin conversion is closed. Games directly use ${PARTY_WALLET_CONFIG.coinName} from your Wallet.`,
     });
   });
 
@@ -7076,43 +7074,10 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post("/api/admin/slot/award-leaderboard", requireAdminAuth, async (_req, res) => {
-    const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    pruneSlotRankingHistoryInPlace(slotData);
-
-    const leaders = buildDailyIstLeaderboard(
-      slotData.profiles,
-      slotData.rankingHistory,
-      slotData.config
-    );
-    const eligible = leaders.filter((row) => row.rewardCoins > 0);
-    if (eligible.length === 0) {
-      res.status(400).json({
-        success: false,
-        message: "No active daily IST leaderboard players eligible for coin rewards yet.",
-      });
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    let totalAwarded = 0;
-
-    for (const row of eligible) {
-      const profile = slotData.profiles.find((p) => p.poppoId === row.poppoId);
-      if (!profile) continue;
-      profile.poppoCoins += row.rewardCoins;
-      profile.updatedAtIso = nowIso;
-      totalAwarded += row.rewardCoins;
-    }
-
-    saveDatabase(db);
-    broadcastPortalUpdate(db);
-    await pushFullStateToSheetNow(db);
-    res.json({
-      success: true,
-      message: `Awarded ${totalAwarded.toLocaleString("en-IN")} Poppo Coins across ${eligible.length} daily leaderboard winner(s) & synced to Sheet!`,
-      adminData: buildAdminDashboardData(db),
+  app.post("/api/admin/slot/award-leaderboard", requireAdminAuth, (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message: "Daily leaderboard free coin rewards are closed. Manage Udan Coins in Platform Admin → Wallet & Services.",
     });
   });
 
@@ -7297,10 +7262,9 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const defaultCredits = Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
     const credits = Number.isFinite(Number(body.credits))
       ? Math.max(0, Math.round(Number(body.credits)))
-      : defaultCredits;
+      : 0;
     const poppoCoins = Number.isFinite(Number(body.poppoCoins))
       ? Math.max(0, Math.round(Number(body.poppoCoins)))
       : 0;
@@ -7398,62 +7362,10 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post("/api/admin/slot/archive-top3/pay", requireAdminAuth, async (req, res) => {
-    const db = ensureDatabase();
-    const slotData = getSlotSlice(db);
-    const body = (req.body || {}) as {
-      archiveId?: string;
-      istDayKey?: string;
-      adminNote?: string;
-    };
-
-    const targetArchiveId = String(body.archiveId || "").trim();
-    const targetDayKey = String(body.istDayKey || "").trim();
-    const customNote = String(body.adminNote || "").trim().slice(0, 200);
-
-    const archiveList = slotData.dailyTop3Archive || [];
-    const targets = archiveList.filter((rec) => {
-      if (rec.payoutStatus !== "PENDING") return false;
-      if (targetArchiveId) return rec.archiveId === targetArchiveId;
-      if (targetDayKey) return rec.istDayKey === targetDayKey;
-      return false;
-    });
-
-    if (targets.length === 0) {
-      res.status(400).json({
-        success: false,
-        message: "No pending archived Top 3 winner found for payout (may already be PAID).",
-      });
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    let totalCoinsPaid = 0;
-
-    for (const rec of targets) {
-      const profile = slotData.profiles.find((p) => p.poppoId === rec.poppoId);
-      const reward = Math.max(0, Math.round(rec.rewardCoins || 0));
-      if (profile && reward > 0) {
-        profile.poppoCoins += reward;
-        profile.updatedAtIso = nowIso;
-        totalCoinsPaid += reward;
-      }
-      rec.payoutStatus = "PAID";
-      rec.paidAtIso = nowIso;
-      rec.adminNote =
-        customNote ||
-        `Paid +${reward.toLocaleString("en-IN")} Poppo Coins by Admin.`;
-    }
-
-    saveDatabase(db);
-    broadcastPortalUpdate(db);
-    await pushFullStateToSheetNow(db);
-
-    res.json({
-      success: true,
-      paidCount: targets.length,
-      message: `Paid ${totalCoinsPaid.toLocaleString("en-IN")} Poppo Coins across ${targets.length} archived Top 3 winner(s) & synced to Sheet.`,
-      adminData: buildAdminDashboardData(db),
+  app.post("/api/admin/slot/archive-top3/pay", requireAdminAuth, (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message: "Daily Top-3 free coin payouts are closed. Games now run on Udan Coins from Wallet.",
     });
   });
 

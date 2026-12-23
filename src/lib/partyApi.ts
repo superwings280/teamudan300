@@ -3,9 +3,12 @@ import type {
   PartyDirectMessage,
   PartyDmThreadSummary,
   PartyGender,
+  PartyGiftCatalogItem,
+  PartyGiftSendEvent,
   PartyNotification,
   PartyProfileFrameId,
   PartyPublicUserCard,
+  PartyRechargePackTemplate,
   PartyReportPenaltyType,
   PartyReportRecord,
   PartyRoomMap,
@@ -13,8 +16,13 @@ import type {
   PartyRoomSnapshot,
   PartyRoomSummary,
   PartyRoomTheme,
+  PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyWalletTransaction,
+  PartyWithdrawalRequest,
+  PartyWithdrawalScheduleStatus,
+  PartyWithdrawalStatus,
 } from "../types/party";
 import type { AdminDashboardData } from "../types/portal";
 
@@ -774,6 +782,8 @@ export async function platformAdminFetchOverview(partyToken?: string): Promise<{
   activeRooms: PartyRoomSummary[];
   reports: PartyReportRecord[];
   systemMessages: PartySystemMessage[];
+  serviceSettings?: PartyServiceSettings;
+  withdrawalRequests?: PartyWithdrawalRequest[];
 }> {
   return partyRequest("/api/party/platform-admin/overview", { method: "GET" }, partyToken);
 }
@@ -902,11 +912,172 @@ export async function platformAdminDeleteUser(
   );
 }
 
-/* ==================== LUDO UNIFIED SLOT COIN WALLET & SOLO BETTING ==================== */
+/* ==================== WALLET, WITHDRAWALS, GIFTING & SERVICES API ==================== */
+
+export interface PartyWalletOverviewResponse {
+  success: boolean;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: PartyWalletTransaction[];
+  serviceSettings: PartyServiceSettings;
+  isTrialAdmin: boolean;
+  canUseWallet: boolean;
+  canUseGifting: boolean;
+  canUseGameWallet: boolean;
+  packs: PartyRechargePackTemplate[];
+  gifts: PartyGiftCatalogItem[];
+  withdrawalRequests: PartyWithdrawalRequest[];
+  minWithdrawalDiamonds: number;
+  hostDiamondSharePct?: number;
+  agentProgramEnabled?: boolean;
+  withdrawalSchedule?: PartyWithdrawalScheduleStatus;
+}
+
+export async function fetchPartyWallet(token?: string): Promise<PartyWalletOverviewResponse> {
+  return partyRequest("/api/party/wallet", { method: "GET" }, token);
+}
+
+export async function trialRechargePartyWallet(
+  payload: { packId?: string; customCoins?: number },
+  token?: string
+): Promise<{
+  success: boolean;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: PartyWalletTransaction[];
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/wallet/trial-recharge",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function requestPartyDiamondWithdrawal(
+  payload: { diamonds: number; payoutMethod: string; payoutAccount: string },
+  token?: string
+): Promise<{
+  success: boolean;
+  request: PartyWithdrawalRequest;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: PartyWalletTransaction[];
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/wallet/withdraw-request",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function sendPartyRoomGift(
+  roomId: string,
+  payload: {
+    giftId: string;
+    quantity: 1 | 5 | 10 | 66;
+    targetMode: "single" | "all_seated";
+    targetPartyId?: string;
+  },
+  token?: string
+): Promise<{
+  success: boolean;
+  giftEvent: PartyGiftSendEvent;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: PartyWalletTransaction[];
+  profile?: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    `/api/party/rooms/${encodeURIComponent(roomId)}/gift`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function platformAdminUpdateServices(
+  payload: Partial<PartyServiceSettings>,
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  serviceSettings: PartyServiceSettings;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/services",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    partyToken
+  );
+}
+
+export async function platformAdminAdjustWallet(
+  payload: {
+    partyId: string;
+    coinsDelta?: number;
+    diamondsDelta?: number;
+    note?: string;
+  },
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  user: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/wallet/adjust",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    partyToken
+  );
+}
+
+export async function platformAdminActOnWithdrawal(
+  payload: {
+    requestId: string;
+    status: PartyWithdrawalStatus;
+    adminNote?: string;
+  },
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  request: PartyWithdrawalRequest;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/withdrawals/action",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    partyToken
+  );
+}
+
+/* ==================== LUDO UNIFIED UDAN COINS WALLET & SOLO BETTING ==================== */
 
 export async function fetchPartyLudoWallet(token?: string): Promise<{
   success: boolean;
   credits: number;
+  walletCoins?: number;
+  withdrawalDiamonds?: number;
+  gameWalletServiceEnabled?: boolean;
+  canPlayCoinGames?: boolean;
   poppoCoins: number;
 }> {
   return partyRequest("/api/party/ludo/wallet", { method: "GET" }, token);

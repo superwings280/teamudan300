@@ -293,7 +293,7 @@ export function PartyLevelBadge({
         {render3DCrest()}
         <div className="min-w-0 leading-tight">
           <p className="font-mono-tabular text-sm font-black tracking-tight text-white">
-            Lv.{displayLevel}
+            Wealth Lv.{displayLevel}
           </p>
           <p className="truncate text-[10px] font-bold tracking-wide text-amber-100/95">
             {meta.tierTitle}
@@ -313,7 +313,7 @@ export function PartyLevelBadge({
             : "px-2.5 py-1 text-xs"
       }`}
       style={{ color: p.text }}
-      title={`${meta.tierTitle} · Level ${displayLevel}`}
+      title={`${meta.tierTitle} · Wealth Level ${displayLevel}`}
     >
       {isHighTier && (
         <span

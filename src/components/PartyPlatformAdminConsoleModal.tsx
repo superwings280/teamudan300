@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Ban,
   CheckCircle2,
+  Coins,
   Crown,
   Flag,
+  Gem,
+  Lock,
   Megaphone,
   MessageSquareOff,
   MicOff,
@@ -14,12 +17,16 @@ import {
   ShieldCheck,
   Trash2,
   Trophy,
+  Unlock,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import {
   platformAdminActOnReport,
+  platformAdminActOnWithdrawal,
+  platformAdminAdjustWallet,
   platformAdminBanUser,
   platformAdminCloseRoom,
   platformAdminDeleteUser,
@@ -29,6 +36,7 @@ import {
   platformAdminSendSystemMessage,
   platformAdminSetUserLevel,
   platformAdminUpdatePlatformAdmins,
+  platformAdminUpdateServices,
 } from "../lib/partyApi";
 import {
   OFFICIAL_PLATFORM_ADMIN_ID,
@@ -38,12 +46,18 @@ import {
   isTimeRestrictionActive,
   normalizePartyIdInput,
 } from "../lib/partyEngine";
+import {
+  DEFAULT_PARTY_SERVICE_SETTINGS,
+  PARTY_WALLET_CONFIG,
+} from "../lib/partyWalletCatalog";
 import type {
   PartyReportPenaltyType,
   PartyReportRecord,
   PartyRoomSummary,
+  PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyWithdrawalRequest,
 } from "../types/party";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
 
@@ -62,7 +76,9 @@ export function PartyPlatformAdminConsoleModal({
   onRefreshLobby,
   onClose,
 }: PartyPlatformAdminConsoleModalProps) {
-  const [tab, setTab] = useState<"users" | "rooms" | "reports" | "broadcast" | "admins">("users");
+  const [tab, setTab] = useState<"users" | "rooms" | "reports" | "wallet" | "broadcast" | "admins">(
+    "users"
+  );
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState("");
   const [users, setUsers] = useState<PartyUserProfile[]>([]);
@@ -70,17 +86,27 @@ export function PartyPlatformAdminConsoleModal({
   const [reports, setReports] = useState<PartyReportRecord[]>([]);
   const [systemMessages, setSystemMessages] = useState<PartySystemMessage[]>([]);
   const [platformAdminIds, setPlatformAdminIds] = useState<string[]>([OFFICIAL_PLATFORM_ADMIN_ID]);
+  const [serviceSettings, setServiceSettings] = useState<PartyServiceSettings>(
+    DEFAULT_PARTY_SERVICE_SETTINGS
+  );
+  const [withdrawalRequests, setWithdrawalRequests] = useState<PartyWithdrawalRequest[]>([]);
 
   const [userSearch, setUserSearch] = useState("");
   const [banReasonById, setBanReasonById] = useState<Record<string, string>>({});
   const [levelDraftById, setLevelDraftById] = useState<Record<string, string>>({});
   const [deleteConfirmId, setDeleteConfirmId] = useState<string>("");
+  const [walletTargetId, setWalletTargetId] = useState<string>(OFFICIAL_PLATFORM_ADMIN_ID);
+  const [walletCoinsDelta, setWalletCoinsDelta] = useState<string>("50000");
+  const [walletDiamondsDelta, setWalletDiamondsDelta] = useState<string>("0");
+  const [walletAdjustNote, setWalletAdjustNote] = useState<string>("");
   const [sysTitle, setSysTitle] = useState("Official TEAM PARTY Notice");
   const [sysPriority, setSysPriority] = useState<"normal" | "important" | "urgent">("important");
   const [sysBody, setSysBody] = useState("");
   const [newAdminId, setNewAdminId] = useState("");
 
   const isOfficial = isOfficialPlatformId(profile.partyId);
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -91,12 +117,16 @@ export function PartyPlatformAdminConsoleModal({
       setReports(res.reports || []);
       setSystemMessages(res.systemMessages || []);
       setPlatformAdminIds(res.platformAdminPartyIds || [OFFICIAL_PLATFORM_ADMIN_ID]);
+      if (res.serviceSettings) {
+        setServiceSettings(res.serviceSettings);
+      }
+      setWithdrawalRequests(res.withdrawalRequests || []);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not load Platform Admin data");
+      onToastRef.current(err instanceof Error ? err.message : "Could not load Platform Admin data");
     } finally {
       setLoading(false);
     }
-  }, [onToast, sessionToken]);
+  }, [sessionToken]);
 
   useEffect(() => {
     void loadOverview();
@@ -200,6 +230,11 @@ export function PartyPlatformAdminConsoleModal({
                 key: "reports",
                 label: `Reports (${pendingReportsCount})`,
                 icon: Flag,
+              },
+              {
+                key: "wallet",
+                label: `Wallet (${withdrawalRequests.filter((w) => w.status === "PENDING").length})`,
+                icon: Wallet,
               },
               { key: "broadcast", label: "Broadcast", icon: Megaphone },
               ...(isOfficial
@@ -793,6 +828,315 @@ export function PartyPlatformAdminConsoleModal({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: WALLET, VIRTUAL CURRENCY SERVICES & WITHDRAWALS */}
+          {tab === "wallet" && (
+            <div className="space-y-4">
+              {/* Public Service Toggles (All OFF by default; Admin Trial Always Active) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      Live Monetization &amp; Game Service Controls
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      When OFF, services remain paused for public users while Admin trial stays active. Coin prices &amp; payout rates remain TBD.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {(
+                    [
+                      {
+                        key: "walletServiceEnabled",
+                        title: `Wallet & ${PARTY_WALLET_CONFIG.diamondName} Withdrawal`,
+                        desc: "Allow public users to recharge coins & submit diamond withdrawals (Prices & Rates TBD).",
+                      },
+                      {
+                        key: "giftingServiceEnabled",
+                        title: "Full-Screen Live Room Gifting",
+                        desc: "Allow public users to send full-screen animated gifts in live party rooms.",
+                      },
+                      {
+                        key: "gameWalletServiceEnabled",
+                        title: `Wallet Coin Games (3D Slot & Paid Ludo)`,
+                        desc: "Allow public users to play Slot & paid Ludo stakes using Wallet Udan Coins.",
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const enabled = Boolean(serviceSettings[item.key]);
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="text-xs font-extrabold text-slate-900">{item.title}</p>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                                enabled
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {enabled ? <Unlock className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
+                              <span>{enabled ? "Live (Public)" : "Paused · Admin Trial"}</span>
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">{item.desc}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyKey === `svc:${item.key}`}
+                          onClick={() =>
+                            void runAction(`svc:${item.key}`, async () => {
+                              const res = await platformAdminUpdateServices(
+                                { [item.key]: !enabled },
+                                sessionToken
+                              );
+                              setServiceSettings(res.serviceSettings);
+                              return res.message;
+                            })
+                          }
+                          className={`h-9 shrink-0 rounded-xl px-3.5 text-xs font-extrabold text-white transition-colors disabled:opacity-50 ${
+                            enabled
+                              ? "bg-rose-600 hover:bg-rose-700"
+                              : "bg-emerald-600 hover:bg-emerald-700"
+                          }`}
+                        >
+                          {enabled ? "Turn OFF" : "Turn ON"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Economy Split, Agent Commission Tiers & Mon/Wed Schedule */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  Revenue Split, Agent Commission &amp; Withdrawal Schedule
+                </h4>
+                <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-2.5">
+                    <p className="text-[10px] font-extrabold text-rose-700 uppercase">Host Gift Share</p>
+                    <p className="text-xs font-extrabold text-slate-900">
+                      75% in {PARTY_WALLET_CONFIG.diamondName}
+                    </p>
+                    <p className="text-[10px] text-slate-600">
+                      Self-gifts &amp; stage gifts credit 75% Diamonds; remaining 25% goes to Agent + Platform Profit.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5">
+                    <p className="text-[10px] font-extrabold text-amber-800 uppercase">Host Withdrawals (IST)</p>
+                    <p className="text-xs font-extrabold text-slate-900">
+                      {PARTY_WALLET_CONFIG.withdrawalScheduleDays}
+                    </p>
+                    <p className="text-[10px] text-slate-600">
+                      Coin pack prices &amp; Diamond payout rate stay TBD until next update.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:col-span-2">
+                    <p className="text-[10px] font-extrabold text-slate-600 uppercase">
+                      Agent Program Tiers (Paused · Ready for Future Rollout)
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-slate-700">
+                      Lv.1: 4% · Lv.2: 6% · Lv.3: 8% · Lv.4: 10% credited to connected agent; remaining balance booked as Platform Profit.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Admin Coins & Diamonds Balance Adjustment */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  Credit / Adjust User {PARTY_WALLET_CONFIG.coinName} &amp; {PARTY_WALLET_CONFIG.diamondName}
+                </h4>
+                <div className="grid gap-2.5 sm:grid-cols-4">
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Target Party ID</span>
+                    <input
+                      type="text"
+                      value={walletTargetId}
+                      onChange={(e) => setWalletTargetId(e.target.value)}
+                      placeholder="TP-501001"
+                      className="font-mono-tabular mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-amber-700 uppercase">Coins (+/-)</span>
+                    <input
+                      type="number"
+                      value={walletCoinsDelta}
+                      onChange={(e) => setWalletCoinsDelta(e.target.value)}
+                      className="font-mono-tabular mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-rose-700 uppercase">Diamonds (+/-)</span>
+                    <input
+                      type="number"
+                      value={walletDiamondsDelta}
+                      onChange={(e) => setWalletDiamondsDelta(e.target.value)}
+                      className="font-mono-tabular mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Note</span>
+                    <input
+                      type="text"
+                      value={walletAdjustNote}
+                      onChange={(e) => setWalletAdjustNote(e.target.value)}
+                      placeholder="Trial top-up / payout"
+                      className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-500">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-amber-800">
+                      <Coins className="h-3.5 w-3.5 text-amber-500" />
+                      Your Coins: {Math.round(profile.walletCoins || 0).toLocaleString("en-IN")}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-1 text-rose-800">
+                      <Gem className="h-3.5 w-3.5 text-rose-500" />
+                      Your Diamonds: {Math.round(profile.withdrawalDiamonds || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyKey === "wallet:adjust" || !walletTargetId.trim()}
+                    onClick={() =>
+                      void runAction("wallet:adjust", async () => {
+                        const res = await platformAdminAdjustWallet(
+                          {
+                            partyId: normalizePartyIdInput(walletTargetId),
+                            coinsDelta: Math.round(Number(walletCoinsDelta || 0)) || 0,
+                            diamondsDelta: Math.round(Number(walletDiamondsDelta || 0)) || 0,
+                            note: walletAdjustNote.trim() || undefined,
+                          },
+                          sessionToken
+                        );
+                        return res.message;
+                      })
+                    }
+                    className="h-10 rounded-xl bg-slate-900 px-4 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Apply Wallet Adjustment
+                  </button>
+                </div>
+              </div>
+
+              {/* Withdrawal Requests Queue */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  {PARTY_WALLET_CONFIG.diamondName} Withdrawal Requests ({withdrawalRequests.length})
+                </h4>
+                {withdrawalRequests.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    No withdrawal requests submitted yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {withdrawalRequests.map((req) => (
+                      <div
+                        key={req.requestId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-extrabold text-slate-900">
+                              {req.userName} ({req.partyId})
+                            </span>
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                                req.status === "PAID"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : req.status === "APPROVED"
+                                    ? "bg-sky-100 text-sky-800"
+                                    : req.status === "REJECTED"
+                                      ? "bg-rose-100 text-rose-800"
+                                      : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {req.status}
+                            </span>
+                          </div>
+                          <p className="font-mono-tabular mt-0.5 text-xs font-extrabold text-[#E11D48]">
+                            {req.diamonds.toLocaleString("en-IN")} {PARTY_WALLET_CONFIG.diamondShortName} · {req.rateLabel}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {req.payoutMethod}: {req.payoutAccount}
+                          </p>
+                        </div>
+
+                        {req.status === "PENDING" || req.status === "APPROVED" ? (
+                          <div className="flex items-center gap-1.5">
+                            {req.status === "PENDING" && (
+                              <button
+                                type="button"
+                                disabled={busyKey === `wd:${req.requestId}`}
+                                onClick={() =>
+                                  void runAction(`wd:${req.requestId}`, async () => {
+                                    const res = await platformAdminActOnWithdrawal(
+                                      { requestId: req.requestId, status: "APPROVED" },
+                                      sessionToken
+                                    );
+                                    return res.message;
+                                  })
+                                }
+                                className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
+                              >
+                                Approve
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busyKey === `wd:${req.requestId}`}
+                              onClick={() =>
+                                void runAction(`wd:${req.requestId}`, async () => {
+                                  const res = await platformAdminActOnWithdrawal(
+                                    { requestId: req.requestId, status: "PAID" },
+                                    sessionToken
+                                  );
+                                  return res.message;
+                                })
+                              }
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                            >
+                              Mark Paid
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyKey === `wd:${req.requestId}`}
+                              onClick={() =>
+                                void runAction(`wd:${req.requestId}`, async () => {
+                                  const res = await platformAdminActOnWithdrawal(
+                                    {
+                                      requestId: req.requestId,
+                                      status: "REJECTED",
+                                      adminNote: "Returned to wallet",
+                                    },
+                                    sessionToken
+                                  );
+                                  return res.message;
+                                })
+                              }
+                              className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
