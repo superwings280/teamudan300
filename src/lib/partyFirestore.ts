@@ -11,7 +11,15 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import type { PartyDirectMessage, PartyPublicUserCard, PartyUserProfile } from "../types/party";
+import type {
+  PartyDirectMessage,
+  PartyGiftSendEvent,
+  PartyPublicUserCard,
+  PartyRechargeOrder,
+  PartyRoomSummary,
+  PartyUserProfile,
+  PartyWithdrawalRequest,
+} from "../types/party";
 import { calculateAgeFromDob, calculatePartyLevel } from "./partyEngine";
 import {
   OperationType,
@@ -773,5 +781,396 @@ export async function clearFirestoreDmConversation(conversationId: string): Prom
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, "party_dms");
+  }
+}
+
+/**
+ * Mirrors the signed-in user's wallet coins, diamonds, and recent ledger entries to `party_wallets/{uid}`.
+ */
+export async function syncPartyWalletToFirestore(
+  profile: PartyUserProfile
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const uid = authUser.uid;
+  const partyId = clampStr(profile.partyId, 24);
+  if (!VALID_ID_RE.test(partyId) || partyId.length < 3) return;
+
+  const walletCoins = Math.max(0, Math.min(1000000000, Math.round(Number(profile.walletCoins || 0))));
+  const withdrawalDiamonds = Math.max(
+    0,
+    Math.min(1000000000, Math.round(Number(profile.withdrawalDiamonds || 0)))
+  );
+  const recentTransactions = Array.isArray(profile.walletTransactions)
+    ? profile.walletTransactions.slice(0, 40).map((tx) => ({
+        id: clampStr(tx.id, 64),
+        type: clampStr(tx.type, 32),
+        currency: tx.currency === "diamonds" ? "diamonds" : "coins",
+        amount: Math.round(Number(tx.amount || 0)),
+        balanceAfter: Math.max(0, Math.round(Number(tx.balanceAfter || 0))),
+        note: clampStr(tx.note, 140),
+        createdAtIso: clampStr(tx.createdAtIso, 40),
+      }))
+    : [];
+
+  const walletPath = `party_wallets/${uid}`;
+  const walletRef = doc(firestoreDb, "party_wallets", uid);
+  try {
+    const snap = await getDoc(walletRef);
+    if (!snap.exists()) {
+      await setDoc(walletRef, {
+        uid,
+        partyId,
+        walletCoins,
+        withdrawalDiamonds,
+        recentTransactions,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    const cur = snap.data() || {};
+    const curCoins = Number(cur.walletCoins || 0);
+    const curDiamonds = Number(cur.withdrawalDiamonds || 0);
+    const curTxCount = Array.isArray(cur.recentTransactions) ? cur.recentTransactions.length : 0;
+    const curLatestTxId =
+      curTxCount > 0 ? clampStr((cur.recentTransactions[0] as { id?: string })?.id, 64) : "";
+    const nextLatestTxId = recentTransactions[0]?.id || "";
+    if (
+      curCoins === walletCoins &&
+      curDiamonds === withdrawalDiamonds &&
+      curTxCount === recentTransactions.length &&
+      curLatestTxId === nextLatestTxId
+    ) {
+      return;
+    }
+    await updateDoc(walletRef, {
+      walletCoins,
+      withdrawalDiamonds,
+      recentTransactions,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, walletPath);
+  }
+}
+
+/**
+ * Persists a newly submitted UTR Coin Recharge Order to `party_recharge_orders/{orderId}`.
+ */
+export async function syncRechargeOrderToFirestore(
+  order: PartyRechargeOrder
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const orderId = clampStr(order.orderId, 64);
+  const partyId = clampStr(order.partyId, 24);
+  if (!VALID_ID_RE.test(orderId) || !VALID_ID_RE.test(partyId)) return;
+
+  const orderPath = `party_recharge_orders/${orderId}`;
+  const orderRef = doc(firestoreDb, "party_recharge_orders", orderId);
+  try {
+    const snap = await getDoc(orderRef);
+    if (!snap.exists()) {
+      await setDoc(orderRef, {
+        orderId,
+        uid: authUser.uid,
+        partyId,
+        userName: clampStr(order.userName, 42, partyId),
+        packId: clampStr(order.packId, 48, "pack-starter-1k"),
+        coins: Math.max(100, Math.min(5000000, Math.round(Number(order.coins || 1000)))),
+        amountInr: Math.max(0, Math.min(1000000, Math.round(Number(order.amountInr || 0)))),
+        utrRef: clampStr(order.utrRef, 80, "UTR-PENDING"),
+        paymentNote: clampStr(order.paymentNote, 160),
+        status: "PENDING",
+        adminNote: "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, orderPath);
+  }
+}
+
+/**
+ * Admin-only update for a recharge order status (`APPROVED` | `REJECTED`) in Firestore.
+ */
+export async function updateRechargeOrderInFirestore(
+  order: PartyRechargeOrder
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const orderId = clampStr(order.orderId, 64);
+  if (!VALID_ID_RE.test(orderId)) return;
+  if (order.status !== "APPROVED" && order.status !== "REJECTED") return;
+
+  const orderPath = `party_recharge_orders/${orderId}`;
+  const orderRef = doc(firestoreDb, "party_recharge_orders", orderId);
+  try {
+    const snap = await getDoc(orderRef);
+    if (!snap.exists()) return;
+    await updateDoc(orderRef, {
+      status: order.status,
+      adminNote: clampStr(order.adminNote, 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, orderPath);
+  }
+}
+
+/**
+ * Persists a Host Diamond Withdrawal request to `party_withdrawals/{requestId}`.
+ */
+export async function syncWithdrawalToFirestore(
+  reqItem: PartyWithdrawalRequest
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const requestId = clampStr(reqItem.requestId, 64);
+  const partyId = clampStr(reqItem.partyId, 24);
+  if (!VALID_ID_RE.test(requestId) || !VALID_ID_RE.test(partyId)) return;
+
+  const wdPath = `party_withdrawals/${requestId}`;
+  const wdRef = doc(firestoreDb, "party_withdrawals", requestId);
+  try {
+    const snap = await getDoc(wdRef);
+    if (!snap.exists()) {
+      await setDoc(wdRef, {
+        requestId,
+        uid: authUser.uid,
+        partyId,
+        userName: clampStr(reqItem.userName, 42, partyId),
+        diamonds: Math.max(1000, Math.min(50000000, Math.round(Number(reqItem.diamonds || 1000)))),
+        rateLabel: clampStr(reqItem.rateLabel, 80, "Standard Rate"),
+        payoutMethod: clampStr(reqItem.payoutMethod, 48, "UPI"),
+        payoutAccount: clampStr(reqItem.payoutAccount, 140, "N/A"),
+        status: "PENDING",
+        adminNote: "",
+        payoutRef: "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, wdPath);
+  }
+}
+
+/**
+ * Admin-only update for a Host Withdrawal request (`APPROVED` | `PAID` | `REJECTED`) in Firestore.
+ */
+export async function updateWithdrawalInFirestore(
+  reqItem: PartyWithdrawalRequest
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const requestId = clampStr(reqItem.requestId, 64);
+  if (!VALID_ID_RE.test(requestId)) return;
+  if (
+    reqItem.status !== "APPROVED" &&
+    reqItem.status !== "PAID" &&
+    reqItem.status !== "REJECTED"
+  ) {
+    return;
+  }
+
+  const wdPath = `party_withdrawals/${requestId}`;
+  const wdRef = doc(firestoreDb, "party_withdrawals", requestId);
+  try {
+    const snap = await getDoc(wdRef);
+    if (!snap.exists()) return;
+    await updateDoc(wdRef, {
+      status: reqItem.status,
+      adminNote: clampStr(reqItem.adminNote, 160),
+      payoutRef: clampStr(reqItem.payoutRef || "", 80),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, wdPath);
+  }
+}
+
+const roomSyncQueues = new Map<string, Promise<void>>();
+const lastSyncedRoomHashMap = new Map<string, string>();
+
+function clampNonNegInt(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.round(n);
+}
+
+function isFirestorePermissionDenied(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: unknown }).code;
+  const msg = (err as { message?: unknown }).message;
+  return (
+    code === "permission-denied" ||
+    (typeof msg === "string" && msg.toLowerCase().includes("missing or insufficient permissions"))
+  );
+}
+
+/**
+ * Syncs a live party room owned by the current verified host to `party_rooms/{roomId}`.
+ * Serializes writes per `roomId` so `createRoom` + immediate WS `room_joined` never race two `setDoc` calls.
+ */
+export async function syncRoomDocToFirestore(
+  room: PartyRoomSummary
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const roomId = clampStr(room.roomId, 32);
+  const hostPartyId = clampStr(room.hostPartyId, 24);
+  if (!VALID_ID_RE.test(roomId) || !VALID_ID_RE.test(hostPartyId)) return;
+
+  const validSeatCount =
+    room.seatCount === 6 || room.seatCount === 12 || room.seatCount === 16 ? room.seatCount : 9;
+  const safeTags = Array.isArray(room.tags)
+    ? room.tags
+        .map((t) => clampStr(t, 24))
+        .filter(Boolean)
+        .slice(0, 5)
+    : [];
+
+  const mutableFields = {
+    hostPartyId,
+    hostName: clampStr(room.hostName, 42, hostPartyId),
+    title: clampStr(room.title, 48, roomId),
+    notice: clampStr(room.notice, 160),
+    theme: clampStr(room.theme, 32, "vanijya-crown"),
+    roomMap: clampStr(room.roomMap, 32, "square-grid"),
+    seatCount: validSeatCount,
+    isLocked: Boolean(room.isLocked),
+    tags: safeTags,
+    viewerCount: clampNonNegInt(room.viewerCount),
+    seatedCount: clampNonNegInt(room.seatedCount),
+    roomContributionCoins: clampNonNegInt(room.roomContributionCoins),
+    isActive: Boolean(room.isActive),
+  };
+
+  const payloadHash = JSON.stringify({ uid: authUser.uid, ...mutableFields });
+  if (lastSyncedRoomHashMap.get(roomId) === payloadHash) {
+    return;
+  }
+
+  const prevTask = roomSyncQueues.get(roomId) || Promise.resolve();
+  const nextTask = prevTask
+    .catch(() => {})
+    .then(async () => {
+      if (lastSyncedRoomHashMap.get(roomId) === payloadHash) {
+        return;
+      }
+
+      const roomPath = `party_rooms/${roomId}`;
+      const roomRef = doc(firestoreDb, "party_rooms", roomId);
+
+      const writeExistingRoom = async (existingData: Record<string, unknown>) => {
+        if (existingData.hostUid !== authUser.uid) {
+          // Room doc belongs to a different verified host UID; skip write silently
+          return;
+        }
+        const safeRoomId = clampStr(existingData.roomId, 32, roomId);
+        const existingCreatedAt = existingData.createdAt;
+        if (existingCreatedAt && typeof existingCreatedAt === "object") {
+          // Full whitelisted setDoc preserves immutable roomId/hostUid/createdAt while stripping any stale legacy extra keys
+          await setDoc(roomRef, {
+            roomId: safeRoomId,
+            hostUid: existingData.hostUid,
+            ...mutableFields,
+            createdAt: existingCreatedAt,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(roomRef, {
+            ...mutableFields,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        lastSyncedRoomHashMap.set(roomId, payloadHash);
+      };
+
+      try {
+        const snap = await getDoc(roomRef);
+        if (!snap.exists()) {
+          try {
+            await setDoc(roomRef, {
+              roomId,
+              hostUid: authUser.uid,
+              ...mutableFields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            lastSyncedRoomHashMap.set(roomId, payloadHash);
+            return;
+          } catch (createErr) {
+            // Handle cross-tab or immediate WS race where another write created the doc between getDoc and setDoc
+            if (isFirestorePermissionDenied(createErr)) {
+              const retrySnap = await getDoc(roomRef);
+              if (retrySnap.exists()) {
+                await writeExistingRoom((retrySnap.data() || {}) as Record<string, unknown>);
+                return;
+              }
+            }
+            throw createErr;
+          }
+        }
+
+        await writeExistingRoom((snap.data() || {}) as Record<string, unknown>);
+      } catch (err) {
+        // Avoid spamming an uncaught crash if the room doc is locked to a different legacy owner/schema; log cleanly via handleFirestoreError
+        handleFirestoreError(err, OperationType.WRITE, roomPath);
+      }
+    });
+
+  roomSyncQueues.set(roomId, nextTask);
+  try {
+    await nextTask;
+  } finally {
+    if (roomSyncQueues.get(roomId) === nextTask) {
+      roomSyncQueues.delete(roomId);
+    }
+  }
+}
+
+/**
+ * Logs an immutable gift receipt to `party_gifts/{eventId}` when sent by the verified sender.
+ */
+export async function logGiftEventToFirestore(
+  event: PartyGiftSendEvent
+): Promise<void> {
+  const authUser = await getReadyVerifiedAuthUser();
+  if (!authUser) return;
+  const eventId = clampStr(event.eventId, 64);
+  const roomId = clampStr(event.roomId, 32);
+  const senderPartyId = clampStr(event.senderPartyId, 24);
+  const recipientPartyId = clampStr(event.recipientPartyId, 24);
+  if (
+    !VALID_ID_RE.test(eventId) ||
+    !VALID_ID_RE.test(roomId) ||
+    !VALID_ID_RE.test(senderPartyId) ||
+    !VALID_ID_RE.test(recipientPartyId)
+  ) {
+    return;
+  }
+
+  const giftPath = `party_gifts/${eventId}`;
+  try {
+    await setDoc(doc(firestoreDb, "party_gifts", eventId), {
+      eventId,
+      roomId,
+      senderUid: authUser.uid,
+      senderPartyId,
+      senderName: clampStr(event.senderName, 42, senderPartyId),
+      recipientPartyId,
+      recipientName: clampStr(event.recipientName, 64, recipientPartyId),
+      giftId: clampStr(event.giftId, 48, "gift"),
+      giftName: clampStr(event.giftName, 48, "Gift"),
+      quantity: Math.max(1, Math.min(66, Math.round(Number(event.quantity || 1)))),
+      totalCoins: Math.max(1, Math.round(Number(event.totalCoins || 1))),
+      diamondsCredited: Math.max(0, Math.round(Number(event.diamondsCredited || 0))),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, giftPath);
   }
 }

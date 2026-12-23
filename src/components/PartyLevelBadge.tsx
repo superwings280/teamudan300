@@ -331,7 +331,7 @@ export function PartyLevelBadge({
 interface PartyAvatarProps {
   dp: string;
   name: string;
-  size?: "xs" | "sm" | "md" | "lg" | "xl" | "seat-sm" | "seat-md" | "seat-lg";
+  size?: "xs" | "sm" | "md" | "lg" | "xl" | "2xl" | "seat-sm" | "seat-md" | "seat-lg";
   level?: number;
   showFrame?: boolean;
   frameId?: PartyProfileFrameId;
@@ -369,7 +369,9 @@ export function PartyAvatar({
                 ? "h-12 w-12 text-sm"
                 : size === "lg"
                   ? "h-16 w-16 text-lg"
-                  : "h-20 w-20 text-xl";
+                  : size === "xl"
+                    ? "h-20 w-20 text-xl"
+                    : "h-24 w-24 text-2xl";
 
   const isUrlOrData =
     !imgError &&
@@ -396,7 +398,7 @@ export function PartyAvatar({
             referrerPolicy="no-referrer"
             decoding="async"
             onError={() => setImgError(true)}
-            className="h-full w-full object-cover"
+            className="h-full w-full object-cover object-center"
           />
         </div>
       );
@@ -413,7 +415,7 @@ export function PartyAvatar({
             size={
               size === "xs" || size === "sm" || size === "seat-sm"
                 ? "sm"
-                : size === "xl" || size === "lg" || size === "seat-lg"
+                : size === "2xl" || size === "xl" || size === "lg" || size === "seat-lg"
                   ? "lg"
                   : "md"
             }
@@ -455,7 +457,9 @@ export function PartyAvatar({
                 ? "p-[4.5px] sm:p-[5.5px]"
                 : size === "lg"
                   ? "p-[6px]"
-                  : "p-[7px]";
+                  : size === "xl"
+                    ? "p-[7px]"
+                    : "p-[8px]";
 
   const rimPadClass =
     size === "seat-sm"

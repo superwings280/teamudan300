@@ -6,6 +6,15 @@ import type {
   PartyWithdrawalScheduleStatus,
 } from "../types/party";
 
+export const PARTY_ROOM_TAG_OPTIONS = [
+  "Music",
+  "Chill",
+  "PK Battle",
+  "Talent",
+  "Games",
+  "Agency",
+] as const;
+
 export const PARTY_WALLET_CONFIG = {
   coinName: "Udan Coins",
   coinShortName: "Coins",
@@ -14,7 +23,7 @@ export const PARTY_WALLET_CONFIG = {
   diamondRatioPerCoin: 0.75, // 75% to Host/Recipient
   hostDiamondSharePct: 0.75,
   platformBaseProfitPct: 0.25, // 25% platform share (split with Agent when Agent Program launches)
-  agentProgramEnabled: false,
+  agentProgramEnabled: true,
   defaultCoinInrPer1000: 100, // Rs 100 per 1,000 Udan Coins
   defaultDiamondInrPer1000: 75, // Rs 75 per 1,000 Royal Diamonds
   agentLevelCommissionRates: {
@@ -24,16 +33,22 @@ export const PARTY_WALLET_CONFIG = {
     4: 0.1, // Agent Lv.4 -> 10%
   } as Record<number, number>,
   minWithdrawalDiamonds: 1000,
+  hostDiamondToCoinPct: 0.8, // Host: 1,000 Royal Diamonds -> 800 Udan Coins (80%)
+  agentDiamondToCoinPct: 0.9, // Authorized Agent: 1,000 Royal Diamonds -> 900 Udan Coins (90%)
+  minDiamondConvert: 100,
+  minAgentCoinSell: 100,
   withdrawalScheduleDays: "Every Monday & Wednesday (IST)",
   trialSeedCoinsForAdmin: 500000,
+  rechargeWhatsappNumber: "19295909344",
+  rechargeWhatsappDisplay: "+1 9295909344",
   priceNotice:
-    "1,000 Udan Coins = ₹100 · 1,000 Royal Diamonds = ₹75 (Admin editable). Host earns 75% Royal Diamonds on gifts.",
+    "1,000 Udan Coins = ₹100 · 1,000 Royal Diamonds = ₹75 · Recharge via WhatsApp (+1 9295909344) · Host earns 75% Royal Diamonds.",
 } as const;
 
 export const DEFAULT_PARTY_SERVICE_SETTINGS: PartyServiceSettings = {
-  walletServiceEnabled: false,
-  giftingServiceEnabled: false,
-  gameWalletServiceEnabled: false,
+  walletServiceEnabled: true,
+  giftingServiceEnabled: true,
+  gameWalletServiceEnabled: true,
 };
 
 export const DEFAULT_PARTY_CURRENCY_CONFIG: PartyCurrencyConfig = {
@@ -46,6 +61,48 @@ export function getAgentCommissionPctForLevel(agentLevel?: number): number {
   const lv = Math.max(0, Math.min(4, Math.round(Number(agentLevel || 0))));
   if (lv <= 0) return 0;
   return PARTY_WALLET_CONFIG.agentLevelCommissionRates[lv] || 0.04;
+}
+
+export function generateAgentCodeFromPartyId(partyId: string): string {
+  const digits = String(partyId || "")
+    .toUpperCase()
+    .replace(/[^0-9]/g, "");
+  return digits ? `AG-${digits}` : `AG-${String(partyId || "").toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+}
+
+export function normalizeAgentCodeOrIdInput(raw: string): string {
+  const cleaned = String(raw || "").trim().toUpperCase();
+  if (!cleaned) return "";
+  if (cleaned.startsWith("AG-")) return cleaned;
+  if (/^AG\d+$/.test(cleaned)) return `AG-${cleaned.slice(2)}`;
+  if (cleaned.startsWith("TP-")) return cleaned;
+  if (/^\d{4,}$/.test(cleaned)) return cleaned;
+  return cleaned;
+}
+
+export function computeDiamondToCoinConversion(
+  diamonds: number,
+  isAgent: boolean
+): {
+  diamonds: number;
+  coinsOut: number;
+  ratePct: number;
+  rateLabel: string;
+} {
+  const cleanDiamonds = Math.max(0, Math.floor(Number(diamonds || 0)));
+  const ratePct = isAgent
+    ? PARTY_WALLET_CONFIG.agentDiamondToCoinPct
+    : PARTY_WALLET_CONFIG.hostDiamondToCoinPct;
+  const coinsOut = Math.floor(cleanDiamonds * ratePct);
+  const rateLabel = isAgent
+    ? "Agent Rate (90% · 1,000 Dia → 900 Coins)"
+    : "Host Rate (80% · 1,000 Dia → 800 Coins)";
+  return {
+    diamonds: cleanDiamonds,
+    coinsOut,
+    ratePct,
+    rateLabel,
+  };
 }
 
 export function formatDiamondsInrValue(
@@ -201,6 +258,39 @@ export function buildDynamicRechargePacks(
 
 export const PARTY_RECHARGE_PACKS: readonly PartyRechargePackTemplate[] =
   buildDynamicRechargePacks(PARTY_WALLET_CONFIG.defaultCoinInrPer1000);
+
+export function buildWhatsappRechargeUrl(params: {
+  userName: string;
+  partyId: string;
+  email?: string;
+  currentCoins?: number;
+  pack?: PartyRechargePackTemplate | null;
+}): string {
+  const cleanName = String(params.userName || "Creator").trim() || "Creator";
+  const cleanId = String(params.partyId || "").trim();
+  const cleanEmail = String(params.email || "").trim() || "Google Sign-In";
+  const currentCoins = Math.max(0, Math.round(Number(params.currentCoins || 0)));
+  const lines = [
+    "Hello TEAM PARTY Official Desk,",
+    "I want to recharge Udan Coins in my wallet:",
+    `• Name: ${cleanName}`,
+    `• Team Party ID: ${cleanId}`,
+    `• Gmail / Email: ${cleanEmail}`,
+    `• Current Wallet Balance: ${currentCoins.toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.coinName}`,
+  ];
+  if (params.pack) {
+    lines.push(
+      `• Selected Pack: ${params.pack.title} (${params.pack.coins.toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.coinName})`,
+      `• Pack Amount: ${params.pack.priceLabel}`
+    );
+  } else {
+    lines.push("• Request: Custom Udan Coins Top-Up");
+  }
+  lines.push("Please confirm payment details so coins can be credited to my ID.");
+  return `https://wa.me/${PARTY_WALLET_CONFIG.rechargeWhatsappNumber}?text=${encodeURIComponent(
+    lines.join("\n")
+  )}`;
+}
 
 export const PARTY_GIFT_CATALOG: readonly PartyGiftCatalogItem[] = [
   {

@@ -156,6 +156,7 @@ export function usePartyVoice({
   const [micActive, setMicActive] = useState(false);
   const [isMicSpeakingLocal, setIsMicSpeakingLocal] = useState(false);
   const [localVoiceBands, setLocalVoiceBands] = useState<number[]>([0.2, 0.2, 0.2, 0.2, 0.2]);
+  const [localMicGain, setLocalMicGain] = useState<number>(0);
   const [micError, setMicError] = useState("");
   const [micPermission, setMicPermission] = useState<MicPermissionStatus>(() =>
     readSavedMicGranted() ? "granted" : "prompt"
@@ -445,6 +446,7 @@ export function usePartyVoice({
       sendSignalRef.current({ type: "seat_speaking", speaking: false });
     }
     setIsMicSpeakingLocal(false);
+    setLocalMicGain(0);
     setMicActive(false);
   }, []);
 
@@ -479,6 +481,7 @@ export function usePartyVoice({
       sendSignalRef.current({ type: "seat_speaking", speaking: false });
     }
     setIsMicSpeakingLocal(false);
+    setLocalMicGain(0);
     setMicActive(false);
   }, []);
 
@@ -591,6 +594,11 @@ export function usePartyVoice({
             hangoverUntilMs = now + 420;
           }
           const speakingNow = speechDetected || now < hangoverUntilMs;
+          const computedGain = Math.max(
+            0,
+            Math.min(100, Math.round(((voiceAvg * 0.65 + peakBin * 0.35) / 145) * 100))
+          );
+          setLocalMicGain((prev) => (Math.abs(prev - computedGain) >= 4 || (computedGain === 0 && prev !== 0) ? computedGain : prev));
 
           if (speakingNow) {
             const bandRanges: Array<[number, number]> = [
@@ -1662,6 +1670,7 @@ export function usePartyVoice({
     micActive,
     isMicSpeakingLocal,
     localVoiceBands,
+    localMicGain,
     micError,
     micPermission,
     speakerMutedAll,

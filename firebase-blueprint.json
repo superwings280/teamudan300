@@ -411,6 +411,394 @@
         "read",
         "createdAt"
       ]
+    },
+    "PartyWalletLedger": {
+      "title": "PartyWalletLedger",
+      "description": "Private owner-isolated wallet balance and recent transactions snapshot per verified Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "walletCoins": {
+          "type": "number"
+        },
+        "withdrawalDiamonds": {
+          "type": "number"
+        },
+        "recentTransactions": {
+          "type": "array",
+          "description": "Bounded recent wallet transaction records (max 40)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "partyId",
+        "walletCoins",
+        "withdrawalDiamonds",
+        "recentTransactions",
+        "updatedAt"
+      ]
+    },
+    "PartyRechargeOrder": {
+      "title": "PartyRechargeOrder",
+      "description": "User-submitted coin recharge order & UTR/payment reference after WhatsApp desk contact, approved or rejected by Admin.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "packId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "coins": {
+          "type": "number"
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "utrRef": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80
+        },
+        "paymentNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "uid",
+        "partyId",
+        "userName",
+        "packId",
+        "coins",
+        "amountInr",
+        "utrRef",
+        "paymentNote",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartyWithdrawalDoc": {
+      "title": "PartyWithdrawalDoc",
+      "description": "Monday & Wednesday Host Royal Diamond withdrawal request with UPI/Bank details isolated to owner UID and Admins.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "diamonds": {
+          "type": "number"
+        },
+        "rateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "payoutMethod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "payoutAccount": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "PAID", "REJECTED"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "payoutRef": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestId",
+        "uid",
+        "partyId",
+        "userName",
+        "diamonds",
+        "rateLabel",
+        "payoutMethod",
+        "payoutAccount",
+        "status",
+        "adminNote",
+        "payoutRef",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartyRoomDoc": {
+      "title": "PartyRoomDoc",
+      "description": "PII-free live party room metadata, tags, and occupancy snapshot.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "notice": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "theme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "roomMap": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "seatCount": {
+          "type": "number"
+        },
+        "isLocked": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 5 host room discovery tags."
+        },
+        "viewerCount": {
+          "type": "number"
+        },
+        "seatedCount": {
+          "type": "number"
+        },
+        "roomContributionCoins": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "hostUid",
+        "hostPartyId",
+        "hostName",
+        "title",
+        "notice",
+        "theme",
+        "roomMap",
+        "seatCount",
+        "isLocked",
+        "tags",
+        "viewerCount",
+        "seatedCount",
+        "roomContributionCoins",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartyGiftLog": {
+      "title": "PartyGiftLog",
+      "description": "Append-only live room gift ledger record.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 42
+        },
+        "recipientPartyId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "giftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "giftName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "totalCoins": {
+          "type": "number"
+        },
+        "diamondsCredited": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "eventId",
+        "roomId",
+        "senderUid",
+        "senderPartyId",
+        "senderName",
+        "recipientPartyId",
+        "recipientName",
+        "giftId",
+        "giftName",
+        "quantity",
+        "totalCoins",
+        "diamondsCredited",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -433,6 +821,26 @@
     "/party_dms/{messageId}": {
       "schema": { "$ref": "#/entities/PartyDirectMessageDoc" },
       "description": "Persistent direct private messages readable and writable only by participants."
+    },
+    "/party_wallets/{userId}": {
+      "schema": { "$ref": "#/entities/PartyWalletLedger" },
+      "description": "Owner-isolated wallet balances and recent ledger transactions."
+    },
+    "/party_recharge_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PartyRechargeOrder" },
+      "description": "UTR coin recharge orders submitted by verified users and approved/rejected by Admins."
+    },
+    "/party_withdrawals/{requestId}": {
+      "schema": { "$ref": "#/entities/PartyWithdrawalDoc" },
+      "description": "Host Diamond withdrawal requests with UPI/Bank details readable only by owner UID or Admins."
+    },
+    "/party_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/PartyRoomDoc" },
+      "description": "PII-free persisted live party room metadata and tags."
+    },
+    "/party_gifts/{eventId}": {
+      "schema": { "$ref": "#/entities/PartyGiftLog" },
+      "description": "Append-only gift transaction log."
     }
   }
 }

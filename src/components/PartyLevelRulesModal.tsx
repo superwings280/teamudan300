@@ -139,13 +139,13 @@ export function PartyLevelRulesModal({
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
               <p className="text-[10px] font-extrabold tracking-wider text-sky-700 uppercase">
-                Host Weekly Record
+                Weekly Top 3 Board
               </p>
               <p className="font-mono-tabular mt-1 text-lg font-black text-slate-900">
-                2-Week Log
+                Mon–Sun IST
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600">
-                Weekly live hours are saved to your account &amp; auto-delete after 2 weeks (no XP).
+                Top 3 gift supporters shine on your profile all week &amp; auto-clear every Monday 12:00 AM IST.
               </p>
             </div>
           </div>

@@ -23,8 +23,10 @@ import {
   getXpThresholdForLevel,
   isOfficialPlatformId,
   isTimeRestrictionActive,
+  normalizeCanonicalEmail,
   normalizePartyIdInput,
   pruneWeeklyLiveRecords,
+  pruneWeeklyTopGifters,
   resolvePlatformAdminIds,
 } from "../src/lib/partyEngine.ts";
 import {
@@ -38,18 +40,23 @@ import {
   DEFAULT_PARTY_SERVICE_SETTINGS,
   PARTY_GIFT_CATALOG,
   PARTY_RECHARGE_PACKS,
+  PARTY_ROOM_TAG_OPTIONS,
   PARTY_WALLET_CONFIG,
   buildDynamicRechargePacks,
+  computeDiamondToCoinConversion,
   computeGiftRevenueSplit,
   formatDiamondsInrValue,
+  generateAgentCodeFromPartyId,
   getAgentCommissionPctForLevel,
   getPartyGiftById,
   getRechargePackById,
   getWithdrawalScheduleStatus,
+  normalizeAgentCodeOrIdInput,
 } from "../src/lib/partyWalletCatalog.ts";
 import type {
   PartyAgencyHostRecord,
   PartyChatMessage,
+  PartyCoinTradeRecord,
   PartyCurrencyConfig,
   PartyDatabaseSlice,
   PartyDirectMessage,
@@ -63,6 +70,8 @@ import type {
   PartyPlatformProfitSummary,
   PartyProfileFrameId,
   PartyPublicUserCard,
+  PartyRechargeOrder,
+  PartyRechargeOrderStatus,
   PartyReportPenaltyType,
   PartyReportRecord,
   PartyRoomContributor,
@@ -81,7 +90,7 @@ import type {
   PartyUserProfile,
   PartyWalletTransaction,
   PartyWalletTxType,
-  PartyWeeklyLiveRecord,
+  PartyWeeklyTopSupporter,
   PartyWithdrawalRequest,
   PartyWithdrawalStatus,
   StoredPartyRoomRecord,
@@ -147,6 +156,7 @@ interface LiveRoomRuntime {
   theme: PartyRoomTheme;
   roomMap: PartyRoomMap;
   seatCount: PartyRoomSeatCount;
+  tags: string[];
   seats: LiveSeatRuntime[];
   viewers: Set<string>;
   roomAdmins: Set<string>;
@@ -219,7 +229,7 @@ function cleanPartyIdentityField(raw: unknown): string {
 }
 
 function normalizePartyEmail(raw: unknown): string {
-  return cleanPartyIdentityField(raw).toLowerCase();
+  return normalizeCanonicalEmail(cleanPartyIdentityField(raw));
 }
 
 async function verifyFirebaseGoogleIdToken(idToken: string): Promise<VerifiedGoogleToken> {
@@ -306,9 +316,12 @@ export function createDefaultPartyData(): PartyDatabaseSlice {
     reports: [],
     platformAdminPartyIds: [OFFICIAL_PLATFORM_ADMIN_ID],
     serviceSettings: { ...DEFAULT_PARTY_SERVICE_SETTINGS },
+    rechargeOrders: [],
     withdrawalRequests: [],
   };
 }
+
+const OFFICIAL_PLATFORM_ADMIN_EMAIL = "kishoranand390@gmail.com";
 
 export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUserProfile {
   const partyData = db.partyData || createDefaultPartyData();
@@ -322,7 +335,7 @@ export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUs
     official = {
       partyId: OFFICIAL_PLATFORM_ADMIN_ID,
       googleUid: "",
-      email: "kishoranand390@gmail.com",
+      email: OFFICIAL_PLATFORM_ADMIN_EMAIL,
       name: "TEAM PARTY Official",
       gender: "other",
       dob: "1996-01-01",
@@ -361,6 +374,7 @@ export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUs
     partyData.users.unshift(official);
   } else {
     official.partyId = OFFICIAL_PLATFORM_ADMIN_ID;
+    official.email = OFFICIAL_PLATFORM_ADMIN_EMAIL;
     official.isOfficialAdmin = true;
     official.isPlatformAdmin = true;
     official.bannedUntilIso = "";
@@ -390,6 +404,9 @@ export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUs
     if (!Array.isArray(official.walletTransactions)) {
       official.walletTransactions = [];
     }
+    if ((official.agentLevel || 0) >= 1 && !official.agentCode) {
+      official.agentCode = generateAgentCodeFromPartyId(official.partyId);
+    }
     const minOfficialXp = getXpThresholdForLevel(51);
     if ((official.xp || 0) < minOfficialXp) {
       official.xp = minOfficialXp;
@@ -405,6 +422,284 @@ export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUs
   }
 
   return official;
+}
+
+function extractTpSequenceNumber(partyId: unknown): number {
+  const m = /^TP-(\d+)$/i.exec(String(partyId || "").trim());
+  if (!m) return 0;
+  const num = Number(m[1]);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function rankPartyCandidate(a: PartyUserProfile, b: PartyUserProfile): number {
+  const aOfficial = isOfficialPlatformId(a.partyId) ? 1 : 0;
+  const bOfficial = isOfficialPlatformId(b.partyId) ? 1 : 0;
+  if (aOfficial !== bOfficial) return bOfficial - aOfficial;
+  const aCompleted = a.profileCompleted ? 1 : 0;
+  const bCompleted = b.profileCompleted ? 1 : 0;
+  if (aCompleted !== bCompleted) return bCompleted - aCompleted;
+  const xpDiff = (Number(b.xp) || 0) - (Number(a.xp) || 0);
+  if (xpDiff !== 0) return xpDiff;
+  const aCreated = Date.parse(a.createdAtIso || "") || Number.MAX_SAFE_INTEGER;
+  const bCreated = Date.parse(b.createdAtIso || "") || Number.MAX_SAFE_INTEGER;
+  if (aCreated !== bCreated) return aCreated - bCreated;
+  const aSeq = extractTpSequenceNumber(a.partyId) || Number.MAX_SAFE_INTEGER;
+  const bSeq = extractTpSequenceNumber(b.partyId) || Number.MAX_SAFE_INTEGER;
+  return aSeq - bSeq;
+}
+
+export function deduplicatePartyUsersByIdentity(
+  db: StoredPortalDatabase,
+  onMergedRemove?: (removedPartyId: string) => void
+): boolean {
+  const partyData = getPartySlice(db);
+  if (!Array.isArray(partyData.users) || partyData.users.length <= 1) return false;
+
+  const unionSet = (a?: string[], b?: string[]): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of [...(a || []), ...(b || [])]) {
+      const id = String(raw || "").trim();
+      if (!id) continue;
+      const low = id.toLowerCase();
+      if (!seen.has(low)) {
+        seen.add(low);
+        out.push(id);
+      }
+    }
+    return out;
+  };
+
+  let changed = false;
+  const removedToSurvivor = new Map<string, string>();
+  const removedIdsLower = new Set<string>();
+
+  const mergeIntoSurvivor = (survivor: PartyUserProfile, dup: PartyUserProfile) => {
+    if (dup.partyId === survivor.partyId) return;
+    removedIdsLower.add(dup.partyId.toLowerCase());
+    removedToSurvivor.set(dup.partyId.toLowerCase(), survivor.partyId);
+
+    if (!cleanPartyIdentityField(survivor.googleUid) && cleanPartyIdentityField(dup.googleUid)) {
+      survivor.googleUid = cleanPartyIdentityField(dup.googleUid);
+    }
+    if (!normalizePartyEmail(survivor.email) && normalizePartyEmail(dup.email)) {
+      survivor.email = normalizePartyEmail(dup.email);
+    }
+    if ((!survivor.dp || survivor.dp.startsWith("avatar:")) && dup.dp && !dup.dp.startsWith("avatar:")) {
+      survivor.dp = dup.dp;
+    }
+    if (!survivor.bio && dup.bio) survivor.bio = dup.bio;
+    if (!survivor.dob && dup.dob) survivor.dob = dup.dob;
+    if (!survivor.country && dup.country) survivor.country = dup.country;
+    if (!survivor.equippedFrameId && dup.equippedFrameId) survivor.equippedFrameId = dup.equippedFrameId;
+    if (!survivor.equippedEntryBadgeId && dup.equippedEntryBadgeId) {
+      survivor.equippedEntryBadgeId = dup.equippedEntryBadgeId;
+    }
+    if (!survivor.equippedChatBubbleId && dup.equippedChatBubbleId) {
+      survivor.equippedChatBubbleId = dup.equippedChatBubbleId;
+    }
+    if ((Number(dup.xp) || 0) > (Number(survivor.xp) || 0)) {
+      survivor.xp = Math.max(0, Math.round(Number(dup.xp) || 0));
+      survivor.level = calculatePartyLevel(survivor.xp).level;
+    }
+    if ((Number(dup.walletCoins) || 0) > 0) {
+      survivor.walletCoins = Math.max(0, Math.round(survivor.walletCoins || 0)) + Math.max(0, Math.round(dup.walletCoins || 0));
+    }
+    if ((Number(dup.withdrawalDiamonds) || 0) > 0) {
+      survivor.withdrawalDiamonds = Math.max(0, Math.round(survivor.withdrawalDiamonds || 0)) + Math.max(0, Math.round(dup.withdrawalDiamonds || 0));
+    }
+    if ((Number(dup.agentEarningsDiamonds) || 0) > 0) {
+      survivor.agentEarningsDiamonds = Math.max(0, Math.round(survivor.agentEarningsDiamonds || 0)) + Math.max(0, Math.round(dup.agentEarningsDiamonds || 0));
+    }
+    if ((dup.agentLevel || 0) > (survivor.agentLevel || 0)) {
+      survivor.agentLevel = dup.agentLevel;
+      survivor.agentCommissionPct = dup.agentCommissionPct || getAgentCommissionPctForLevel(dup.agentLevel);
+      survivor.agentCode = dup.agentCode || generateAgentCodeFromPartyId(survivor.partyId);
+    }
+    if (!survivor.connectedAgentPartyId && dup.connectedAgentPartyId) {
+      survivor.connectedAgentPartyId = dup.connectedAgentPartyId;
+    }
+    survivor.followers = unionSet(survivor.followers, dup.followers).filter(
+      (id) => id.toLowerCase() !== survivor.partyId.toLowerCase()
+    );
+    survivor.following = unionSet(survivor.following, dup.following).filter(
+      (id) => id.toLowerCase() !== survivor.partyId.toLowerCase()
+    );
+    survivor.blacklist = unionSet(survivor.blacklist, dup.blacklist).filter(
+      (id) => id.toLowerCase() !== survivor.partyId.toLowerCase()
+    );
+    if (dup.profileCompleted) survivor.profileCompleted = true;
+    if (dup.privacyAccepted) survivor.privacyAccepted = true;
+    survivor.sheetSynced = false;
+    onMergedRemove?.(dup.partyId);
+    changed = true;
+  };
+
+  // Pass 1: Merge identical non-empty googleUid accounts
+  const byUid = new Map<string, PartyUserProfile[]>();
+  for (const u of partyData.users) {
+    const uid = cleanPartyIdentityField(u.googleUid);
+    if (!uid) continue;
+    const list = byUid.get(uid) || [];
+    list.push(u);
+    byUid.set(uid, list);
+  }
+  for (const list of byUid.values()) {
+    if (list.length <= 1) continue;
+    const sorted = [...list].sort(rankPartyCandidate);
+    const survivor = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      if (!isOfficialPlatformId(sorted[i].partyId)) {
+        mergeIntoSurvivor(survivor, sorted[i]);
+      }
+    }
+  }
+
+  // Pass 2: Merge ANY duplicate accounts sharing the same canonical Gmail/Email (including Admin Gmail)
+  const byEmail = new Map<string, PartyUserProfile[]>();
+  for (const u of partyData.users) {
+    if (removedIdsLower.has(u.partyId.toLowerCase())) continue;
+    const email = normalizePartyEmail(u.email);
+    if (!email || !email.includes("@")) continue;
+    const list = byEmail.get(email) || [];
+    list.push(u);
+    byEmail.set(email, list);
+  }
+  for (const list of byEmail.values()) {
+    if (list.length <= 1) continue;
+    const sorted = [...list].sort(rankPartyCandidate);
+    const survivor = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      const candidate = sorted[i];
+      if (isOfficialPlatformId(candidate.partyId)) continue;
+      mergeIntoSurvivor(survivor, candidate);
+    }
+  }
+
+  if (!changed) return false;
+
+  partyData.users = partyData.users.filter((u) => !removedIdsLower.has(u.partyId.toLowerCase()));
+
+  const remapId = (raw: string): string => removedToSurvivor.get(raw.toLowerCase()) || raw;
+  for (const u of partyData.users) {
+    if (u.connectedAgentPartyId && removedIdsLower.has(u.connectedAgentPartyId.toLowerCase())) {
+      u.connectedAgentPartyId = remapId(u.connectedAgentPartyId);
+      u.sheetSynced = false;
+    }
+    if (Array.isArray(u.followers)) {
+      u.followers = Array.from(
+        new Set(u.followers.map(remapId).filter((id) => id.toLowerCase() !== u.partyId.toLowerCase()))
+      );
+    }
+    if (Array.isArray(u.following)) {
+      u.following = Array.from(
+        new Set(u.following.map(remapId).filter((id) => id.toLowerCase() !== u.partyId.toLowerCase()))
+      );
+    }
+    if (Array.isArray(u.blacklist)) {
+      u.blacklist = Array.from(
+        new Set(u.blacklist.map(remapId).filter((id) => id.toLowerCase() !== u.partyId.toLowerCase()))
+      );
+    }
+  }
+  for (const rm of partyData.rooms || []) {
+    if (removedIdsLower.has(rm.hostPartyId.toLowerCase())) {
+      rm.hostPartyId = remapId(rm.hostPartyId);
+      rm.sheetSynced = false;
+    }
+    if (Array.isArray(rm.roomAdmins) && rm.roomAdmins.length > 0) {
+      rm.roomAdmins = Array.from(new Set(rm.roomAdmins.map(remapId)));
+    }
+  }
+  for (const trade of partyData.coinTrades || []) {
+    if (removedIdsLower.has(trade.agentPartyId.toLowerCase())) {
+      trade.agentPartyId = remapId(trade.agentPartyId);
+    }
+    if (removedIdsLower.has(trade.buyerPartyId.toLowerCase())) {
+      trade.buyerPartyId = remapId(trade.buyerPartyId);
+    }
+  }
+  if (Array.isArray(db.slotData?.profiles)) {
+    db.slotData.profiles = db.slotData.profiles.filter(
+      (p) => !removedIdsLower.has(String(p.poppoId || "").trim().toLowerCase())
+    );
+  }
+  return true;
+}
+
+export function enforceProfessionalLaunchState(db: StoredPortalDatabase): boolean {
+  const partyData = getPartySlice(db);
+  const adminSet = new Set(
+    resolvePlatformAdminIds(partyData.platformAdminPartyIds).map((id) => id.toLowerCase())
+  );
+  let changed = false;
+
+  if (!partyData.walletZeroResetV1) {
+    for (const u of partyData.users) {
+      const isAdmin = isOfficialPlatformId(u.partyId) || adminSet.has(u.partyId.toLowerCase());
+      if (!isAdmin) {
+        if (
+          (u.walletCoins || 0) !== 0 ||
+          (u.withdrawalDiamonds || 0) !== 0 ||
+          (u.agentEarningsDiamonds || 0) !== 0 ||
+          (u.walletTransactions?.length || 0) > 0
+        ) {
+          u.walletCoins = 0;
+          u.withdrawalDiamonds = 0;
+          u.agentEarningsDiamonds = 0;
+          u.walletTransactions = [];
+          u.sheetSynced = false;
+          changed = true;
+        }
+      }
+      if (
+        (u.watchMinutesTotal || 0) !== 0 ||
+        (u.liveMinutesTotal || 0) !== 0 ||
+        (u.weeklyLiveRecords?.length || 0) > 0 ||
+        (u.dailyRoomMinutesCount || 0) !== 0
+      ) {
+        u.watchMinutesTotal = 0;
+        u.liveMinutesTotal = 0;
+        u.weeklyLiveRecords = [];
+        u.dailyRoomMinutesCount = 0;
+        u.sheetSynced = false;
+        changed = true;
+      }
+    }
+    if (Array.isArray(db.slotData?.profiles)) {
+      for (const sp of db.slotData.profiles) {
+        const pidLow = String(sp.poppoId || "").trim().toLowerCase();
+        const isAdmin = isOfficialPlatformId(sp.poppoId) || adminSet.has(pidLow);
+        if (!isAdmin && ((sp.credits || 0) !== 0 || (sp.poppoCoins || 0) !== 0)) {
+          sp.credits = 0;
+          sp.poppoCoins = 0;
+          sp.sheetSynced = false;
+          changed = true;
+        }
+      }
+    }
+    partyData.walletZeroResetV1 = true;
+    changed = true;
+  }
+
+  if (!partyData.servicesLiveLaunchV1) {
+    partyData.serviceSettings = {
+      walletServiceEnabled: true,
+      giftingServiceEnabled: true,
+      gameWalletServiceEnabled: true,
+    };
+    partyData.currencyConfig = {
+      coinInrPer1000:
+        partyData.currencyConfig?.coinInrPer1000 || DEFAULT_PARTY_CURRENCY_CONFIG.coinInrPer1000,
+      diamondInrPer1000:
+        partyData.currencyConfig?.diamondInrPer1000 || DEFAULT_PARTY_CURRENCY_CONFIG.diamondInrPer1000,
+      agentProgramEnabled: true,
+    };
+    partyData.servicesLiveLaunchV1 = true;
+    changed = true;
+  }
+
+  return changed;
 }
 
 export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
@@ -438,13 +733,88 @@ export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
       gameWalletServiceEnabled: Boolean(db.partyData.serviceSettings.gameWalletServiceEnabled),
     };
   }
+  if (!Array.isArray(db.partyData.rechargeOrders)) {
+    db.partyData.rechargeOrders = [];
+  }
   if (!Array.isArray(db.partyData.withdrawalRequests)) {
     db.partyData.withdrawalRequests = [];
+  }
+  if (!Array.isArray(db.partyData.coinTrades)) {
+    db.partyData.coinTrades = [];
   }
   db.partyData.platformAdminPartyIds = resolvePlatformAdminIds(
     db.partyData.platformAdminPartyIds
   );
   return db.partyData;
+}
+
+function pruneExpiredHostAndAgencyRecords(
+  db: StoredPortalDatabase,
+  nowMs = Date.now()
+): boolean {
+  const partyData = getPartySlice(db);
+  const todayKey = getPartyDailyDateKey(nowMs);
+  const weekKey = getWeeklyLiveRecordMeta(nowMs).weekStartDateKey;
+  let changed = false;
+
+  for (const u of partyData.users) {
+    if ((u.agentLevel || 0) >= 1 && !u.agentCode) {
+      u.agentCode = generateAgentCodeFromPartyId(u.partyId);
+      u.sheetSynced = false;
+      changed = true;
+    } else if ((u.agentLevel || 0) <= 0 && u.agentCode) {
+      u.agentCode = "";
+      u.sheetSynced = false;
+      changed = true;
+    }
+
+    if (u.liveMinutesDateKey && u.liveMinutesDateKey !== todayKey) {
+      u.todayLiveMinutes = 0;
+      u.liveMinutesDateKey = todayKey;
+      u.sheetSynced = false;
+      changed = true;
+    }
+    if (u.weeklyLiveWeekKey && u.weeklyLiveWeekKey !== weekKey) {
+      u.weeklyLiveMinutes = 0;
+      u.weeklyLiveWeekKey = weekKey;
+      u.sheetSynced = false;
+      changed = true;
+    }
+    if (u.weeklyHostDiamondsWeekKey && u.weeklyHostDiamondsWeekKey !== weekKey) {
+      u.weeklyHostDiamonds = 0;
+      u.weeklyHostAgentCommissionDiamonds = 0;
+      u.weeklyHostDiamondsWeekKey = weekKey;
+      u.sheetSynced = false;
+      changed = true;
+    }
+    if (
+      u.weeklyTopGiftersWeekKey &&
+      u.weeklyTopGiftersWeekKey !== weekKey &&
+      Array.isArray(u.weeklyTopGifters) &&
+      u.weeklyTopGifters.length > 0
+    ) {
+      u.weeklyTopGifters = [];
+      u.weeklyTopGiftersWeekKey = weekKey;
+      u.sheetSynced = false;
+      changed = true;
+    }
+  }
+
+  // Keep only recent 30 days / max 150 Coin Trade logs so history stays fast and clean
+  const cutoffMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+  const rawTrades = Array.isArray(partyData.coinTrades) ? partyData.coinTrades : [];
+  const filteredTrades = rawTrades
+    .filter((t) => {
+      const ts = Date.parse(t.createdAtIso || "");
+      return Number.isNaN(ts) || ts >= cutoffMs;
+    })
+    .slice(0, 150);
+  if (filteredTrades.length !== rawTrades.length) {
+    partyData.coinTrades = filteredTrades;
+    changed = true;
+  }
+
+  return changed;
 }
 
 function resolveModerationDuration(
@@ -792,6 +1162,29 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return "square-grid";
   }
 
+  function sanitizeRoomTags(rawTags: unknown): string[] {
+    if (!Array.isArray(rawTags)) return [];
+    const canonicalByLower = new Map<string, string>(
+      PARTY_ROOM_TAG_OPTIONS.map((t) => [t.toLowerCase(), t])
+    );
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of rawTags) {
+      const cleaned = String(raw || "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .slice(0, 20);
+      if (!cleaned) continue;
+      const canonical = canonicalByLower.get(cleaned.toLowerCase()) || cleaned;
+      const key = canonical.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(canonical);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
+
   function hydrateRoomIntoRuntime(stored: StoredPartyRoomRecord): void {
     if (!stored.isActive || liveRooms.has(stored.roomId)) return;
     const seatCount = sanitizeSeatCount(stored.seatCount);
@@ -805,6 +1198,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       theme: sanitizeRoomTheme(stored.theme),
       roomMap: sanitizeRoomMap(stored.roomMap),
       seatCount,
+      tags: sanitizeRoomTags(stored.tags),
       seats: createInitialSeats(stored.hostPartyId, stored.seatLocks || [], seatCount),
       viewers: new Set<string>(),
       roomAdmins: new Set<string>(Array.isArray(stored.roomAdmins) ? stored.roomAdmins : []),
@@ -835,10 +1229,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   }
 
-  // Hydrate previously active rooms from persisted JSON on boot & ensure Official TP-501001 exists
+  // Hydrate previously active rooms from persisted JSON on boot & ensure Official TP-501001 + deduplication + launch state
   const bootDb = ensureDatabase();
   const bootParty = getPartySlice(bootDb);
   ensureOfficialPlatformAccount(bootDb);
+  const dedupedOnBoot = deduplicatePartyUsersByIdentity(bootDb, (removedId) => {
+    markPartyUserDeletedTombstone?.(bootDb, removedId);
+  });
+  const prunedOnBoot = pruneExpiredHostAndAgencyRecords(bootDb);
+  const launchedOnBoot = enforceProfessionalLaunchState(bootDb);
+  if (dedupedOnBoot || prunedOnBoot || launchedOnBoot) {
+    saveDatabase(bootDb);
+  }
   for (const stored of bootParty.rooms) {
     hydrateRoomIntoRuntime(stored);
   }
@@ -1206,6 +1608,44 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   }
 
+  function resolvePrunedWeeklyTopGifters(
+    db: StoredPortalDatabase,
+    target: PartyUserProfile,
+    nowMs = Date.now()
+  ): {
+    weekKey: string;
+    topGifters: PartyWeeklyTopSupporter[];
+    didClear: boolean;
+  } {
+    const currentWeekKey = getWeeklyLiveRecordMeta(nowMs).weekStartDateKey;
+    const savedKey = String(target.weeklyTopGiftersWeekKey || "").trim();
+    const rawList = Array.isArray(target.weeklyTopGifters) ? target.weeklyTopGifters : [];
+    if (!savedKey || savedKey !== currentWeekKey) {
+      const hadEntries = rawList.length > 0 || (savedKey !== "" && savedKey !== currentWeekKey);
+      target.weeklyTopGifters = [];
+      target.weeklyTopGiftersWeekKey = currentWeekKey;
+      return { weekKey: currentWeekKey, topGifters: [], didClear: hadEntries };
+    }
+    const partyData = getPartySlice(db);
+    const byId = new Map<string, PartyUserProfile>();
+    for (const u of partyData.users) {
+      byId.set(u.partyId.toLowerCase(), u);
+    }
+    const pruned = pruneWeeklyTopGifters(rawList, savedKey, nowMs).map((entry) => {
+      const sender = byId.get(String(entry.partyId || "").toLowerCase());
+      return {
+        partyId: sender?.partyId || entry.partyId,
+        name: sender?.name || entry.name,
+        dp: sender?.dp || entry.dp || "avatar:champagne-crown",
+        level: sender ? calculatePartyLevel(sender.xp).level : Math.max(1, Number(entry.level || 1)),
+        equippedFrameId: sender?.equippedFrameId ?? entry.equippedFrameId,
+        coins: Math.max(0, Math.round(Number(entry.coins || 0))),
+        giftsCount: Math.max(0, Math.round(Number(entry.giftsCount || 0))),
+      };
+    });
+    return { weekKey: currentWeekKey, topGifters: pruned, didClear: false };
+  }
+
   function enrichProfileForClient(
     db: StoredPortalDatabase,
     user: PartyUserProfile
@@ -1213,23 +1653,54 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const isOfficial = isOfficialPlatformId(user.partyId);
     const isPlatAdmin = isOfficial || isPartyPlatformAdmin(db, user.partyId);
     const wallet = ensureUserWalletFields(user);
-    const prunedRecords = pruneWeeklyLiveRecords(user.weeklyLiveRecords);
-    if ((user.weeklyLiveRecords?.length || 0) !== prunedRecords.length) {
-      user.weeklyLiveRecords = prunedRecords;
+    const topRes = resolvePrunedWeeklyTopGifters(db, user);
+    const todayKey = getPartyDailyDateKey();
+    const weekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+    let mutated = topRes.didClear;
+
+    if (user.liveMinutesDateKey && user.liveMinutesDateKey !== todayKey) {
+      user.todayLiveMinutes = 0;
+      user.liveMinutesDateKey = todayKey;
+      mutated = true;
+    }
+    if (user.weeklyLiveWeekKey && user.weeklyLiveWeekKey !== weekKey) {
+      user.weeklyLiveMinutes = 0;
+      user.weeklyLiveWeekKey = weekKey;
+      mutated = true;
+    }
+    if (user.weeklyHostDiamondsWeekKey && user.weeklyHostDiamondsWeekKey !== weekKey) {
+      user.weeklyHostDiamonds = 0;
+      user.weeklyHostAgentCommissionDiamonds = 0;
+      user.weeklyHostDiamondsWeekKey = weekKey;
+      mutated = true;
+    }
+    if ((user.agentLevel || 0) >= 1 && !user.agentCode) {
+      user.agentCode = generateAgentCodeFromPartyId(user.partyId);
+      mutated = true;
+    }
+    if (mutated) {
       user.sheetSynced = false;
       saveDatabase(db);
-    } else {
-      user.weeklyLiveRecords = prunedRecords;
     }
+
+    user.weeklyLiveRecords = [];
     const levelMeta = calculatePartyLevel(user.xp);
     user.level = levelMeta.level;
     return {
       ...user,
       level: levelMeta.level,
-      weeklyLiveRecords: prunedRecords,
+      weeklyLiveRecords: [],
+      weeklyTopGifters: topRes.topGifters,
+      weeklyTopGiftersWeekKey: topRes.weekKey,
       walletCoins: wallet.walletCoins,
       withdrawalDiamonds: wallet.withdrawalDiamonds,
       walletTransactions: wallet.walletTransactions,
+      agentCode: (user.agentLevel || 0) >= 1 ? user.agentCode || generateAgentCodeFromPartyId(user.partyId) : undefined,
+      todayLiveMinutes: user.liveMinutesDateKey === todayKey ? Math.max(0, Math.round(user.todayLiveMinutes || 0)) : 0,
+      weeklyLiveMinutes: user.weeklyLiveWeekKey === weekKey ? Math.max(0, Math.round(user.weeklyLiveMinutes || 0)) : 0,
+      weeklyHostDiamonds: user.weeklyHostDiamondsWeekKey === weekKey ? Math.max(0, Math.round(user.weeklyHostDiamonds || 0)) : 0,
+      weeklyHostAgentCommissionDiamonds:
+        user.weeklyHostDiamondsWeekKey === weekKey ? Math.max(0, Math.round(user.weeklyHostAgentCommissionDiamonds || 0)) : 0,
       isOfficialAdmin: isOfficial,
       isPlatformAdmin: isPlatAdmin,
     };
@@ -1254,7 +1725,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const isOfficialAdmin = isOfficialPlatformId(target.partyId);
     const isPlatformAdmin = isOfficialAdmin || isPartyPlatformAdmin(db, target.partyId);
     const onlineNow = Boolean(liveRoom) || hasActiveSocketForParty(target.partyId);
-    const weeklyLiveRecords = pruneWeeklyLiveRecords(target.weeklyLiveRecords);
+    const topRes = resolvePrunedWeeklyTopGifters(db, target);
     return {
       partyId: target.partyId,
       name: target.name,
@@ -1269,9 +1740,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       equippedFrameId: target.equippedFrameId,
       equippedEntryBadgeId: target.equippedEntryBadgeId,
       equippedChatBubbleId: target.equippedChatBubbleId,
-      watchMinutesTotal: Math.max(0, Math.round(target.watchMinutesTotal || 0)),
-      liveMinutesTotal: Math.max(0, Math.round(target.liveMinutesTotal || 0)),
-      weeklyLiveRecords,
+      watchMinutesTotal: 0,
+      liveMinutesTotal: 0,
+      weeklyLiveRecords: [],
+      weeklyTopGifters: topRes.topGifters,
+      weeklyTopGiftersWeekKey: topRes.weekKey,
       sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
       isOnline: onlineNow,
       lastOnlineAtIso: target.lastOnlineAtIso || target.updatedAtIso || target.createdAtIso,
@@ -1332,6 +1805,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         audienceIds.add(s.occupantPartyId);
       }
     }
+    const contributionCoins = Math.max(0, Math.round(room.contributionCoins || 0));
+    const trendingScore =
+      audienceIds.size * 15 +
+      seatedCount * 20 +
+      Math.round(contributionCoins / 100) +
+      (room.pkBattle && room.pkBattle.status === "active" ? 120 : 0);
     return {
       roomId: room.roomId,
       title: room.title,
@@ -1345,10 +1824,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       theme: room.theme,
       roomMap: room.roomMap,
       seatCount: room.seatCount,
+      tags: room.tags || [],
+      trendingScore,
       viewerCount: audienceIds.size,
       seatedCount,
       seatedUsers,
-      roomContributionCoins: Math.max(0, Math.round(room.contributionCoins || 0)),
+      roomContributionCoins: contributionCoins,
       createdAtIso: room.createdAtIso,
       isActive: room.isActive,
     };
@@ -1493,6 +1974,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       theme: room.theme,
       roomMap: room.roomMap,
       seatCount: room.seatCount,
+      tags: room.tags || [],
       seatLocks,
       roomAdmins: Array.from(room.roomAdmins),
       mutedUsers: room.mutedUsers,
@@ -2125,28 +2607,38 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         const db = ensureDatabase();
         ensureOfficialPlatformAccount(db);
+        const deduped = deduplicatePartyUsersByIdentity(db, (removedId) => {
+          markPartyUserDeletedTombstone?.(db, removedId);
+        });
+        if (deduped) saveDatabase(db);
         const partyData = getPartySlice(db);
 
-        const uidMatches = partyData.users.filter(
-          (u) => cleanPartyIdentityField(u.googleUid) === verifiedUid
-        );
-        let user = pickCanonicalMatchedUser(uidMatches);
+        let user: PartyUserProfile | undefined;
 
-        if (!user && verifiedEmail && verified.emailVerified) {
-          const emailMatches = partyData.users.filter((u) => {
-            if (normalizePartyEmail(u.email) !== verifiedEmail) return false;
-            const existingUid = cleanPartyIdentityField(u.googleUid);
-            // Never allow email-only lookup to hijack Official TP-501001 if bound to another UID
-            if (isOfficialPlatformId(u.partyId) && existingUid && existingUid !== verifiedUid) {
-              return false;
-            }
-            return true;
-          });
+        // 1. Official Platform Admin Gmail ALWAYS maps exclusively to TP-501001 (prevents false duplicate accounts)
+        if (verified.emailVerified && verifiedEmail === OFFICIAL_PLATFORM_ADMIN_EMAIL) {
+          user = partyData.users.find((u) => isOfficialPlatformId(u.partyId));
+        }
+
+        // 2. Match existing Firebase googleUid
+        if (!user) {
+          const uidMatches = partyData.users.filter(
+            (u) => cleanPartyIdentityField(u.googleUid) === verifiedUid
+          );
+          user = pickCanonicalMatchedUser(uidMatches);
+        }
+
+        // 3. Match verified canonical Gmail unconditionally so browser/remix/provider UID changes NEVER mint duplicates
+        if (!user && verified.emailVerified && verifiedEmail) {
+          const emailMatches = partyData.users.filter(
+            (u) => normalizePartyEmail(u.email) === verifiedEmail
+          );
           user = pickCanonicalMatchedUser(emailMatches);
         }
 
         let isNew = false;
         const nowIso = new Date().toISOString();
+        const currentWeekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
 
         if (!user) {
           isNew = true;
@@ -2167,6 +2659,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             watchMinutesTotal: 0,
             liveMinutesTotal: 0,
             weeklyLiveRecords: [],
+            weeklyTopGifters: [],
+            weeklyTopGiftersWeekKey: currentWeekKey,
             sharesCount: 0,
             dailyShareDateKey: getPartyDailyDateKey(),
             dailyShareCount: 0,
@@ -2182,6 +2676,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             walletCoins: 0,
             withdrawalDiamonds: 0,
             walletTransactions: [],
+            agentLevel: 0,
+            agentCommissionPct: 0,
+            agentEarningsDiamonds: 0,
             notifications: [
               {
                 id: `NTF-WELCOME-${partyId}`,
@@ -2203,7 +2700,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           saveDatabase(db);
           schedulePartySheetPush(false);
         } else {
-          if (!cleanPartyIdentityField(user.googleUid) || !isOfficialPlatformId(user.partyId)) {
+          // Always sync UID for the verified Google identity (safe since emailVerified was checked above)
+          if (verifiedUid && cleanPartyIdentityField(user.googleUid) !== verifiedUid) {
             user.googleUid = verifiedUid;
           }
           if (verifiedEmail && !normalizePartyEmail(user.email)) {
@@ -3644,6 +4142,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       theme?: PartyRoomTheme;
       roomMap?: PartyRoomMap;
       seatCount?: PartyRoomSeatCount;
+      tags?: string[];
     };
     const title = String(body.title || `${user.name}'s Royal Lounge`)
       .trim()
@@ -3665,6 +4164,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const theme: PartyRoomTheme = sanitizeRoomTheme(body.theme);
     const roomMap: PartyRoomMap = sanitizeRoomMap(body.roomMap);
     const seatCount: PartyRoomSeatCount = sanitizeSeatCount(body.seatCount);
+    const tags = sanitizeRoomTags(body.tags);
 
     const permanentRoomId = user.partyId;
     const partyData = getPartySlice(db);
@@ -3692,6 +4192,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       existingRoom.theme = theme;
       existingRoom.roomMap = roomMap;
       existingRoom.seatCount = seatCount;
+      if (Array.isArray(body.tags)) {
+        existingRoom.tags = tags;
+      }
       if (existingRoom.seats.length !== seatCount) {
         if (existingRoom.seats.length > seatCount) {
           for (let i = seatCount; i < existingRoom.seats.length; i++) {
@@ -3754,6 +4257,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       theme,
       roomMap,
       seatCount,
+      tags: tags.length > 0 ? tags : sanitizeRoomTags(staleStored?.tags),
       seats: createInitialSeats(user.partyId, [], seatCount),
       viewers: new Set<string>([user.partyId]),
       roomAdmins: new Set<string>(persistedRoomAdmins),
@@ -3816,6 +4320,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const canUseWallet = services.walletServiceEnabled || isTrialAdmin;
     const canUseGifting = services.giftingServiceEnabled || isTrialAdmin;
     const canUseGameWallet = services.gameWalletServiceEnabled || isTrialAdmin;
+    const myRechargeOrders = (partyData.rechargeOrders || []).filter(
+      (o) => o.partyId.toLowerCase() === auth.user.partyId.toLowerCase()
+    );
     const myWithdrawals = (partyData.withdrawalRequests || []).filter(
       (w) => w.partyId.toLowerCase() === auth.user.partyId.toLowerCase()
     );
@@ -3834,11 +4341,111 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       canUseGameWallet,
       packs: buildDynamicRechargePacks(currencyConfig.coinInrPer1000),
       gifts: PARTY_GIFT_CATALOG,
+      rechargeOrders: myRechargeOrders,
       withdrawalRequests: myWithdrawals,
       minWithdrawalDiamonds: PARTY_WALLET_CONFIG.minWithdrawalDiamonds,
       hostDiamondSharePct: PARTY_WALLET_CONFIG.hostDiamondSharePct,
       agentProgramEnabled: currencyConfig.agentProgramEnabled,
       withdrawalSchedule,
+    });
+  });
+
+  app.post("/api/party/wallet/recharge-order", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const currencyConfig = getPartyCurrencyConfig(db);
+    const body = (req.body || {}) as {
+      packId?: string;
+      utrRef?: string;
+      paymentNote?: string;
+    };
+    const packId = String(body.packId || "").trim();
+    const dynamicPacks = buildDynamicRechargePacks(currencyConfig.coinInrPer1000);
+    const pack = dynamicPacks.find((p) => p.id === packId) || getRechargePackById(packId);
+    if (!pack) {
+      res.status(400).json({ success: false, message: "Select a valid Udan Coins recharge pack." });
+      return;
+    }
+    const utrRef = String(body.utrRef || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 80);
+    if (utrRef.length < 4) {
+      res.status(400).json({
+        success: false,
+        message: "Enter your WhatsApp/UPI payment UTR or Transaction Reference (min 4 characters).",
+      });
+      return;
+    }
+    const duplicate = (partyData.rechargeOrders || []).find(
+      (o) =>
+        o.utrRef.toLowerCase() === utrRef.toLowerCase() &&
+        o.status !== "REJECTED"
+    );
+    if (duplicate) {
+      res.status(400).json({
+        success: false,
+        message: `UTR/Reference "${utrRef}" is already submitted (${duplicate.orderId} · ${duplicate.status}).`,
+      });
+      return;
+    }
+
+    const amountInr = Math.round((pack.coins / 1000) * currencyConfig.coinInrPer1000);
+    const paymentNote = String(body.paymentNote || "").trim().slice(0, 160);
+    const nowIso = new Date().toISOString();
+    const order: PartyRechargeOrder = {
+      orderId: `RCH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+      partyId: auth.user.partyId,
+      userName: auth.user.name,
+      packId: pack.id,
+      packTitle: pack.title,
+      coins: pack.coins,
+      amountInr,
+      utrRef,
+      paymentNote,
+      status: "PENDING",
+      adminNote: "Waiting for Admin UTR verification.",
+      createdAtIso: nowIso,
+      processedAtIso: "",
+    };
+
+    partyData.rechargeOrders = [order, ...(partyData.rechargeOrders || [])].slice(0, 400);
+    saveDatabase(db);
+
+    const adminIds = resolvePlatformAdminIds(partyData.platformAdminPartyIds);
+    for (const adminPid of adminIds) {
+      if (adminPid.toLowerCase() === auth.user.partyId.toLowerCase()) continue;
+      const adminUser = partyData.users.find(
+        (u) => u.partyId.toLowerCase() === adminPid.toLowerCase()
+      );
+      if (adminUser) {
+        pushNotificationToUser(db, adminUser, {
+          type: "system",
+          fromPartyId: auth.user.partyId,
+          fromName: auth.user.name,
+          fromDp: auth.user.dp,
+          fromLevel: calculatePartyLevel(auth.user.xp).level,
+          message: `Recharge Order ${order.orderId}: ${auth.user.name} (${auth.user.partyId}) submitted UTR "${utrRef}" for ${pack.coins.toLocaleString("en-IN")} Coins (₹${amountInr.toLocaleString("en-IN")}).`,
+        });
+      }
+    }
+
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(db);
+
+    const myRechargeOrders = partyData.rechargeOrders.filter(
+      (o) => o.partyId.toLowerCase() === auth.user.partyId.toLowerCase()
+    );
+    res.json({
+      success: true,
+      order,
+      rechargeOrders: myRechargeOrders,
+      message: `Recharge Order ${order.orderId} submitted! Admin will credit ${pack.coins.toLocaleString("en-IN")} Coins after UTR verification.`,
     });
   });
 
@@ -3849,12 +4456,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
       return;
     }
-    const services = getPartyServiceSettings(db);
     const isTrialAdmin = isTrialAdminUser(db, auth.user.partyId);
-    if (!services.walletServiceEnabled && !isTrialAdmin) {
+    if (!isTrialAdmin) {
       res.status(403).json({
         success: false,
-        message: "Wallet recharge service has not started yet. Currently active for Admin trial only.",
+        message: "Direct trial top-up is restricted to Platform Admins. Please recharge via WhatsApp (+1 9295909344).",
       });
       return;
     }
@@ -4167,12 +4773,24 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         giftId: gift.id,
       });
 
+      // Track weekly host diamonds & commission (auto-clears Monday 12:00 AM IST)
+      const activeHostWeekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+      if (rec.weeklyHostDiamondsWeekKey !== activeHostWeekKey) {
+        rec.weeklyHostDiamondsWeekKey = activeHostWeekKey;
+        rec.weeklyHostDiamonds = 0;
+        rec.weeklyHostAgentCommissionDiamonds = 0;
+      }
+      rec.weeklyHostDiamonds = Math.max(0, Math.round(rec.weeklyHostDiamonds || 0)) + split.hostDiamonds;
+
       // Agent Program commission payout when enabled by Admin
       if (linkedAgent && split.agentCommissionCoins > 0) {
         const agentWallet = ensureUserWalletFields(linkedAgent);
         linkedAgent.withdrawalDiamonds = agentWallet.withdrawalDiamonds + split.agentCommissionCoins;
         linkedAgent.agentEarningsDiamonds =
           Math.max(0, Math.round(linkedAgent.agentEarningsDiamonds || 0)) +
+          split.agentCommissionCoins;
+        rec.weeklyHostAgentCommissionDiamonds =
+          Math.max(0, Math.round(rec.weeklyHostAgentCommissionDiamonds || 0)) +
           split.agentCommissionCoins;
         if (!primaryAgentPartyId) {
           primaryAgentPartyId = linkedAgent.partyId;
@@ -4191,6 +4809,42 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         linkedAgent.sheetSynced = false;
         emitWalletUpdateToUser(db, linkedAgent);
       }
+
+      // Update Weekly Top 3 Supporters on recipient profile (auto-clears Monday 12:00 AM IST)
+      const activeWeekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+      const baseSupporters =
+        rec.weeklyTopGiftersWeekKey === activeWeekKey && Array.isArray(rec.weeklyTopGifters)
+          ? [...rec.weeklyTopGifters]
+          : [];
+      const senderLevelForTop = calculatePartyLevel(sender.xp).level;
+      const existingTopIdx = baseSupporters.findIndex(
+        (entry) => entry.partyId.toLowerCase() === sender.partyId.toLowerCase()
+      );
+      if (existingTopIdx >= 0) {
+        baseSupporters[existingTopIdx] = {
+          partyId: sender.partyId,
+          name: sender.name,
+          dp: sender.dp,
+          level: senderLevelForTop,
+          equippedFrameId: sender.equippedFrameId,
+          coins: Math.max(0, Math.round((baseSupporters[existingTopIdx].coins || 0) + coinsPerRecipient)),
+          giftsCount: Math.max(0, Math.round((baseSupporters[existingTopIdx].giftsCount || 0) + quantity)),
+        };
+      } else {
+        baseSupporters.push({
+          partyId: sender.partyId,
+          name: sender.name,
+          dp: sender.dp,
+          level: senderLevelForTop,
+          equippedFrameId: sender.equippedFrameId,
+          coins: Math.max(0, Math.round(coinsPerRecipient)),
+          giftsCount: quantity,
+        });
+      }
+      rec.weeklyTopGiftersWeekKey = activeWeekKey;
+      rec.weeklyTopGifters = baseSupporters
+        .sort((a, b) => b.coins - a.coins)
+        .slice(0, 3);
 
       // Recipient Wealth XP on gift received (skip double-XP if host self-gifted)
       if (rec.partyId !== sender.partyId) {
@@ -4273,6 +4927,24 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             coins: rightAdd,
           };
         }
+      }
+      // Update overall PK MVP Crown from cumulative room contributors
+      let topPid = "";
+      let topCoins = 0;
+      for (const [pid, stat] of room.contributorMap.entries()) {
+        if (stat.coins > topCoins) {
+          topCoins = stat.coins;
+          topPid = pid;
+        }
+      }
+      if (topPid) {
+        const mvpUser = partyData.users.find((u) => u.partyId === topPid);
+        room.pkBattle.mvpSupporter = {
+          partyId: topPid,
+          name: mvpUser?.name || topPid,
+          dp: mvpUser?.dp || "",
+          coins: topCoins,
+        };
       }
     }
 
@@ -4550,54 +5222,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
-    const isLiveOnStage = isHost || isSeatedSpeaker;
     const nowIso = new Date(nowMs).toISOString();
-    user.lastWatchXpAtIso = nowIso;
-
-    if (isLiveOnStage) {
-      user.liveMinutesTotal = Math.max(0, Math.round(user.liveMinutesTotal || 0)) + 1;
-    } else {
-      user.watchMinutesTotal = Math.max(0, Math.round(user.watchMinutesTotal || 0)) + 1;
-    }
-
-    // Track weekly live/watch time on user account & auto-delete records older than 2 weeks
-    const weekMeta = getWeeklyLiveRecordMeta(nowMs);
-    const activeRecords = pruneWeeklyLiveRecords(user.weeklyLiveRecords, nowMs);
-    const existingIdx = activeRecords.findIndex((r) => r.weekKey === weekMeta.weekKey);
-    if (existingIdx >= 0) {
-      const cur = activeRecords[existingIdx];
-      const nextLive = (cur.liveMinutes || 0) + (isLiveOnStage ? 1 : 0);
-      const nextWatch = (cur.watchMinutes || 0) + (isLiveOnStage ? 0 : 1);
-      activeRecords[existingIdx] = {
-        ...cur,
-        weekLabel: weekMeta.weekLabel,
-        liveMinutes: nextLive,
-        watchMinutes: nextWatch,
-        totalMinutes: nextLive + nextWatch,
-        updatedAtIso: nowIso,
-      };
-    } else {
-      const newRec: PartyWeeklyLiveRecord = {
-        weekKey: weekMeta.weekKey,
-        weekStartDateKey: weekMeta.weekStartDateKey,
-        weekLabel: weekMeta.weekLabel,
-        liveMinutes: isLiveOnStage ? 1 : 0,
-        watchMinutes: isLiveOnStage ? 0 : 1,
-        totalMinutes: 1,
-        updatedAtIso: nowIso,
-      };
-      activeRecords.unshift(newRec);
-    }
-    user.weeklyLiveRecords = activeRecords;
-    user.updatedAtIso = nowIso;
-    user.sheetSynced = false;
-    saveDatabase(db);
-    schedulePartySheetPush(false);
+    user.lastOnlineAtIso = nowIso;
 
     res.json({
       success: true,
-      grantedXp: 0, // Wealth Level is now strictly Gift Send/Receive based
-      mode: isLiveOnStage ? "live" : "watch",
+      grantedXp: 0, // Timing XP removed: Wealth Level & Weekly Top 3 are strictly Gift-based
+      mode: "none",
       leveledUp: false,
       newLevel: calculatePartyLevel(user.xp).level,
       profile: enrichProfileForClient(db, user),
@@ -5374,6 +6005,28 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return { db, actor: auth.user };
   }
 
+  function findAuthorizedAgentByCodeOrId(
+    partyData: PartyDatabaseSlice,
+    rawInput: string
+  ): PartyUserProfile | undefined {
+    const normalized = normalizeAgentCodeOrIdInput(rawInput);
+    if (!normalized) return undefined;
+    if (normalized.startsWith("AG-")) {
+      const targetDigits = normalized.slice(3);
+      return partyData.users.find((u) => {
+        if ((u.agentLevel || 0) < 1) return false;
+        const code = String(u.agentCode || generateAgentCodeFromPartyId(u.partyId)).toUpperCase();
+        if (code === normalized) return true;
+        const pidDigits = String(u.partyId || "").replace(/[^0-9]/g, "");
+        return Boolean(targetDigits && pidDigits === targetDigits);
+      });
+    }
+    const agentPid = normalizePartyIdInput(normalized);
+    return partyData.users.find(
+      (u) => normalizePartyIdInput(u.partyId) === agentPid && (u.agentLevel || 0) >= 1
+    );
+  }
+
   app.get("/api/party/agency", (req, res) => {
     const db = ensureDatabase();
     const auth = resolvePartyAuth(req, db);
@@ -5381,43 +6034,82 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
       return;
     }
+    if (pruneExpiredHostAndAgencyRecords(db)) {
+      saveDatabase(db);
+    }
     const partyData = getPartySlice(db);
     const currencyConfig = getPartyCurrencyConfig(db);
     const me = auth.user;
+    const todayKey = getPartyDailyDateKey();
+    const weekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
     const connectedAgentUser = me.connectedAgentPartyId
       ? partyData.users.find(
           (u) => u.partyId.toLowerCase() === me.connectedAgentPartyId!.toLowerCase()
         )
       : undefined;
     const agentTier = Math.max(0, Math.min(4, Math.round(me.agentLevel || 0)));
+    const isAgent = agentTier >= 1;
+    const agentCode = isAgent ? me.agentCode || generateAgentCodeFromPartyId(me.partyId) : "";
+    if (isAgent && me.agentCode !== agentCode) {
+      me.agentCode = agentCode;
+      me.sheetSynced = false;
+      saveDatabase(db);
+    }
     const agentCommissionPct =
       agentTier > 0
         ? me.agentCommissionPct && me.agentCommissionPct > 0
           ? me.agentCommissionPct
           : getAgentCommissionPctForLevel(agentTier)
         : 0;
-    const linkedHosts: PartyAgencyHostRecord[] = partyData.users
-      .filter(
-        (u) =>
-          u.connectedAgentPartyId &&
-          u.connectedAgentPartyId.toLowerCase() === me.partyId.toLowerCase()
-      )
-      .map((u) => {
-        const weeklyLiveMinutes = (u.weeklyLiveRecords || []).reduce(
-          (acc, rec) => acc + Math.max(0, Math.round(rec.liveMinutes || 0)),
-          0
-        );
-        return {
-          partyId: u.partyId,
-          name: u.name,
-          dp: u.dp,
-          level: calculatePartyLevel(u.xp).level,
-          withdrawalDiamonds: Math.max(0, Math.round(u.withdrawalDiamonds || 0)),
-          weeklyLiveMinutes,
-          isOnline: Boolean(findLiveRoomOfUser(u.partyId)) || hasActiveSocketForParty(u.partyId),
-        };
-      })
-      .sort((a, b) => b.weeklyLiveMinutes - a.weeklyLiveMinutes);
+
+    // Only authorized Agents receive Agency Management roster & coin trade history
+    const linkedHosts: PartyAgencyHostRecord[] = isAgent
+      ? partyData.users
+          .filter(
+            (u) =>
+              u.connectedAgentPartyId &&
+              u.connectedAgentPartyId.toLowerCase() === me.partyId.toLowerCase()
+          )
+          .map((u) => {
+            const liveRoom = findLiveRoomOfUser(u.partyId);
+            return {
+              partyId: u.partyId,
+              name: u.name,
+              dp: u.dp,
+              level: calculatePartyLevel(u.xp).level,
+              withdrawalDiamonds: Math.max(0, Math.round(u.withdrawalDiamonds || 0)),
+              todayLiveMinutes:
+                u.liveMinutesDateKey === todayKey
+                  ? Math.max(0, Math.round(u.todayLiveMinutes || 0))
+                  : 0,
+              weeklyLiveMinutes:
+                u.weeklyLiveWeekKey === weekKey
+                  ? Math.max(0, Math.round(u.weeklyLiveMinutes || 0))
+                  : 0,
+              weeklyDiamondsEarned:
+                u.weeklyHostDiamondsWeekKey === weekKey
+                  ? Math.max(0, Math.round(u.weeklyHostDiamonds || 0))
+                  : 0,
+              agentCommissionEarnedDiamonds:
+                u.weeklyHostDiamondsWeekKey === weekKey
+                  ? Math.max(0, Math.round(u.weeklyHostAgentCommissionDiamonds || 0))
+                  : 0,
+              isOnline: Boolean(liveRoom) || hasActiveSocketForParty(u.partyId),
+              isLiveNow: Boolean(liveRoom && liveRoom.hostPartyId === u.partyId),
+            };
+          })
+          .sort(
+            (a, b) =>
+              b.weeklyDiamondsEarned - a.weeklyDiamondsEarned ||
+              b.weeklyLiveMinutes - a.weeklyLiveMinutes
+          )
+      : [];
+
+    const agentCoinTrades: PartyCoinTradeRecord[] = isAgent
+      ? (partyData.coinTrades || [])
+          .filter((t) => t.agentPartyId.toLowerCase() === me.partyId.toLowerCase())
+          .slice(0, 40)
+      : [];
 
     res.json({
       success: true,
@@ -5426,9 +6118,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       profile: enrichProfileForClient(db, me),
       connectedAgent: connectedAgentUser ? buildPublicUserCard(connectedAgentUser, me, db) : null,
       agentTier,
+      agentCode: isAgent ? agentCode : undefined,
       agentCommissionPct,
-      agentEarningsDiamonds: Math.max(0, Math.round(me.agentEarningsDiamonds || 0)),
+      agentEarningsDiamonds: isAgent ? Math.max(0, Math.round(me.agentEarningsDiamonds || 0)) : 0,
       linkedHosts,
+      agentCoinTrades,
+      diamondConversionConfig: {
+        hostPct: PARTY_WALLET_CONFIG.hostDiamondToCoinPct,
+        agentPct: PARTY_WALLET_CONFIG.agentDiamondToCoinPct,
+        minDiamonds: PARTY_WALLET_CONFIG.minDiamondConvert,
+        minAgentCoinSell: PARTY_WALLET_CONFIG.minAgentCoinSell,
+      },
     });
   });
 
@@ -5440,24 +6140,22 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
     const partyData = getPartySlice(db);
-    const body = (req.body || {}) as { agentPartyId?: string };
-    const agentPid = normalizePartyIdInput(body.agentPartyId);
-    if (!agentPid) {
-      res.status(400).json({ success: false, message: "Enter a valid Agent Party ID." });
+    const body = (req.body || {}) as { agentPartyId?: string; agentCode?: string };
+    const rawCode = String(body.agentCode || body.agentPartyId || "").trim();
+    if (!rawCode) {
+      res.status(400).json({ success: false, message: "Enter a valid Agent Code (e.g. AG-501002)." });
       return;
     }
-    if (agentPid.toLowerCase() === auth.user.partyId.toLowerCase()) {
-      res.status(400).json({ success: false, message: "You cannot bind yourself as your own Agent." });
-      return;
-    }
-    const agentUser = partyData.users.find(
-      (u) => normalizePartyIdInput(u.partyId) === agentPid
-    );
-    if (!agentUser || (agentUser.agentLevel || 0) < 1) {
+    const agentUser = findAuthorizedAgentByCodeOrId(partyData, rawCode);
+    if (!agentUser) {
       res.status(404).json({
         success: false,
-        message: "No authorized Agent found for this Party ID. Ask Admin to enable Agent Tier first.",
+        message: "No authorized Agent found for this Agent Code or Party ID.",
       });
+      return;
+    }
+    if (agentUser.partyId.toLowerCase() === auth.user.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "You cannot bind yourself as your own Agent." });
       return;
     }
     auth.user.connectedAgentPartyId = agentUser.partyId;
@@ -5473,7 +6171,239 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       connectedAgent: buildPublicUserCard(agentUser, auth.user, db),
       profile: enrichedMe,
-      message: `Connected to Agent ${agentUser.name} (${agentUser.partyId})!`,
+      message: `Joined Agency: ${agentUser.name} (${agentUser.agentCode || generateAgentCodeFromPartyId(agentUser.partyId)})!`,
+    });
+  });
+
+  app.get("/api/party/agency/lookup-buyer", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    if ((auth.user.agentLevel || 0) < 1) {
+      res.status(403).json({
+        success: false,
+        message: "Coin Trading buyer lookup is restricted to authorized Agents.",
+      });
+      return;
+    }
+    const rawPid = String(req.query.partyId || "").trim();
+    const normPid = normalizePartyIdInput(rawPid);
+    if (!normPid) {
+      res.status(400).json({ success: false, message: "Enter a valid Buyer Party ID." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const buyer = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === normPid);
+    if (!buyer) {
+      res.status(404).json({ success: false, message: `No user found with ID ${normPid}.` });
+      return;
+    }
+    if (buyer.partyId.toLowerCase() === auth.user.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "You cannot sell Coins to your own account." });
+      return;
+    }
+    res.json({
+      success: true,
+      buyer: buildPublicUserCard(buyer, auth.user, db),
+    });
+  });
+
+  app.post("/api/party/agency/convert-diamonds", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const user = auth.user;
+    const body = (req.body || {}) as { diamonds?: number };
+    const diamonds = Math.floor(Number(body.diamonds || 0));
+    if (!Number.isFinite(diamonds) || diamonds < PARTY_WALLET_CONFIG.minDiamondConvert) {
+      res.status(400).json({
+        success: false,
+        message: `Minimum conversion is ${PARTY_WALLET_CONFIG.minDiamondConvert.toLocaleString("en-IN")} Royal Diamonds.`,
+      });
+      return;
+    }
+    const wallet = ensureUserWalletFields(user);
+    if (wallet.withdrawalDiamonds < diamonds) {
+      res.status(400).json({
+        success: false,
+        message: `Insufficient Royal Diamonds (Available: ${wallet.withdrawalDiamonds.toLocaleString("en-IN")}).`,
+      });
+      return;
+    }
+    const isAgent = (user.agentLevel || 0) >= 1;
+    const conv = computeDiamondToCoinConversion(diamonds, isAgent);
+    if (conv.coinsOut <= 0) {
+      res.status(400).json({ success: false, message: "Conversion amount too small." });
+      return;
+    }
+
+    user.withdrawalDiamonds = wallet.withdrawalDiamonds - diamonds;
+    user.walletCoins = wallet.walletCoins + conv.coinsOut;
+    const pctText = `${Math.round(conv.ratePct * 100)}% ${isAgent ? "Agent" : "Host"} Rate`;
+    appendUserWalletTx(user, {
+      currency: "diamonds",
+      type: "diamond_to_coin",
+      amount: -diamonds,
+      balanceAfter: user.withdrawalDiamonds,
+      note: `Converted to ${conv.coinsOut.toLocaleString("en-IN")} Coins (${pctText})`,
+    });
+    appendUserWalletTx(user, {
+      currency: "coins",
+      type: "diamond_to_coin",
+      amount: conv.coinsOut,
+      balanceAfter: user.walletCoins,
+      note: `From ${diamonds.toLocaleString("en-IN")} Diamonds (${pctText})`,
+    });
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+
+    const enriched = enrichProfileForClient(db, user);
+    emitWalletUpdateToUser(db, user);
+    sendToPartyUser(user.partyId, { type: "profile_updated", profile: enriched });
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      diamondsConverted: diamonds,
+      coinsCredited: conv.coinsOut,
+      ratePct: conv.ratePct,
+      walletCoins: user.walletCoins,
+      withdrawalDiamonds: user.withdrawalDiamonds,
+      walletTransactions: user.walletTransactions || [],
+      profile: enriched,
+      message: `Converted ${diamonds.toLocaleString("en-IN")} Diamonds → +${conv.coinsOut.toLocaleString("en-IN")} Udan Coins (${pctText})!`,
+    });
+  });
+
+  app.post("/api/party/agency/sell-coins", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const agent = auth.user;
+    if ((agent.agentLevel || 0) < 1) {
+      res.status(403).json({
+        success: false,
+        message: "Instant Coin Trading is restricted to authorized Agents.",
+      });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      buyerPartyId?: string;
+      coins?: number;
+      note?: string;
+    };
+    const buyerPid = normalizePartyIdInput(body.buyerPartyId);
+    const coins = Math.floor(Number(body.coins || 0));
+    if (!buyerPid) {
+      res.status(400).json({ success: false, message: "Enter a valid Buyer Party ID." });
+      return;
+    }
+    if (!Number.isFinite(coins) || coins < PARTY_WALLET_CONFIG.minAgentCoinSell) {
+      res.status(400).json({
+        success: false,
+        message: `Minimum Coin transfer is ${PARTY_WALLET_CONFIG.minAgentCoinSell.toLocaleString("en-IN")} Udan Coins.`,
+      });
+      return;
+    }
+    const buyer = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === buyerPid);
+    if (!buyer) {
+      res.status(404).json({ success: false, message: `No user found with ID ${buyerPid}.` });
+      return;
+    }
+    if (buyer.partyId.toLowerCase() === agent.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "You cannot sell Coins to yourself." });
+      return;
+    }
+
+    const agentWallet = ensureUserWalletFields(agent);
+    if (agentWallet.walletCoins < coins) {
+      res.status(400).json({
+        success: false,
+        message: `Insufficient Udan Coins (Available: ${agentWallet.walletCoins.toLocaleString("en-IN")}). Convert Diamonds first.`,
+      });
+      return;
+    }
+    const buyerWallet = ensureUserWalletFields(buyer);
+    const nowIso = new Date().toISOString();
+    const cleanNote = String(body.note || "").trim().slice(0, 80);
+
+    agent.walletCoins = agentWallet.walletCoins - coins;
+    buyer.walletCoins = buyerWallet.walletCoins + coins;
+
+    appendUserWalletTx(agent, {
+      currency: "coins",
+      type: "coin_trade_out",
+      amount: -coins,
+      balanceAfter: agent.walletCoins,
+      note: cleanNote ? `Coin Trade to ${buyer.name} · ${cleanNote}` : `Instant Coin Sale to ${buyer.name}`,
+      counterpartyPartyId: buyer.partyId,
+      counterpartyName: buyer.name,
+    });
+    appendUserWalletTx(buyer, {
+      currency: "coins",
+      type: "coin_trade_in",
+      amount: coins,
+      balanceAfter: buyer.walletCoins,
+      note: cleanNote ? `From Agent ${agent.name} · ${cleanNote}` : `Instant Coins from Agent ${agent.name}`,
+      counterpartyPartyId: agent.partyId,
+      counterpartyName: agent.name,
+    });
+
+    const tradeRecord: PartyCoinTradeRecord = {
+      tradeId: `TRD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+      agentPartyId: agent.partyId,
+      agentName: agent.name,
+      buyerPartyId: buyer.partyId,
+      buyerName: buyer.name,
+      coins,
+      note: cleanNote,
+      createdAtIso: nowIso,
+    };
+    partyData.coinTrades = [tradeRecord, ...(partyData.coinTrades || [])].slice(0, 150);
+
+    agent.updatedAtIso = nowIso;
+    agent.sheetSynced = false;
+    buyer.updatedAtIso = nowIso;
+    buyer.sheetSynced = false;
+
+    pushNotificationToUser(db, buyer, {
+      type: "system",
+      fromPartyId: agent.partyId,
+      fromName: agent.name,
+      fromDp: agent.dp,
+      fromLevel: calculatePartyLevel(agent.xp).level,
+      message: `Received +${coins.toLocaleString("en-IN")} Udan Coins instantly from Official Agent ${agent.name} (${agent.agentCode || generateAgentCodeFromPartyId(agent.partyId)}).`,
+    });
+
+    saveDatabase(db);
+    const enrichedAgent = enrichProfileForClient(db, agent);
+    emitWalletUpdateToUser(db, agent);
+    emitWalletUpdateToUser(db, buyer);
+    sendToPartyUser(agent.partyId, { type: "profile_updated", profile: enrichedAgent });
+    sendToPartyUser(buyer.partyId, { type: "profile_updated", profile: enrichProfileForClient(db, buyer) });
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      trade: tradeRecord,
+      walletCoins: agent.walletCoins,
+      withdrawalDiamonds: agent.withdrawalDiamonds,
+      walletTransactions: agent.walletTransactions || [],
+      profile: enrichedAgent,
+      message: `Sent ${coins.toLocaleString("en-IN")} Udan Coins instantly to ${buyer.name} (${buyer.partyId})!`,
     });
   });
 
@@ -5491,6 +6421,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       serviceSettings: getPartyServiceSettings(ctx.db),
       currencyConfig: getPartyCurrencyConfig(ctx.db),
       platformProfitSummary: getPartyProfitSummary(ctx.db),
+      rechargeOrders: partyData.rechargeOrders || [],
       withdrawalRequests: partyData.withdrawalRequests || [],
     });
   });
@@ -6122,12 +7053,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         });
         return;
       }
-      const agentPid = normalizePartyIdInput(rawAgentPid);
-      const agentUser = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === agentPid);
+      const agentUser = findAuthorizedAgentByCodeOrId(partyData, rawAgentPid);
       if (!agentUser || (agentUser.agentLevel || 0) < 1) {
         res.status(400).json({
           success: false,
-          message: "Selected Agent ID does not have an active Agent Tier (Lv.1-4).",
+          message: "Selected Agent ID/Code does not have an active Agent Tier (Lv.1-4).",
         });
         return;
       }
@@ -6146,7 +7076,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.json({
         success: true,
         user: enriched,
-        message: `Bound Host ${hostUser.name} to Agent ${agentUser.name} (${agentUser.partyId})!`,
+        message: `Bound Host ${hostUser.name} to Agent ${agentUser.name} (${agentUser.agentCode || agentUser.partyId})!`,
       });
       return;
     }
@@ -6160,6 +7090,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const nextLv = Math.max(0, Math.min(4, Math.round(Number(body.agentLevel ?? 1))));
     target.agentLevel = nextLv;
     target.agentCommissionPct = getAgentCommissionPctForLevel(nextLv);
+    target.agentCode = nextLv >= 1 ? target.agentCode || generateAgentCodeFromPartyId(target.partyId) : "";
     target.updatedAtIso = nowIso;
     target.sheetSynced = false;
     saveDatabase(ctx.db);
@@ -6173,7 +7104,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       message:
         nextLv === 0
           ? `Removed Agent status from ${target.name} (${target.partyId}).`
-          : `Set ${target.name} (${target.partyId}) to Agent Lv.${nextLv} (${Math.round(target.agentCommissionPct * 100)}%).`,
+          : `Set ${target.name} (${target.partyId}) to Agent Lv.${nextLv} (${Math.round(target.agentCommissionPct * 100)}%) · Code: ${target.agentCode}.`,
     });
   });
 
@@ -6244,6 +7175,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       requestId?: string;
       status?: PartyWithdrawalStatus;
       adminNote?: string;
+      payoutRef?: string;
     };
     const requestId = String(body.requestId || "").trim();
     const nextStatus: PartyWithdrawalStatus =
@@ -6261,11 +7193,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
 
     const nowIso = new Date().toISOString();
+    const payoutRef = String(body.payoutRef || "").trim().slice(0, 80);
     rec.status = nextStatus;
     rec.processedAtIso = nowIso;
+    if (payoutRef) {
+      rec.payoutRef = payoutRef;
+    }
     rec.adminNote =
       String(body.adminNote || "").trim().slice(0, 140) ||
-      `Marked ${nextStatus} by Admin (${ctx.actor.partyId}).`;
+      (payoutRef
+        ? `Payout ${nextStatus} · Ref ${payoutRef}`
+        : `Marked ${nextStatus} by Admin (${ctx.actor.partyId}).`);
 
     const user = partyData.users.find((u) => u.partyId.toLowerCase() === rec.partyId.toLowerCase());
     if (user && nextStatus === "REJECTED") {
@@ -6281,6 +7219,27 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       user.updatedAtIso = nowIso;
       user.sheetSynced = false;
       emitWalletUpdateToUser(ctx.db, user);
+      sendToPartyUser(user.partyId, {
+        type: "profile_updated",
+        profile: enrichProfileForClient(ctx.db, user),
+      });
+    }
+
+    if (user) {
+      const actorLevel = calculatePartyLevel(ctx.actor.xp).level;
+      pushNotificationToUser(ctx.db, user, {
+        type: "system",
+        fromPartyId: ctx.actor.partyId,
+        fromName: ctx.actor.name,
+        fromDp: ctx.actor.dp,
+        fromLevel: actorLevel,
+        message:
+          nextStatus === "PAID"
+            ? `Diamond Withdrawal ${rec.requestId} (${rec.diamonds.toLocaleString("en-IN")} Diamonds) has been PAID${rec.payoutRef ? ` · Ref: ${rec.payoutRef}` : ""}.`
+            : nextStatus === "REJECTED"
+              ? `Diamond Withdrawal ${rec.requestId} was rejected & ${rec.diamonds.toLocaleString("en-IN")} Diamonds refunded. ${rec.adminNote}`
+              : `Diamond Withdrawal ${rec.requestId} has been APPROVED for Mon/Wed payout processing.`,
+      });
     }
 
     saveDatabase(ctx.db);
@@ -6291,6 +7250,91 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       request: rec,
       message: `Withdrawal ${rec.requestId} marked ${nextStatus}.`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/recharge-orders/action", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      orderId?: string;
+      status?: Exclude<PartyRechargeOrderStatus, "PENDING">;
+      adminNote?: string;
+    };
+    const orderId = String(body.orderId || "").trim();
+    const nextStatus: Exclude<PartyRechargeOrderStatus, "PENDING"> =
+      body.status === "REJECTED" ? "REJECTED" : "APPROVED";
+    const order = (partyData.rechargeOrders || []).find((o) => o.orderId === orderId);
+    if (!order) {
+      res.status(404).json({ success: false, message: "Recharge order not found." });
+      return;
+    }
+    if (order.status !== "PENDING") {
+      res.status(400).json({ success: false, message: `Order ${order.orderId} is already ${order.status}.` });
+      return;
+    }
+
+    const user = partyData.users.find(
+      (u) => u.partyId.toLowerCase() === order.partyId.toLowerCase()
+    );
+    if (!user) {
+      res.status(404).json({ success: false, message: `Creator ${order.partyId} not found.` });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    order.status = nextStatus;
+    order.processedAtIso = nowIso;
+    order.adminNote =
+      String(body.adminNote || "").trim().slice(0, 140) ||
+      (nextStatus === "APPROVED"
+        ? `UTR verified & ${order.coins.toLocaleString("en-IN")} Coins credited by ${ctx.actor.partyId}.`
+        : `UTR verification failed (${ctx.actor.partyId}).`);
+
+    if (nextStatus === "APPROVED") {
+      const wallet = ensureUserWalletFields(user);
+      user.walletCoins = wallet.walletCoins + order.coins;
+      appendUserWalletTx(user, {
+        currency: "coins",
+        type: "admin_adjust",
+        amount: order.coins,
+        balanceAfter: user.walletCoins,
+        note: `Recharge ${order.orderId} (${order.packTitle}) · UTR ${order.utrRef}`,
+      });
+      user.updatedAtIso = nowIso;
+      user.sheetSynced = false;
+      emitWalletUpdateToUser(ctx.db, user);
+      sendToPartyUser(user.partyId, {
+        type: "profile_updated",
+        profile: enrichProfileForClient(ctx.db, user),
+      });
+    }
+
+    const actorLevel = calculatePartyLevel(ctx.actor.xp).level;
+    pushNotificationToUser(ctx.db, user, {
+      type: "system",
+      fromPartyId: ctx.actor.partyId,
+      fromName: ctx.actor.name,
+      fromDp: ctx.actor.dp,
+      fromLevel: actorLevel,
+      message:
+        nextStatus === "APPROVED"
+          ? `Recharge Approved! +${order.coins.toLocaleString("en-IN")} Udan Coins credited to your Wallet (UTR: ${order.utrRef}).`
+          : `Recharge Order ${order.orderId} (UTR: ${order.utrRef}) was rejected: ${order.adminNote}`,
+    });
+
+    saveDatabase(ctx.db);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+
+    res.json({
+      success: true,
+      order,
+      message:
+        nextStatus === "APPROVED"
+          ? `Approved ${order.orderId} and credited +${order.coins.toLocaleString("en-IN")} Coins to ${user.name} (${user.partyId}).`
+          : `Rejected Recharge Order ${order.orderId}.`,
     });
   });
 
@@ -8150,6 +9194,44 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
     }
   }, 1500);
+
+  // Track real Host live time (Today & Weekly Mon-Sun IST) without touching XP/Level, and auto-prune expired weeks
+  setInterval(() => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const todayKey = getPartyDailyDateKey();
+    const weekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+    let changed = pruneExpiredHostAndAgencyRecords(db);
+
+    for (const room of liveRooms.values()) {
+      if (!room.isActive) continue;
+      const host = partyData.users.find(
+        (u) => u.partyId.toLowerCase() === room.hostPartyId.toLowerCase()
+      );
+      if (!host) continue;
+      const hostConnected =
+        hasActiveSocketForParty(host.partyId) ||
+        room.seats.some((s) => s.occupantPartyId?.toLowerCase() === host.partyId.toLowerCase());
+      if (!hostConnected) continue;
+
+      if (host.liveMinutesDateKey !== todayKey) {
+        host.liveMinutesDateKey = todayKey;
+        host.todayLiveMinutes = 0;
+      }
+      if (host.weeklyLiveWeekKey !== weekKey) {
+        host.weeklyLiveWeekKey = weekKey;
+        host.weeklyLiveMinutes = 0;
+      }
+      host.todayLiveMinutes = Math.max(0, Math.round(host.todayLiveMinutes || 0)) + 1;
+      host.weeklyLiveMinutes = Math.max(0, Math.round(host.weeklyLiveMinutes || 0)) + 1;
+      host.sheetSynced = false;
+      changed = true;
+    }
+
+    if (changed) {
+      saveDatabase(db);
+    }
+  }, 60_000);
 
   return { getActivePartyRoomSummaries, reconcileLiveStateAfterSheetPull };
 }

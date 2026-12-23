@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  platformAdminActOnRechargeOrder,
   platformAdminActOnReport,
   platformAdminActOnWithdrawal,
   platformAdminAdjustWallet,
@@ -41,6 +42,10 @@ import {
   platformAdminUpdateServices,
 } from "../lib/partyApi";
 import {
+  updateRechargeOrderInFirestore,
+  updateWithdrawalInFirestore,
+} from "../lib/partyFirestore";
+import {
   OFFICIAL_PLATFORM_ADMIN_ID,
   formatRemainingRestriction,
   getCountryMeta,
@@ -56,6 +61,7 @@ import {
 import type {
   PartyCurrencyConfig,
   PartyPlatformProfitSummary,
+  PartyRechargeOrder,
   PartyReportPenaltyType,
   PartyReportRecord,
   PartyRoomSummary,
@@ -106,7 +112,11 @@ export function PartyPlatformAdminConsoleModal({
     totalPlatformProfitCoins: 0,
     entries: [],
   });
+  const [rechargeOrders, setRechargeOrders] = useState<PartyRechargeOrder[]>([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<PartyWithdrawalRequest[]>([]);
+  const [rechargeNoteById, setRechargeNoteById] = useState<Record<string, string>>({});
+  const [wdFilter, setWdFilter] = useState<"pending" | "all">("pending");
+  const [wdPayoutRefById, setWdPayoutRefById] = useState<Record<string, string>>({});
 
   const [userSearch, setUserSearch] = useState("");
   const [banReasonById, setBanReasonById] = useState<Record<string, string>>({});
@@ -149,6 +159,7 @@ export function PartyPlatformAdminConsoleModal({
       if (res.platformProfitSummary) {
         setProfitSummary(res.platformProfitSummary);
       }
+      setRechargeOrders(res.rechargeOrders || []);
       setWithdrawalRequests(res.withdrawalRequests || []);
     } catch (err) {
       onToastRef.current(err instanceof Error ? err.message : "Could not load Platform Admin data");
@@ -262,7 +273,7 @@ export function PartyPlatformAdminConsoleModal({
               },
               {
                 key: "wallet",
-                label: `Wallet (${withdrawalRequests.filter((w) => w.status === "PENDING").length})`,
+                label: `Wallet (${rechargeOrders.filter((o) => o.status === "PENDING").length + withdrawalRequests.filter((w) => w.status === "PENDING").length})`,
                 icon: Wallet,
               },
               { key: "broadcast", label: "Broadcast", icon: Megaphone },
@@ -864,7 +875,134 @@ export function PartyPlatformAdminConsoleModal({
           {/* TAB 6: WALLET, VIRTUAL CURRENCY SERVICES & WITHDRAWALS */}
           {tab === "wallet" && (
             <div className="space-y-4">
-              {/* Public Service Toggles (All OFF by default; Admin Trial Always Active) */}
+              {/* Pending UTR Recharge Approvals Desk */}
+              <div className="rounded-2xl border border-emerald-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      UTR Coin Recharge Approvals (
+                      {rechargeOrders.filter((o) => o.status === "PENDING").length} Pending)
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Verify WhatsApp / UPI UTR payments below to credit Udan Coins immediately and notify the user.
+                    </p>
+                  </div>
+                </div>
+
+                {rechargeOrders.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-500">
+                    No UTR recharge orders submitted yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {rechargeOrders.slice(0, 20).map((ord) => (
+                      <div
+                        key={ord.orderId}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {ord.userName} ({ord.partyId})
+                              </span>
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                                  ord.status === "APPROVED"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : ord.status === "REJECTED"
+                                      ? "bg-rose-100 text-rose-800"
+                                      : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {ord.status}
+                              </span>
+                            </div>
+                            <p className="font-mono-tabular mt-0.5 text-xs font-extrabold text-amber-700">
+                              +{ord.coins.toLocaleString("en-IN")} Coins ({ord.packTitle} · ₹
+                              {ord.amountInr.toLocaleString("en-IN")})
+                            </p>
+                            <p className="text-[11px] text-slate-600">
+                              UTR / Ref: <strong className="font-mono-tabular text-slate-900">{ord.utrRef}</strong>
+                              {ord.paymentNote ? ` · ${ord.paymentNote}` : ""}
+                            </p>
+                          </div>
+                          <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                            {ord.orderId}
+                          </span>
+                        </div>
+
+                        {ord.status === "PENDING" ? (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={rechargeNoteById[ord.orderId] || ""}
+                              onChange={(e) =>
+                                setRechargeNoteById((prev) => ({
+                                  ...prev,
+                                  [ord.orderId]: e.target.value,
+                                }))
+                              }
+                              placeholder="Optional Admin note / receipt comment"
+                              className="h-9 min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyKey === `rch:${ord.orderId}`}
+                              onClick={() =>
+                                void runAction(`rch:${ord.orderId}`, async () => {
+                                  const res = await platformAdminActOnRechargeOrder(
+                                    {
+                                      orderId: ord.orderId,
+                                      status: "APPROVED",
+                                      adminNote: rechargeNoteById[ord.orderId]?.trim() || undefined,
+                                    },
+                                    sessionToken
+                                  );
+                                  void updateRechargeOrderInFirestore(res.order).catch(() => {});
+                                  return res.message;
+                                })
+                              }
+                              className="h-9 rounded-lg bg-emerald-600 px-3 text-[11px] font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              Approve &amp; Credit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyKey === `rch:${ord.orderId}`}
+                              onClick={() =>
+                                void runAction(`rch:${ord.orderId}`, async () => {
+                                  const res = await platformAdminActOnRechargeOrder(
+                                    {
+                                      orderId: ord.orderId,
+                                      status: "REJECTED",
+                                      adminNote:
+                                        rechargeNoteById[ord.orderId]?.trim() ||
+                                        "UTR not matched on WhatsApp Desk",
+                                    },
+                                    sessionToken
+                                  );
+                                  void updateRechargeOrderInFirestore(res.order).catch(() => {});
+                                  return res.message;
+                                })
+                              }
+                              className="h-9 rounded-lg bg-rose-600 px-3 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          ord.adminNote && (
+                            <p className="text-[10px] text-slate-500">{ord.adminNote}</p>
+                          )
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Public Service Toggles */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -872,7 +1010,7 @@ export function PartyPlatformAdminConsoleModal({
                       Live Monetization &amp; Game Service Controls
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      When OFF, services remain paused for public users while Admin trial stays active. Coin prices &amp; payout rates remain TBD.
+                      All services are active for public users. Pause any switch below anytime for maintenance.
                     </p>
                   </div>
                 </div>
@@ -883,7 +1021,7 @@ export function PartyPlatformAdminConsoleModal({
                       {
                         key: "walletServiceEnabled",
                         title: `Wallet & ${PARTY_WALLET_CONFIG.diamondName} Withdrawal`,
-                        desc: "Allow public users to recharge coins & submit diamond withdrawals (Prices & Rates TBD).",
+                        desc: "Allow public users to recharge Udan Coins via WhatsApp & submit Monday/Wednesday withdrawals.",
                       },
                       {
                         key: "giftingServiceEnabled",
@@ -1192,24 +1330,62 @@ export function PartyPlatformAdminConsoleModal({
                   <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
                     {users
                       .filter((u) => (u.agentLevel || 0) >= 1)
-                      .map((ag) => (
-                        <span
-                          key={ag.partyId}
-                          className="font-mono-tabular rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 font-bold text-indigo-900"
-                        >
-                          {ag.name} ({ag.partyId}) · Lv.{ag.agentLevel} (
-                          {Math.round((ag.agentCommissionPct || 0) * 100)}%)
-                        </span>
-                      ))}
+                      .map((ag) => {
+                        const code =
+                          ag.agentCode ||
+                          `AG-${String(ag.partyId || "").replace(/[^0-9]/g, "")}`;
+                        return (
+                          <button
+                            key={ag.partyId}
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(code);
+                              onToast(`Copied Agent Code: ${code}`);
+                            }}
+                            title="Tap to copy Agent Code"
+                            className="font-mono-tabular rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 font-bold text-indigo-900 hover:bg-indigo-100"
+                          >
+                            {ag.name} ({ag.partyId}) · {code} · Lv.{ag.agentLevel} (
+                            {Math.round((ag.agentCommissionPct || 0) * 100)}%)
+                          </button>
+                        );
+                      })}
                   </div>
                 )}
               </div>
 
-              {/* Admin Coins & Diamonds Balance Adjustment */}
+              {/* Fast Admin Quick-Credit & Balance Adjustment */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-                <h4 className="text-sm font-extrabold text-slate-900">
-                  Credit / Adjust User {PARTY_WALLET_CONFIG.coinName} &amp; {PARTY_WALLET_CONFIG.diamondName}
-                </h4>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      Fast Admin Quick-Credit by Party ID
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Tap a preset pack or enter custom Coins / Diamonds to credit any user ID instantly.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1000, 5000, 15000, 50000, 150000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setWalletCoinsDelta(String(preset));
+                          setWalletDiamondsDelta("0");
+                          if (!walletAdjustNote) setWalletAdjustNote("WhatsApp Recharge Credit");
+                        }}
+                        className={`rounded-lg border px-2 py-1 font-mono-tabular text-[10px] font-extrabold transition-colors ${
+                          Number(walletCoinsDelta) === preset
+                            ? "border-amber-500 bg-amber-100 text-amber-950"
+                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        +{preset >= 1000 ? `${preset / 1000}K` : preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="grid gap-2.5 sm:grid-cols-4">
                   <label className="block">
                     <span className="text-[10px] font-bold text-slate-500 uppercase">Target Party ID</span>
@@ -1245,7 +1421,7 @@ export function PartyPlatformAdminConsoleModal({
                       type="text"
                       value={walletAdjustNote}
                       onChange={(e) => setWalletAdjustNote(e.target.value)}
-                      placeholder="Trial top-up / payout"
+                      placeholder="WhatsApp Recharge / Bonus"
                       className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900"
                     />
                   </label>
@@ -1280,116 +1456,200 @@ export function PartyPlatformAdminConsoleModal({
                     }
                     className="h-10 rounded-xl bg-slate-900 px-4 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
                   >
-                    Apply Wallet Adjustment
+                    Apply Quick-Credit
                   </button>
                 </div>
               </div>
 
-              {/* Withdrawal Requests Queue */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
-                <h4 className="text-sm font-extrabold text-slate-900">
-                  {PARTY_WALLET_CONFIG.diamondName} Withdrawal Requests ({withdrawalRequests.length})
-                </h4>
-                {withdrawalRequests.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-slate-500">
-                    No withdrawal requests submitted yet.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {withdrawalRequests.map((req) => (
-                      <div
-                        key={req.requestId}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-extrabold text-slate-900">
-                              {req.userName} ({req.partyId})
-                            </span>
-                            <span
-                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-black uppercase ${
-                                req.status === "PAID"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : req.status === "APPROVED"
-                                    ? "bg-sky-100 text-sky-800"
-                                    : req.status === "REJECTED"
-                                      ? "bg-rose-100 text-rose-800"
-                                      : "bg-amber-100 text-amber-800"
-                              }`}
-                            >
-                              {req.status}
+              {/* Host Diamond Withdrawal Payout Desk */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      {PARTY_WALLET_CONFIG.diamondName} Payout Desk ({withdrawalRequests.length})
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Mon &amp; Wed IST payout queue. Enter Bank/UPI Payout Reference before marking Paid.
+                    </p>
+                  </div>
+                  <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => setWdFilter("pending")}
+                      className={`rounded-lg px-2.5 py-1 transition-colors ${
+                        wdFilter === "pending"
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Pending ({withdrawalRequests.filter((w) => w.status === "PENDING" || w.status === "APPROVED").length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWdFilter("all")}
+                      className={`rounded-lg px-2.5 py-1 transition-colors ${
+                        wdFilter === "all"
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      All ({withdrawalRequests.length})
+                    </button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const visibleRequests =
+                    wdFilter === "pending"
+                      ? withdrawalRequests.filter(
+                          (w) => w.status === "PENDING" || w.status === "APPROVED"
+                        )
+                      : withdrawalRequests;
+                  if (visibleRequests.length === 0) {
+                    return (
+                      <p className="py-6 text-center text-xs text-slate-500">
+                        {wdFilter === "pending"
+                          ? "No pending Host withdrawals in queue."
+                          : "No withdrawal requests submitted yet."}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2">
+                      {visibleRequests.map((req) => (
+                        <div
+                          key={req.requestId}
+                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-extrabold text-slate-900">
+                                  {req.userName} ({req.partyId})
+                                </span>
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                                    req.status === "PAID"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : req.status === "APPROVED"
+                                        ? "bg-sky-100 text-sky-800"
+                                        : req.status === "REJECTED"
+                                          ? "bg-rose-100 text-rose-800"
+                                          : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {req.status}
+                                </span>
+                              </div>
+                              <p className="font-mono-tabular mt-0.5 text-xs font-extrabold text-[#E11D48]">
+                                {req.diamonds.toLocaleString("en-IN")}{" "}
+                                {PARTY_WALLET_CONFIG.diamondShortName} · {req.rateLabel}
+                              </p>
+                              <p className="text-[11px] font-semibold text-slate-700">
+                                {req.payoutMethod}:{" "}
+                                <span className="font-mono-tabular">{req.payoutAccount}</span>
+                              </p>
+                              {req.payoutRef && (
+                                <p className="font-mono-tabular text-[10px] font-bold text-emerald-700">
+                                  Payout UTR / Ref: {req.payoutRef}
+                                </p>
+                              )}
+                            </div>
+                            <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                              {req.requestId}
                             </span>
                           </div>
-                          <p className="font-mono-tabular mt-0.5 text-xs font-extrabold text-[#E11D48]">
-                            {req.diamonds.toLocaleString("en-IN")} {PARTY_WALLET_CONFIG.diamondShortName} · {req.rateLabel}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {req.payoutMethod}: {req.payoutAccount}
-                          </p>
-                        </div>
 
-                        {req.status === "PENDING" || req.status === "APPROVED" ? (
-                          <div className="flex items-center gap-1.5">
-                            {req.status === "PENDING" && (
+                          {req.status === "PENDING" || req.status === "APPROVED" ? (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <input
+                                type="text"
+                                value={wdPayoutRefById[req.requestId] || ""}
+                                onChange={(e) =>
+                                  setWdPayoutRefById((prev) => ({
+                                    ...prev,
+                                    [req.requestId]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Payout UTR / Bank Ref (for Mark Paid)"
+                                className="font-mono-tabular h-9 min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
+                              />
+                              {req.status === "PENDING" && (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `wd:${req.requestId}`}
+                                  onClick={() =>
+                                    void runAction(`wd:${req.requestId}`, async () => {
+                                      const res = await platformAdminActOnWithdrawal(
+                                        {
+                                          requestId: req.requestId,
+                                          status: "APPROVED",
+                                          payoutRef:
+                                            wdPayoutRefById[req.requestId]?.trim() || undefined,
+                                        },
+                                        sessionToken
+                                      );
+                                      void updateWithdrawalInFirestore(res.request).catch(() => {});
+                                      return res.message;
+                                    })
+                                  }
+                                  className="h-9 rounded-lg bg-sky-600 px-2.5 text-[11px] font-bold text-white hover:bg-sky-700"
+                                >
+                                  Approve
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={busyKey === `wd:${req.requestId}`}
                                 onClick={() =>
                                   void runAction(`wd:${req.requestId}`, async () => {
                                     const res = await platformAdminActOnWithdrawal(
-                                      { requestId: req.requestId, status: "APPROVED" },
+                                      {
+                                        requestId: req.requestId,
+                                        status: "PAID",
+                                        payoutRef:
+                                          wdPayoutRefById[req.requestId]?.trim() || undefined,
+                                      },
                                       sessionToken
                                     );
+                                    void updateWithdrawalInFirestore(res.request).catch(() => {});
                                     return res.message;
                                   })
                                 }
-                                className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
+                                className="h-9 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
                               >
-                                Approve
+                                Mark Paid
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={busyKey === `wd:${req.requestId}`}
-                              onClick={() =>
-                                void runAction(`wd:${req.requestId}`, async () => {
-                                  const res = await platformAdminActOnWithdrawal(
-                                    { requestId: req.requestId, status: "PAID" },
-                                    sessionToken
-                                  );
-                                  return res.message;
-                                })
-                              }
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                            >
-                              Mark Paid
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyKey === `wd:${req.requestId}`}
-                              onClick={() =>
-                                void runAction(`wd:${req.requestId}`, async () => {
-                                  const res = await platformAdminActOnWithdrawal(
-                                    {
-                                      requestId: req.requestId,
-                                      status: "REJECTED",
-                                      adminNote: "Returned to wallet",
-                                    },
-                                    sessionToken
-                                  );
-                                  return res.message;
-                                })
-                              }
-                              className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                              <button
+                                type="button"
+                                disabled={busyKey === `wd:${req.requestId}`}
+                                onClick={() =>
+                                  void runAction(`wd:${req.requestId}`, async () => {
+                                    const res = await platformAdminActOnWithdrawal(
+                                      {
+                                        requestId: req.requestId,
+                                        status: "REJECTED",
+                                        adminNote:
+                                          wdPayoutRefById[req.requestId]?.trim() ||
+                                          "Returned to Host wallet",
+                                      },
+                                      sessionToken
+                                    );
+                                    void updateWithdrawalInFirestore(res.request).catch(() => {});
+                                    return res.message;
+                                  })
+                                }
+                                className="h-9 rounded-lg bg-rose-600 px-2.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                              >
+                                Reject &amp; Refund
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

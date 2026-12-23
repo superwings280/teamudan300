@@ -11,6 +11,8 @@ import type {
   PartyPlatformProfitSummary,
   PartyProfileFrameId,
   PartyPublicUserCard,
+  PartyRechargeOrder,
+  PartyRechargeOrderStatus,
   PartyRechargePackTemplate,
   PartyReportPenaltyType,
   PartyReportRecord,
@@ -238,6 +240,7 @@ export async function createPartyRoom(
     theme: PartyRoomTheme;
     roomMap?: PartyRoomMap;
     seatCount?: PartyRoomSeatCount;
+    tags?: string[];
   },
   token?: string
 ): Promise<{
@@ -788,6 +791,7 @@ export async function platformAdminFetchOverview(partyToken?: string): Promise<{
   serviceSettings?: PartyServiceSettings;
   currencyConfig?: PartyCurrencyConfig;
   platformProfitSummary?: PartyPlatformProfitSummary;
+  rechargeOrders?: PartyRechargeOrder[];
   withdrawalRequests?: PartyWithdrawalRequest[];
 }> {
   return partyRequest("/api/party/platform-admin/overview", { method: "GET" }, partyToken);
@@ -933,6 +937,7 @@ export interface PartyWalletOverviewResponse {
   canUseGameWallet: boolean;
   packs: PartyRechargePackTemplate[];
   gifts: PartyGiftCatalogItem[];
+  rechargeOrders?: PartyRechargeOrder[];
   withdrawalRequests: PartyWithdrawalRequest[];
   minWithdrawalDiamonds: number;
   hostDiamondSharePct?: number;
@@ -942,6 +947,25 @@ export interface PartyWalletOverviewResponse {
 
 export async function fetchPartyWallet(token?: string): Promise<PartyWalletOverviewResponse> {
   return partyRequest("/api/party/wallet", { method: "GET" }, token);
+}
+
+export async function submitPartyRechargeOrder(
+  payload: { packId: string; utrRef: string; paymentNote?: string },
+  token?: string
+): Promise<{
+  success: boolean;
+  order: PartyRechargeOrder;
+  rechargeOrders: PartyRechargeOrder[];
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/wallet/recharge-order",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
 }
 
 export async function trialRechargePartyWallet(
@@ -1059,6 +1083,7 @@ export async function platformAdminActOnWithdrawal(
     requestId: string;
     status: PartyWithdrawalStatus;
     adminNote?: string;
+    payoutRef?: string;
   },
   partyToken?: string
 ): Promise<{
@@ -1068,6 +1093,28 @@ export async function platformAdminActOnWithdrawal(
 }> {
   return partyRequest(
     "/api/party/platform-admin/withdrawals/action",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    partyToken
+  );
+}
+
+export async function platformAdminActOnRechargeOrder(
+  payload: {
+    orderId: string;
+    status: Exclude<PartyRechargeOrderStatus, "PENDING">;
+    adminNote?: string;
+  },
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  order: PartyRechargeOrder;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/recharge-orders/action",
     {
       method: "POST",
       body: JSON.stringify(payload),
@@ -1138,9 +1185,17 @@ export interface PartyAgencyOverviewResponse {
   profile: PartyUserProfile;
   connectedAgent: PartyPublicUserCard | null;
   agentTier: number;
+  agentCode?: string;
   agentCommissionPct: number;
   agentEarningsDiamonds: number;
   linkedHosts: PartyAgencyHostRecord[];
+  agentCoinTrades?: import("../types/party").PartyCoinTradeRecord[];
+  diamondConversionConfig?: {
+    hostPct: number;
+    agentPct: number;
+    minDiamonds: number;
+    minAgentCoinSell: number;
+  };
 }
 
 export async function fetchPartyAgency(token?: string): Promise<PartyAgencyOverviewResponse> {
@@ -1148,7 +1203,7 @@ export async function fetchPartyAgency(token?: string): Promise<PartyAgencyOverv
 }
 
 export async function bindPartyAgent(
-  agentPartyId: string,
+  agentCodeOrPartyId: string,
   token?: string
 ): Promise<{
   success: boolean;
@@ -1160,7 +1215,67 @@ export async function bindPartyAgent(
     "/api/party/agency/bind",
     {
       method: "POST",
-      body: JSON.stringify({ agentPartyId }),
+      body: JSON.stringify({ agentCode: agentCodeOrPartyId, agentPartyId: agentCodeOrPartyId }),
+    },
+    token
+  );
+}
+
+export async function lookupAgencyBuyer(
+  partyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  buyer: PartyPublicUserCard;
+}> {
+  return partyRequest(
+    `/api/party/agency/lookup-buyer?partyId=${encodeURIComponent(partyId)}`,
+    { method: "GET" },
+    token
+  );
+}
+
+export async function convertDiamondsToCoins(
+  diamonds: number,
+  token?: string
+): Promise<{
+  success: boolean;
+  diamondsConverted: number;
+  coinsCredited: number;
+  ratePct: number;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: import("../types/party").PartyWalletTransaction[];
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/agency/convert-diamonds",
+    {
+      method: "POST",
+      body: JSON.stringify({ diamonds }),
+    },
+    token
+  );
+}
+
+export async function sellCoinsAsAgent(
+  payload: { buyerPartyId: string; coins: number; note?: string },
+  token?: string
+): Promise<{
+  success: boolean;
+  trade: import("../types/party").PartyCoinTradeRecord;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: import("../types/party").PartyWalletTransaction[];
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/agency/sell-coins",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
     },
     token
   );
@@ -1206,5 +1321,3 @@ export async function platformAdminSetAgent(
     partyToken
   );
 }
-
-

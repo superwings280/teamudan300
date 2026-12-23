@@ -7,6 +7,8 @@ import type { NextFunction, Request, Response } from "express";
 import { createServer as createViteServer } from "vite";
 import {
   createDefaultPartyData,
+  deduplicatePartyUsersByIdentity,
+  enforceProfessionalLaunchState,
   getPartySlice,
   registerPartyRoomServer,
 } from "./server/partyRoomServer.ts";
@@ -14,16 +16,21 @@ import { createDefaultPortalDatabase, createDefaultSlotData } from "./src/data/d
 import {
   calculateAgeFromDob,
   calculatePartyLevel,
+  getWeeklyLiveRecordMeta,
   getXpThresholdForLevel,
   isOfficialPlatformId,
   isTimeRestrictionActive,
+  normalizeCanonicalEmail,
   resolvePlatformAdminIds,
+  pruneWeeklyTopGifters,
 } from "./src/lib/partyEngine.ts";
 import {
+  DEFAULT_PARTY_CURRENCY_CONFIG,
   DEFAULT_PARTY_SERVICE_SETTINGS,
   PARTY_WALLET_CONFIG,
 } from "./src/lib/partyWalletCatalog.ts";
 import type {
+  PartyCurrencyConfig,
   PartyDirectMessage,
   PartyGender,
   PartyNotification,
@@ -36,6 +43,7 @@ import type {
   PartySystemMessage,
   PartyUserProfile,
   PartyWalletTransaction,
+  PartyWeeklyTopSupporter,
   PartyWithdrawalRequest,
   StoredPartyRoomRecord,
 } from "./src/types/party.ts";
@@ -986,6 +994,7 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     const wc = Math.max(0, Math.round(u.walletCoins || 0));
     const wd = Math.max(0, Math.round(u.withdrawalDiamonds || 0));
     const wtx = Array.isArray(u.walletTransactions) ? u.walletTransactions.slice(0, 20) : [];
+    const wtg = pruneWeeklyTopGifters(u.weeklyTopGifters, u.weeklyTopGiftersWeekKey);
     const entry: Record<string, unknown> = {};
     if (fl.length > 0) entry.fl = fl;
     if (fg.length > 0) entry.fg = fg;
@@ -1006,6 +1015,39 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
     if (wc > 0) entry.wc = wc;
     if (wd > 0) entry.wd = wd;
     if (wtx.length > 0) entry.wtx = wtx;
+    if ((u.agentLevel || 0) >= 1) {
+      entry.agL = Math.max(1, Math.min(4, Math.round(u.agentLevel || 1)));
+      if (u.agentCode) entry.agC = u.agentCode;
+      if (typeof u.agentCommissionPct === "number" && u.agentCommissionPct > 0) {
+        entry.agP = u.agentCommissionPct;
+      }
+    }
+    if (u.connectedAgentPartyId) entry.agB = u.connectedAgentPartyId;
+    if ((u.agentEarningsDiamonds || 0) > 0) {
+      entry.agE = Math.max(0, Math.round(u.agentEarningsDiamonds || 0));
+    }
+    if ((u.todayLiveMinutes || 0) > 0 && u.liveMinutesDateKey) {
+      entry.tlm = Math.max(0, Math.round(u.todayLiveMinutes || 0));
+      entry.lmd = u.liveMinutesDateKey;
+    }
+    if ((u.weeklyLiveMinutes || 0) > 0 && u.weeklyLiveWeekKey) {
+      entry.wlm = Math.max(0, Math.round(u.weeklyLiveMinutes || 0));
+      entry.wlw = u.weeklyLiveWeekKey;
+    }
+    if ((u.weeklyHostDiamonds || 0) > 0 && u.weeklyHostDiamondsWeekKey) {
+      entry.whd = Math.max(0, Math.round(u.weeklyHostDiamonds || 0));
+      entry.whk = u.weeklyHostDiamondsWeekKey;
+      if ((u.weeklyHostAgentCommissionDiamonds || 0) > 0) {
+        entry.whc = Math.max(0, Math.round(u.weeklyHostAgentCommissionDiamonds || 0));
+      }
+    }
+    if (u.dp && (u.dp.startsWith("data:image/") || u.dp.startsWith("https://")) && u.dp.length <= 45000) {
+      entry.dp = u.dp;
+    }
+    if (wtg.length > 0 && u.weeklyTopGiftersWeekKey) {
+      entry.wtg = wtg;
+      entry.wtk = u.weeklyTopGiftersWeekKey;
+    }
     if (nts.length > 0) entry.nt = nts;
     if (Object.keys(entry).length > 0) {
       socialBackup[u.partyId] = entry;
@@ -1085,6 +1127,13 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
   out.PARTY_SERVICE_SETTINGS = JSON.stringify(
     party.serviceSettings || DEFAULT_PARTY_SERVICE_SETTINGS
   );
+  out.PARTY_CURRENCY_CONFIG = JSON.stringify(
+    party.currencyConfig || DEFAULT_PARTY_CURRENCY_CONFIG
+  );
+  out.PARTY_MIGRATION_FLAGS = JSON.stringify({
+    w0: party.walletZeroResetV1 ? 1 : 0,
+    sl: party.servicesLiveLaunchV1 ? 1 : 0,
+  });
   const withdrawalRows = (party.withdrawalRequests || []).slice(0, 100);
   writeChunkedSetting(out, "PARTY_WITHDRAWALS_CHUNK", JSON.stringify(withdrawalRows));
 
@@ -1622,6 +1671,19 @@ function applyPulledSheetState(
     }
   }
 
+  let sheetHasWalletResetFlag = false;
+  let sheetHasServicesLaunchFlag = false;
+  const pulledMigrationRaw = String(pulledSettingsObj.PARTY_MIGRATION_FLAGS || "").trim().replace(/^'+/, "");
+  if (pulledMigrationRaw.startsWith("{")) {
+    try {
+      const parsedMig = JSON.parse(pulledMigrationRaw) as { w0?: number; sl?: number };
+      sheetHasWalletResetFlag = Number(parsedMig.w0) === 1;
+      sheetHasServicesLaunchFlag = Number(parsedMig.sl) === 1;
+    } catch {
+      // Ignore malformed migration flags
+    }
+  }
+
   const pulledServiceRaw = String(pulledSettingsObj.PARTY_SERVICE_SETTINGS || "").trim().replace(/^'+/, "");
   if (pulledServiceRaw.startsWith("{")) {
     try {
@@ -1638,12 +1700,51 @@ function applyPulledSheetState(
       const localUnpushed = baselineSvc !== undefined && localStr !== baselineSvc;
       const changedInSheet =
         isInitialSheetHydration || baselineSvc === undefined || pulledStr !== baselineSvc;
-      if (!localUnpushed && changedInSheet && pulledStr !== localStr) {
+      const blockLegacyPauseRollback =
+        Boolean(partyData.servicesLiveLaunchV1) && !sheetHasServicesLaunchFlag;
+      if (!blockLegacyPauseRollback && !localUnpushed && changedInSheet && pulledStr !== localStr) {
         partyData.serviceSettings = normalizedPulledSvc;
         changes++;
       }
     } catch {
       // Ignore malformed service settings JSON
+    }
+  }
+
+  const pulledCurrencyRaw = String(pulledSettingsObj.PARTY_CURRENCY_CONFIG || "").trim().replace(/^'+/, "");
+  if (pulledCurrencyRaw.startsWith("{")) {
+    try {
+      const parsedCur = JSON.parse(pulledCurrencyRaw) as Partial<PartyCurrencyConfig>;
+      const partyData = getPartySlice(db);
+      const curLocal = partyData.currencyConfig || DEFAULT_PARTY_CURRENCY_CONFIG;
+      const localCurStr = JSON.stringify(curLocal);
+      const normalizedPulledCur: PartyCurrencyConfig = {
+        coinInrPer1000:
+          typeof parsedCur.coinInrPer1000 === "number" && parsedCur.coinInrPer1000 > 0
+            ? parsedCur.coinInrPer1000
+            : curLocal.coinInrPer1000,
+        diamondInrPer1000:
+          typeof parsedCur.diamondInrPer1000 === "number" && parsedCur.diamondInrPer1000 > 0
+            ? parsedCur.diamondInrPer1000
+            : curLocal.diamondInrPer1000,
+        agentProgramEnabled:
+          typeof parsedCur.agentProgramEnabled === "boolean"
+            ? parsedCur.agentProgramEnabled
+            : curLocal.agentProgramEnabled,
+      };
+      const pulledCurStr = JSON.stringify(normalizedPulledCur);
+      const baselineCur = snap.settings.PARTY_CURRENCY_CONFIG;
+      const localCurUnpushed = baselineCur !== undefined && localCurStr !== baselineCur;
+      const curChangedInSheet =
+        isInitialSheetHydration || baselineCur === undefined || pulledCurStr !== baselineCur;
+      const blockLegacyPauseRollback =
+        Boolean(partyData.servicesLiveLaunchV1) && !sheetHasServicesLaunchFlag;
+      if (!blockLegacyPauseRollback && !localCurUnpushed && curChangedInSheet && pulledCurStr !== localCurStr) {
+        partyData.currencyConfig = normalizedPulledCur;
+        changes++;
+      }
+    } catch {
+      // Ignore malformed currency config JSON
     }
   }
 
@@ -1981,16 +2082,29 @@ function applyPulledSheetState(
       const validSheetPinHash = VALID_SCRYPT_HASH_RE.test(rawPinHash) ? rawPinHash : undefined;
 
       if (!profile) {
+        const partyDataForSlot = getPartySlice(db);
+        const slotAdminSet = new Set(
+          resolvePlatformAdminIds(partyDataForSlot.platformAdminPartyIds).map((id) =>
+            normalizePoppoIdKey(id)
+          )
+        );
+        const isAdminSlot = isOfficialPlatformId(poppoId) || slotAdminSet.has(poppoKey);
+        const skipPreResetSlotBalance =
+          Boolean(partyDataForSlot.walletZeroResetV1) && !sheetHasWalletResetFlag && !isAdminSlot;
         const restoredName = String(rawProf.name || "").trim().slice(0, 48) || `Player ${poppoId}`;
         const restoredPhone = String(rawProf.phone || "").trim().slice(0, 24);
         const restoredDpRaw = String(rawProf.dp || "").trim();
         const restoredDp = decodeDpFromSheet(restoredDpRaw) || "avatar:champagne-crown";
-        const restoredCredits = Number.isFinite(Number(rawProf.credits))
-          ? Math.max(0, Math.round(Number(rawProf.credits)))
-          : Math.max(1000, Math.round(slotData.config.dailyRewardCredits || 100000));
-        const restoredCoins = Number.isFinite(Number(rawProf.poppoCoins))
-          ? Math.max(0, Math.round(Number(rawProf.poppoCoins)))
-          : 0;
+        const restoredCredits = skipPreResetSlotBalance
+          ? 0
+          : Number.isFinite(Number(rawProf.credits))
+            ? Math.max(0, Math.round(Number(rawProf.credits)))
+            : 0;
+        const restoredCoins = skipPreResetSlotBalance
+          ? 0
+          : Number.isFinite(Number(rawProf.poppoCoins))
+            ? Math.max(0, Math.round(Number(rawProf.poppoCoins)))
+            : 0;
 
         profile = {
           poppoId,
@@ -2099,13 +2213,23 @@ function applyPulledSheetState(
 
       // Fun Credits: honor explicit Sheet edits unless the same Credits field has an un-synced local spin/claim
       if (Number.isFinite(sheetCreditsRaw)) {
+        const partyDataForSlot = getPartySlice(db);
+        const slotAdminSet = new Set(
+          resolvePlatformAdminIds(partyDataForSlot.platformAdminPartyIds).map((id) =>
+            normalizePoppoIdKey(id)
+          )
+        );
+        const isAdminSlot = isOfficialPlatformId(profile.poppoId) || slotAdminSet.has(poppoKey);
+        const skipPreResetSlotBalance =
+          Boolean(partyDataForSlot.walletZeroResetV1) && !sheetHasWalletResetFlag && !isAdminSlot;
         const clampedCredits = Math.max(0, Math.round(sheetCreditsRaw));
         const sheetEditedCredits = Boolean(base) && clampedCredits !== base.credits;
         const localEditedCredits = Boolean(base) && profile.credits !== base.credits;
         const shouldAcceptSheetCredits =
-          (isInitialSheetHydration && !base) ||
-          (sheetEditedCredits && (!hasPendingLocalSync || !localEditedCredits)) ||
-          (sheetIsNewer && !hasPendingLocalSync && !localEditedCredits);
+          !skipPreResetSlotBalance &&
+          ((isInitialSheetHydration && !base) ||
+            (sheetEditedCredits && (!hasPendingLocalSync || !localEditedCredits)) ||
+            (sheetIsNewer && !hasPendingLocalSync && !localEditedCredits));
         if (shouldAcceptSheetCredits && clampedCredits !== profile.credits) {
           profile.credits = clampedCredits;
           profileChanged = true;
@@ -2604,12 +2728,30 @@ function applyPulledSheetState(
       const partyKey = normalizePoppoIdKey(partyId);
       pulledPartyKeys.add(partyKey);
 
+      const cleanSheetUid = String(rawUser.googleUid || "").replace(/^'+/, "").trim();
+      const cleanSheetEmail = normalizeCanonicalEmail(rawUser.email || "");
+      const isAdminEmailRow = cleanSheetEmail === "kishoranand390@gmail.com";
+
       let existing = partyData.users.find(
         (u) => normalizePoppoIdKey(u.partyId) === partyKey
       );
-
-      const cleanSheetUid = String(rawUser.googleUid || "").replace(/^'+/, "").trim();
-      const cleanSheetEmail = String(rawUser.email || "").replace(/^'+/, "").trim().toLowerCase();
+      if (!existing && isAdminEmailRow) {
+        // Admin Gmail ALWAYS belongs exclusively to Official TP-501001 — never spawn false duplicates from Sheets
+        existing = partyData.users.find((u) => isOfficialPlatformId(u.partyId));
+        if (existing) {
+          continue;
+        }
+      }
+      if (!existing && cleanSheetUid) {
+        existing = partyData.users.find(
+          (u) => String(u.googleUid || "").trim() === cleanSheetUid
+        );
+      }
+      if (!existing && cleanSheetEmail) {
+        existing = partyData.users.find(
+          (u) => normalizeCanonicalEmail(u.email) === cleanSheetEmail
+        );
+      }
 
       const backup = socialBackupByPartyKey.get(partyKey);
       const sheetNameRaw = String(rawUser.name ?? "").trim();
@@ -2621,17 +2763,6 @@ function applyPulledSheetState(
       const sheetDpRaw = String(rawUser.dp ?? "").replace(/^'+/, "").trim();
       const sheetBioRaw = String(rawUser.bio ?? "").trim().slice(0, 160);
       const sheetXpRaw = Number(rawUser.xp);
-      const sheetWatchMins = Math.max(0, Math.round(Number(rawUser.watchMinutesTotal || 0) || 0));
-      const sheetLiveMins = Math.max(
-        0,
-        Math.round(
-          Number(
-            rawUser.liveMinutesTotal !== undefined
-              ? rawUser.liveMinutesTotal
-              : (backup?.lm ?? 0)
-          ) || 0
-        )
-      );
       const sheetShares = Math.max(0, Math.round(Number(rawUser.sharesCount || 0) || 0));
       const sheetDailyShareKey = String(
         rawUser.dailyShareDateKey !== undefined
@@ -2729,27 +2860,57 @@ function applyPulledSheetState(
         continue;
       }
 
-      const backupWalletCoins =
-        typeof backup?.wc === "number" && Number.isFinite(backup.wc)
+      const adminSetForWallet = new Set(
+        resolvePlatformAdminIds(partyData.platformAdminPartyIds).map((id) => normalizePoppoIdKey(id))
+      );
+      const isAdminUserForWallet = isOfficialPlatformId(partyId) || adminSetForWallet.has(partyKey);
+      const blockLegacyWalletRestore =
+        Boolean(partyData.walletZeroResetV1) && !sheetHasWalletResetFlag && !isAdminUserForWallet;
+
+      const backupWalletCoins = blockLegacyWalletRestore
+        ? 0
+        : typeof backup?.wc === "number" && Number.isFinite(backup.wc)
           ? Math.max(0, Math.round(backup.wc))
           : isOfficialPlatformId(partyId)
             ? PARTY_WALLET_CONFIG.trialSeedCoinsForAdmin
             : 0;
-      const backupWalletDiamonds =
-        typeof backup?.wd === "number" && Number.isFinite(backup.wd)
+      const backupWalletDiamonds = blockLegacyWalletRestore
+        ? 0
+        : typeof backup?.wd === "number" && Number.isFinite(backup.wd)
           ? Math.max(0, Math.round(backup.wd))
           : 0;
-      const backupWalletTxs = Array.isArray(backup?.wtx)
-        ? (backup!.wtx as PartyWalletTransaction[]).slice(0, 40)
-        : [];
+      const backupWalletTxs = blockLegacyWalletRestore
+        ? []
+        : Array.isArray(backup?.wtx)
+          ? (backup!.wtx as PartyWalletTransaction[]).slice(0, 40)
+          : [];
+      const backupWeeklyTopWeekKey = String(backup?.wtk || "").trim();
+      const backupWeeklyTopGifters = pruneWeeklyTopGifters(
+        Array.isArray(backup?.wtg) ? (backup!.wtg as PartyWeeklyTopSupporter[]) : [],
+        backupWeeklyTopWeekKey
+      );
+
+      const backupAgentLevel = Math.max(0, Math.min(4, Math.round(Number(backup?.agL || 0))));
+      const backupAgentCode = typeof backup?.agC === "string" ? backup.agC.trim() : "";
+      const backupAgentPct = typeof backup?.agP === "number" && Number.isFinite(backup.agP) ? backup.agP : 0;
+      const backupBoundAgent = typeof backup?.agB === "string" ? backup.agB.trim() : "";
+      const backupAgentEarnings = Math.max(0, Math.round(Number(backup?.agE || 0)));
+      const backupDp = typeof backup?.dp === "string" ? backup.dp.trim() : "";
+      const backupTodayLiveMins = Math.max(0, Math.round(Number(backup?.tlm || 0)));
+      const backupTodayLiveKey = typeof backup?.lmd === "string" ? backup.lmd.trim() : "";
+      const backupWeekLiveMins = Math.max(0, Math.round(Number(backup?.wlm || 0)));
+      const backupWeekLiveKey = typeof backup?.wlw === "string" ? backup.wlw.trim() : "";
+      const backupWeekHostDia = Math.max(0, Math.round(Number(backup?.whd || 0)));
+      const backupWeekHostDiaKey = typeof backup?.whk === "string" ? backup.whk.trim() : "";
+      const backupWeekHostComm = Math.max(0, Math.round(Number(backup?.whc || 0)));
 
       if (!existing) {
-        const xpVal = Number.isFinite(sheetXpRaw) ? Math.max(0, Math.round(sheetXpRaw)) : 50;
-        const restoredDp = decodePartyDpFromSheet(sheetDpRaw) || "avatar:champagne-crown";
+        const xpVal = Number.isFinite(sheetXpRaw) ? Math.max(0, Math.round(sheetXpRaw)) : 0;
+        const restoredDp = decodePartyDpFromSheet(sheetDpRaw) || decodePartyDpFromSheet(backupDp) || "avatar:champagne-crown";
         existing = {
           partyId,
           googleUid: cleanSheetUid,
-          email: cleanSheetEmail,
+          email: isOfficialPlatformId(partyId) ? "kishoranand390@gmail.com" : cleanSheetEmail,
           name: sheetNameRaw.slice(0, 32) || `Creator ${partyId}`,
           gender: sheetGender,
           dob: /^\d{4}-\d{2}-\d{2}$/.test(sheetDobRaw) ? sheetDobRaw : "",
@@ -2758,8 +2919,15 @@ function applyPulledSheetState(
           bio: sheetBioRaw,
           xp: xpVal,
           level: calculatePartyLevel(xpVal).level,
-          watchMinutesTotal: sheetWatchMins,
-          liveMinutesTotal: sheetLiveMins,
+          watchMinutesTotal: 0,
+          liveMinutesTotal: 0,
+          weeklyLiveRecords: [],
+          ...(backupWeeklyTopGifters.length > 0
+            ? {
+                weeklyTopGifters: backupWeeklyTopGifters,
+                weeklyTopGiftersWeekKey: backupWeeklyTopWeekKey,
+              }
+            : {}),
           sharesCount: sheetShares,
           ...(sheetDailyShareKey ? { dailyShareDateKey: sheetDailyShareKey } : {}),
           ...(sheetDailyShareCount > 0 ? { dailyShareCount: sheetDailyShareCount } : {}),
@@ -2785,6 +2953,20 @@ function applyPulledSheetState(
           walletCoins: backupWalletCoins,
           withdrawalDiamonds: backupWalletDiamonds,
           walletTransactions: backupWalletTxs,
+          agentLevel: backupAgentLevel,
+          ...(backupAgentCode ? { agentCode: backupAgentCode } : {}),
+          agentCommissionPct: backupAgentPct,
+          ...(backupBoundAgent ? { connectedAgentPartyId: backupBoundAgent } : {}),
+          agentEarningsDiamonds: backupAgentEarnings,
+          ...(backupTodayLiveKey ? { liveMinutesDateKey: backupTodayLiveKey, todayLiveMinutes: backupTodayLiveMins } : {}),
+          ...(backupWeekLiveKey ? { weeklyLiveWeekKey: backupWeekLiveKey, weeklyLiveMinutes: backupWeekLiveMins } : {}),
+          ...(backupWeekHostDiaKey
+            ? {
+                weeklyHostDiamondsWeekKey: backupWeekHostDiaKey,
+                weeklyHostDiamonds: backupWeekHostDia,
+                weeklyHostAgentCommissionDiamonds: backupWeekHostComm,
+              }
+            : {}),
           notifications: backupNotifications,
           createdAtIso: String(rawUser.createdAtIso || "").trim() || nowIso,
           updatedAtIso: String(rawUser.updatedAtIso || "").trim() || nowIso,
@@ -2817,17 +2999,18 @@ function applyPulledSheetState(
         userChanged = true;
       }
 
-      // Monotonic counters merge cleanly across instances
-      if (sheetWatchMins > (existing.watchMinutesTotal || 0)) {
-        existing.watchMinutesTotal = sheetWatchMins;
-        userChanged = true;
-      }
-      if (sheetLiveMins > (existing.liveMinutesTotal || 0)) {
-        existing.liveMinutesTotal = sheetLiveMins;
-        userChanged = true;
-      }
+      // Monotonic counters merge cleanly across instances (timing counters retired)
       if (sheetShares > (existing.sharesCount || 0)) {
         existing.sharesCount = sheetShares;
+        userChanged = true;
+      }
+      if (
+        isInitialSheetHydration &&
+        (!existing.weeklyTopGifters || existing.weeklyTopGifters.length === 0) &&
+        backupWeeklyTopGifters.length > 0
+      ) {
+        existing.weeklyTopGifters = backupWeeklyTopGifters;
+        existing.weeklyTopGiftersWeekKey = backupWeeklyTopWeekKey;
         userChanged = true;
       }
       if (sheetDailyShareKey && sheetDailyShareKey === existing.dailyShareDateKey) {
@@ -2838,21 +3021,6 @@ function applyPulledSheetState(
       } else if (sheetDailyShareKey && (!existing.dailyShareDateKey || sheetDailyShareKey > existing.dailyShareDateKey)) {
         existing.dailyShareDateKey = sheetDailyShareKey;
         existing.dailyShareCount = sheetDailyShareCount;
-        userChanged = true;
-      }
-      if (
-        backupDailyRoomKey &&
-        backupDailyRoomKey === existing.dailyRoomMinutesDateKey &&
-        backupDailyRoomCount > (existing.dailyRoomMinutesCount || 0)
-      ) {
-        existing.dailyRoomMinutesCount = backupDailyRoomCount;
-        userChanged = true;
-      } else if (
-        backupDailyRoomKey &&
-        (!existing.dailyRoomMinutesDateKey || backupDailyRoomKey > existing.dailyRoomMinutesDateKey)
-      ) {
-        existing.dailyRoomMinutesDateKey = backupDailyRoomKey;
-        existing.dailyRoomMinutesCount = backupDailyRoomCount;
         userChanged = true;
       }
       if (!existing.lastOnlineAtIso && backupLastOnlineAt) {
@@ -2883,7 +3051,7 @@ function applyPulledSheetState(
       }
 
       // Field-level 3-way merge (base vs local vs Sheet) so manual Google Sheet edits ALWAYS stick
-      // even when the user is actively earning watch XP or Admin did not touch Updated At ISO.
+      // even when Admin did not touch Updated At ISO.
       const localDpLabel = encodePartyDpForSheet(existing.dp);
       const localBlacklistCsv = (existing.blacklist || []).join(", ");
       const localFollowersCsv = (existing.followers || []).join(", ");
@@ -2936,7 +3104,7 @@ function applyPulledSheetState(
           userChanged = true;
         }
       }
-      if (isInitialSheetHydration && !hasPendingLocalSync) {
+      if (isInitialSheetHydration && !hasPendingLocalSync && !blockLegacyWalletRestore) {
         if ((existing.walletCoins === undefined || existing.walletCoins === 0) && backupWalletCoins > 0) {
           existing.walletCoins = backupWalletCoins;
           userChanged = true;
@@ -3009,14 +3177,54 @@ function applyPulledSheetState(
         userChanged = true;
       }
 
-      // XP & direct Level column edits: support editing EITHER XP or Level directly in Google Sheets!
+      if (isInitialSheetHydration && !hasPendingLocalSync) {
+        if ((!existing.dp || existing.dp.startsWith("avatar:")) && backupDp) {
+          const restoredBackupDp = decodePartyDpFromSheet(backupDp);
+          if (restoredBackupDp) {
+            existing.dp = restoredBackupDp;
+            userChanged = true;
+          }
+        }
+        if (!(existing.agentLevel || 0) && backupAgentLevel >= 1) {
+          existing.agentLevel = backupAgentLevel;
+          if (backupAgentCode) existing.agentCode = backupAgentCode;
+          existing.agentCommissionPct = backupAgentPct;
+          userChanged = true;
+        }
+        if (!existing.connectedAgentPartyId && backupBoundAgent) {
+          existing.connectedAgentPartyId = backupBoundAgent;
+          userChanged = true;
+        }
+        if (!(existing.agentEarningsDiamonds || 0) && backupAgentEarnings > 0) {
+          existing.agentEarningsDiamonds = backupAgentEarnings;
+          userChanged = true;
+        }
+        if (!existing.liveMinutesDateKey && backupTodayLiveKey) {
+          existing.liveMinutesDateKey = backupTodayLiveKey;
+          existing.todayLiveMinutes = backupTodayLiveMins;
+          userChanged = true;
+        }
+        if (!existing.weeklyLiveWeekKey && backupWeekLiveKey) {
+          existing.weeklyLiveWeekKey = backupWeekLiveKey;
+          existing.weeklyLiveMinutes = backupWeekLiveMins;
+          userChanged = true;
+        }
+        if (!existing.weeklyHostDiamondsWeekKey && backupWeekHostDiaKey) {
+          existing.weeklyHostDiamondsWeekKey = backupWeekHostDiaKey;
+          existing.weeklyHostDiamonds = backupWeekHostDia;
+          existing.weeklyHostAgentCommissionDiamonds = backupWeekHostComm;
+          userChanged = true;
+        }
+      }
+
+      // XP & direct Level column edits: ONLY apply when baseline exists and local has no pending sync (prevents stale Sheet auto-level-up bugs!)
       const clampedSheetXp = Number.isFinite(sheetXpRaw) ? Math.max(0, Math.round(sheetXpRaw)) : null;
       const clampedSheetLevel = Number.isFinite(sheetLevelRaw)
         ? Math.max(1, Math.min(120, Math.round(sheetLevelRaw)))
         : null;
-      const sheetEditedXp = Boolean(base) && clampedSheetXp !== null && clampedSheetXp !== base.xp;
+      const sheetEditedXp = Boolean(base) && !hasPendingLocalSync && clampedSheetXp !== null && clampedSheetXp !== base.xp;
       const sheetEditedLevel =
-        Boolean(base) && clampedSheetLevel !== null && clampedSheetLevel !== baseLevel;
+        Boolean(base) && !hasPendingLocalSync && clampedSheetLevel !== null && clampedSheetLevel !== baseLevel;
 
       if (sheetEditedXp && clampedSheetXp !== null) {
         if (clampedSheetXp !== existing.xp) {
@@ -3033,13 +3241,15 @@ function applyPulledSheetState(
         }
       } else if (
         clampedSheetXp !== null &&
-        ((isInitialSheetHydration && !base) || (sheetIsNewer && !hasPendingLocalSync))
+        isInitialSheetHydration &&
+        !base &&
+        !hasPendingLocalSync &&
+        clampedSheetXp > 0 &&
+        (existing.xp || 0) === 0
       ) {
-        if (clampedSheetXp !== existing.xp) {
-          existing.xp = clampedSheetXp;
-          existing.level = calculatePartyLevel(clampedSheetXp).level;
-          userChanged = true;
-        }
+        existing.xp = clampedSheetXp;
+        existing.level = calculatePartyLevel(clampedSheetXp).level;
+        userChanged = true;
       }
 
       // Ban status & reason (supports Sheet shortcuts like 6h / 12h / 24h / 7d / PERMANENT / UNBAN)
@@ -3319,6 +3529,19 @@ function applyPulledSheetState(
         }
       }
       changes += deletedPartyKeys.size;
+      partyChangedFromSheet = true;
+    }
+
+    if (
+      deduplicatePartyUsersByIdentity(db, (removedId) => {
+        markAdminDeletionTombstone(db, "partyUsers", removedId);
+      })
+    ) {
+      changes++;
+      partyChangedFromSheet = true;
+    }
+    if (enforceProfessionalLaunchState(db)) {
+      changes++;
       partyChangedFromSheet = true;
     }
   }
@@ -8445,7 +8668,25 @@ export class ErrorOverlay extends (typeof HTMLElement !== "undefined" ? HTMLElem
       const tickDb = ensureDatabase();
       const tickSlot = getSlotSlice(tickDb);
       const rolledOver = pruneSlotRankingHistoryInPlace(tickSlot);
-      if (rolledOver > 0) {
+
+      // Monday 12:00 AM IST Weekly Top 3 auto-clear rollover
+      const tickParty = getPartySlice(tickDb);
+      const currentWeekKey = getWeeklyLiveRecordMeta(Date.now()).weekStartDateKey;
+      let weeklyTopCleared = 0;
+      for (const u of tickParty.users) {
+        if (
+          u.weeklyTopGiftersWeekKey &&
+          u.weeklyTopGiftersWeekKey !== currentWeekKey &&
+          ((u.weeklyTopGifters?.length || 0) > 0 || u.weeklyTopGiftersWeekKey !== currentWeekKey)
+        ) {
+          u.weeklyTopGifters = [];
+          u.weeklyTopGiftersWeekKey = currentWeekKey;
+          u.sheetSynced = false;
+          weeklyTopCleared++;
+        }
+      }
+
+      if (rolledOver > 0 || weeklyTopCleared > 0) {
         saveDatabase(tickDb);
         broadcastPortalUpdate(tickDb);
       }

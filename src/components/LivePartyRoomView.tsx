@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Coins,
   Copy,
   Copyright,
@@ -23,6 +24,7 @@ import {
   ExternalLink,
   FileText,
   Flag,
+  Flame,
   Gem,
   Gift,
   Globe,
@@ -93,7 +95,6 @@ import {
 } from "../lib/firebase";
 import {
   authPartyWithGoogle,
-  claimPartyWatchXp,
   clearPartyDmConversation,
   clearPartyNotifications,
   closePartyRoomApi,
@@ -125,11 +126,14 @@ import {
   deleteFirestoreDm,
   loadFirestoreDmsForMe,
   loadFirestoreFollowState,
+  logGiftEventToFirestore,
   lookupPartyUserInFirestoreById,
   markFirestoreDmsRead,
   saveFollowEdgeToFirestore,
   syncPartyDmToFirestore,
   syncPartyUserToFirestore,
+  syncPartyWalletToFirestore,
+  syncRoomDocToFirestore,
 } from "../lib/partyFirestore";
 import {
   PARTY_CHAT_BUBBLES,
@@ -152,6 +156,7 @@ import {
   isOfficialPlatformId,
   isTimeRestrictionActive,
   normalizePartyIdInput,
+  pruneWeeklyTopGifters,
 } from "../lib/partyEngine";
 import type {
   PartyChatMessage,
@@ -179,8 +184,10 @@ import type {
 import type { LanguageCode } from "../types/portal";
 import {
   DEFAULT_PARTY_SERVICE_SETTINGS,
+  PARTY_ROOM_TAG_OPTIONS,
   PARTY_WALLET_CONFIG,
 } from "../lib/partyWalletCatalog";
+import { playVehicleEntrySound } from "../lib/partySoundEffects";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
 import { PartyAgencyModal } from "./PartyAgencyModal";
 import { PartyAvatar, PartyEntryVehicleArtwork, PartyLevelBadge } from "./PartyLevelBadge";
@@ -400,16 +407,6 @@ function getProfileCardPalette(level: number): ProfileCardPalette {
   };
 }
 
-function formatWatchDuration(totalMinutes: number): string {
-  const mins = Math.max(0, Math.round(totalMinutes || 0));
-  if (mins >= 60) {
-    const hrs = Math.floor(mins / 60);
-    const rem = mins % 60;
-    return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
-  }
-  return `${mins}m`;
-}
-
 function formatElapsedClock(totalSeconds: number): string {
   const sec = Math.max(0, Math.floor(totalSeconds || 0));
   const hrs = Math.floor(sec / 3600);
@@ -537,8 +534,11 @@ export function LivePartyRoomView({
   const [homeUserSearchResults, setHomeUserSearchResults] = useState<PartyPublicUserCard[]>([]);
   const [roomFilterType, setRoomFilterType] = useState<"all" | "open_seats">("all");
   const [roomCountryFilter, setRoomCountryFilter] = useState<string>("ALL");
+  const [roomSortMode, setRoomSortMode] = useState<"trending" | "gifts" | "new">("trending");
+  const [roomTagFilter, setRoomTagFilter] = useState<string>("ALL");
   const [agreedToPrivacy, setAgreedToPrivacy] = useState(false);
   const firestoreSyncedPartyIdRef = useRef<string>("");
+  const lastRoomFirestoreSyncAtRef = useRef<number>(0);
 
   // Instant On-the-Spot Permission Access Prompt Modal
   const [permissionPromptModal, setPermissionPromptModal] =
@@ -602,6 +602,8 @@ export function LivePartyRoomView({
   const [equippingBaggage, setEquippingBaggage] = useState(false);
   const [entryBanner, setEntryBanner] = useState<PartyChatMessage | null>(null);
   const entryBannerTimerRef = useRef<number | null>(null);
+  const lastPlayedEntryIdRef = useRef<string | null>(null);
+  const speakerMutedAllRef = useRef(false);
   const [showCloseRoomConfirm, setShowCloseRoomConfirm] = useState(false);
   const [showRoomHubSheet, setShowRoomHubSheet] = useState(false);
   const [showReactionsPopover, setShowReactionsPopover] = useState(false);
@@ -709,6 +711,7 @@ export function LivePartyRoomView({
   const [roomTheme, setRoomTheme] = useState<PartyRoomTheme>("vanijya-crown");
   const [roomMap, setRoomMap] = useState<PartyRoomMap>("square-grid");
   const [roomSeatCount, setRoomSeatCount] = useState<PartyRoomSeatCount>(16);
+  const [roomTags, setRoomTags] = useState<string[]>(["Chill"]);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
 
@@ -736,6 +739,23 @@ export function LivePartyRoomView({
           return cleanCoins;
         });
       }
+      const currentProfile = profileRef.current;
+      const mergedProfile: PartyUserProfile | null = currentProfile
+        ? {
+            ...currentProfile,
+            walletCoins:
+              typeof next.walletCoins === "number" && Number.isFinite(next.walletCoins)
+                ? Math.max(0, Math.round(next.walletCoins))
+                : currentProfile.walletCoins,
+            withdrawalDiamonds:
+              typeof next.withdrawalDiamonds === "number" && Number.isFinite(next.withdrawalDiamonds)
+                ? Math.max(0, Math.round(next.withdrawalDiamonds))
+                : currentProfile.withdrawalDiamonds,
+            walletTransactions: Array.isArray(next.walletTransactions)
+              ? next.walletTransactions
+              : currentProfile.walletTransactions,
+          }
+        : null;
       setProfile((prev) => {
         if (!prev) return prev;
         return {
@@ -753,6 +773,9 @@ export function LivePartyRoomView({
             : prev.walletTransactions,
         };
       });
+      if (mergedProfile) {
+        void syncPartyWalletToFirestore(mergedProfile).catch(() => {});
+      }
     },
     []
   );
@@ -950,6 +973,7 @@ export function LivePartyRoomView({
   const {
     micActive,
     isMicSpeakingLocal,
+    localMicGain,
     localVoiceBands,
     micError,
     micPermission,
@@ -992,6 +1016,7 @@ export function LivePartyRoomView({
   const recoverAudioAndPeersRef = useRef(recoverAudioAndPeers);
   const micActiveRef = useRef(micActive);
   micActiveRef.current = micActive;
+  speakerMutedAllRef.current = speakerMutedAll;
   const onToastRef = useRef(onToast);
   useEffect(() => {
     handleIncomingSignalRef.current = handleIncomingSignal;
@@ -1678,6 +1703,13 @@ export function LivePartyRoomView({
             if (curMe && latestSavedProfileUpdatedAtRef.current) {
               applyUserProfileSync(curMe);
             }
+            if (curMe && room.hostPartyId === curMe.partyId) {
+              const nowMs = Date.now();
+              if (type === "room_joined" || nowMs - lastRoomFirestoreSyncAtRef.current >= 8000) {
+                lastRoomFirestoreSyncAtRef.current = nowMs;
+                void syncRoomDocToFirestore(room).catch(() => {});
+              }
+            }
             setPinPromptRoom(null);
             setPinInput("");
             if (wasAlreadyInSameRoom) {
@@ -1704,6 +1736,7 @@ export function LivePartyRoomView({
             latestSavedProfileUpdatedAtRef.current = updated.updatedAtIso || latestSavedProfileUpdatedAtRef.current;
             setProfile(updated);
             applyUserProfileSync(updated);
+            void syncPartyWalletToFirestore(updated).catch(() => {});
             if (!showProfileModalRef.current) {
               syncProfileForm(updated);
             }
@@ -1727,11 +1760,15 @@ export function LivePartyRoomView({
               window.clearTimeout(entryBannerTimerRef.current);
               entryBannerTimerRef.current = null;
             }
+            if (lastPlayedEntryIdRef.current !== chatMsg.id) {
+              lastPlayedEntryIdRef.current = chatMsg.id;
+              playVehicleEntrySound(chatMsg.entryBadgeId, speakerMutedAllRef.current);
+            }
             setEntryBanner(chatMsg);
             entryBannerTimerRef.current = window.setTimeout(() => {
               setEntryBanner((curr) => (curr?.id === chatMsg.id ? null : curr));
               entryBannerTimerRef.current = null;
-            }, 4000);
+            }, 3900);
           }
           return;
         }
@@ -2436,49 +2473,6 @@ export function LivePartyRoomView({
     return () => window.clearInterval(id);
   }, [activeRoom?.roomId]);
 
-  // Watch / Live Time XP Heartbeat (active tab OR active live mic in background)
-  useEffect(() => {
-    if (!activeRoom || !profile) return;
-    const roomId = activeRoom.roomId;
-    const id = window.setInterval(async () => {
-      if (
-        typeof document !== "undefined" &&
-        document.visibilityState === "hidden" &&
-        !micActiveRef.current
-      ) {
-        return;
-      }
-      const seqBefore = profileMutationSeqRef.current;
-      try {
-        const res = await claimPartyWatchXp(roomId, tokenRef.current || undefined);
-        if (res.profile) {
-          const fresh = res.profile;
-          setProfile((prev) => {
-            if (!prev) return fresh;
-            const savedAtTs = Date.parse(latestSavedProfileUpdatedAtRef.current || "");
-            const freshAtTs = Date.parse(fresh.updatedAtIso || "");
-            const wasMutated =
-              seqBefore !== profileMutationSeqRef.current ||
-              (!Number.isNaN(savedAtTs) && !Number.isNaN(freshAtTs) && freshAtTs < savedAtTs);
-            if (!wasMutated) return fresh;
-            return {
-              ...fresh,
-              name: prev.name,
-              dp: prev.dp,
-              bio: prev.bio,
-              gender: prev.gender,
-              dob: prev.dob,
-              updatedAtIso: prev.updatedAtIso,
-            };
-          });
-        }
-      } catch {
-        // Ignore transient heartbeat errors
-      }
-    }, 60_000);
-    return () => window.clearInterval(id);
-  }, [activeRoom?.roomId, profile?.partyId]);
-
   // Global Team Party ID / Name Search (debounced — Express + Firebase Firestore exact ID fallback)
   useEffect(() => {
     const q = searchQuery.trim();
@@ -2860,6 +2854,7 @@ export function LivePartyRoomView({
           theme: roomTheme,
           roomMap: "square-grid",
           seatCount: roomSeatCount,
+          tags: roomTags.length > 0 ? roomTags : ["Chill"],
         },
         tokenRef.current || undefined
       );
@@ -2867,6 +2862,8 @@ export function LivePartyRoomView({
       setShowCreateModal(false);
       setRoomPin("");
       onToast(res.message);
+      lastRoomFirestoreSyncAtRef.current = Date.now();
+      void syncRoomDocToFirestore(res.room).catch(() => {});
       // Immediately join via WebSocket so live voice & chat activate
       sendWsMessage({ type: "join_room", roomId: res.room.roomId });
       setActiveRoom(res.room);
@@ -2945,6 +2942,7 @@ export function LivePartyRoomView({
   // Immediately closes room across Public & Private lobbies for ALL users in real time!
   const handleEndRoom = async () => {
     if (!activeRoom || closingRoom) return;
+    const closedRoomSnapshot = activeRoom;
     const targetRoomId = activeRoom.roomId;
     activeRoomPinRef.current = null;
     setClosingRoom(true);
@@ -2965,6 +2963,9 @@ export function LivePartyRoomView({
       const res = await closePartyRoomApi(targetRoomId, tokenRef.current || undefined);
       setRooms(res.rooms || []);
       stopVoice();
+      if (closedRoomSnapshot.hostPartyId === profile?.partyId) {
+        void syncRoomDocToFirestore({ ...closedRoomSnapshot, isActive: false }).catch(() => {});
+      }
       setActiveRoom(null);
       setShowInviteModal(false);
       setHostSeatMenuTarget(null);
@@ -3997,16 +3998,45 @@ export function LivePartyRoomView({
           ? privateRooms
           : rooms;
     const q = roomSearchQuery.trim().toLowerCase();
-    return source.filter((r) => {
+    const matched = source.filter((r) => {
       if (roomFilterType === "open_seats" && r.seatedCount >= (r.seatCount || 9)) return false;
       if (roomCountryFilter !== "ALL" && r.hostCountry !== roomCountryFilter) return false;
+      if (roomTagFilter !== "ALL") {
+        const roomTagsList = Array.isArray(r.tags) ? r.tags : [];
+        if (!roomTagsList.includes(roomTagFilter)) return false;
+      }
       if (q) {
-        const hay = `${r.title} ${r.hostName} ${r.hostPartyId} ${r.roomId} ${r.hostCountry}`.toLowerCase();
+        const tagsStr = Array.isArray(r.tags) ? r.tags.join(" ") : "";
+        const hay = `${r.title} ${r.hostName} ${r.hostPartyId} ${r.roomId} ${r.hostCountry} ${tagsStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [privateRooms, publicRooms, roomCountryFilter, roomFilterType, roomSearchQuery, roomVisibilityFilter, rooms]);
+    return [...matched].sort((a, b) => {
+      if (roomSortMode === "gifts") {
+        const giftDiff = (b.roomContributionCoins || 0) - (a.roomContributionCoins || 0);
+        if (giftDiff !== 0) return giftDiff;
+      } else if (roomSortMode === "new") {
+        const timeDiff = Date.parse(b.createdAtIso || "") - Date.parse(a.createdAtIso || "");
+        if (Number.isFinite(timeDiff) && timeDiff !== 0) return timeDiff;
+      } else {
+        const scoreA = a.trendingScore ?? a.viewerCount * 15 + a.seatedCount * 20 + Math.round((a.roomContributionCoins || 0) / 50);
+        const scoreB = b.trendingScore ?? b.viewerCount * 15 + b.seatedCount * 20 + Math.round((b.roomContributionCoins || 0) / 50);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+      }
+      return b.viewerCount - a.viewerCount;
+    });
+  }, [
+    privateRooms,
+    publicRooms,
+    roomCountryFilter,
+    roomFilterType,
+    roomSearchQuery,
+    roomSortMode,
+    roomTagFilter,
+    roomVisibilityFilter,
+    rooms,
+  ]);
 
   const followedLiveRooms = useMemo(() => {
     const followingSet = new Set(
@@ -4782,21 +4812,25 @@ export function LivePartyRoomView({
                 </span>
               </button>
 
-              {/* Direct Broadcast Close (X) Button for Host */}
-              {amIHost && (
-                <button
-                  type="button"
-                  disabled={closingRoom}
-                  onClick={() => setShowCloseRoomConfirm(true)}
-                  className={`flex shrink-0 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white shadow-sm transition-colors hover:border-rose-400/70 hover:bg-rose-600 disabled:opacity-60 ${
-                    isSplitView ? "h-8 w-8" : "h-8 w-8 min-[390px]:h-9 min-[390px]:w-9"
-                  }`}
-                  aria-label="Close Live Room"
-                  title="Close Live Room"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
+              {/* Direct Room Quit / Broadcast Close (X) Button for All Room Users */}
+              <button
+                type="button"
+                disabled={amIHost && closingRoom}
+                onClick={() => {
+                  if (amIHost) {
+                    setShowCloseRoomConfirm(true);
+                  } else {
+                    handleLeaveRoom();
+                  }
+                }}
+                className={`flex shrink-0 items-center justify-center rounded-full border border-white/30 bg-black/50 text-white shadow-sm transition-colors hover:border-rose-400/70 hover:bg-rose-600 disabled:opacity-60 ${
+                  isSplitView ? "h-9 w-9" : "h-10 w-10 min-[390px]:h-11 min-[390px]:w-11"
+                }`}
+                aria-label={amIHost ? "Close Live Room" : "Quit Room"}
+                title={amIHost ? "Close Live Room" : "Quit Room"}
+              >
+                <X className="h-4.5 w-4.5" />
+              </button>
             </div>
           </header>
 
@@ -4844,65 +4878,34 @@ export function LivePartyRoomView({
               />
               <PartyReactionMatchOverlay matchEvent={reactionMatchEvent} />
 
-              {/* Full-Room VIP Realistic Vehicle Entry Showcase (DP + Level + Name shown cleanly once) */}
+              {/* Lower-Half Vehicle-Only Room Entry Animation (Never Covers Host Seat) */}
               <AnimatePresence>
-                {!isSplitView &&
-                  entryBanner &&
-                  (() => {
-                    const badge = getPartyEntryBadge(
-                      entryBanner.senderLevel,
-                      entryBanner.entryBadgeId
-                    );
-                    return (
-                      <motion.div
-                        key={entryBanner.id}
-                        initial={{ opacity: 0, x: -72, scale: 0.94 }}
-                        animate={{ opacity: 1, x: 0, scale: 1 }}
-                        exit={{ opacity: 0, x: 72, scale: 0.96 }}
-                        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                        className={`pointer-events-none fixed inset-x-0 top-[14%] z-40 mx-auto w-[96vw] max-w-4xl px-2 sm:top-[11%] sm:px-6`}
-                      >
-                        <div
-                          className={`relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl border-2 bg-gradient-to-r px-3.5 py-2.5 text-[#FFFDF7] shadow-[0_18px_50px_rgba(0,0,0,0.8)] backdrop-blur-xl sm:gap-5 sm:px-5 sm:py-3 ${badge.bannerGradient} ${badge.borderClass} ${badge.glowClass}`}
-                        >
-                          {/* Full-Room Sweeping Spotlight */}
-                          <div
-                            aria-hidden="true"
-                            className="tp-entry-sweep pointer-events-none absolute inset-y-0 left-0 w-2/5 bg-gradient-to-r from-transparent via-white/25 to-transparent"
-                          />
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_75%_50%,rgba(255,244,210,0.16),transparent_62%)]"
-                          />
-
-                          {/* Left: DP + Level + Name (Only, 1 time!) */}
-                          <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
-                            <PartyAvatar
-                              dp={entryBanner.senderDp}
-                              name={entryBanner.senderName}
-                              level={entryBanner.senderLevel}
-                              showFrame
-                              size="md"
-                            />
-                            <div className="min-w-0">
-                              <PartyLevelBadge level={entryBanner.senderLevel} size="sm" />
-                              <p className="mt-1 truncate text-sm font-black tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] sm:text-base">
-                                {entryBanner.senderName}
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Right: Realistic Studio Luxury Vehicle */}
-                          <PartyEntryVehicleArtwork
-                            level={entryBanner.senderLevel}
-                            entryBadgeId={entryBanner.entryBadgeId}
-                            size="stage"
-                            className="relative z-10"
-                          />
-                        </div>
-                      </motion.div>
-                    );
-                  })()}
+                {!isSplitView && entryBanner && (
+                  <motion.div
+                    key={entryBanner.id}
+                    initial={{ opacity: 0, x: "-65vw", scale: 0.92 }}
+                    animate={{
+                      opacity: [0, 1, 1, 1, 0],
+                      x: ["-65vw", "-4vw", "0vw", "6vw", "70vw"],
+                      scale: [0.92, 1.04, 1.06, 1.02, 0.95],
+                    }}
+                    exit={{ opacity: 0, x: "75vw" }}
+                    transition={{
+                      duration: 3.75,
+                      times: [0, 0.18, 0.5, 0.82, 1],
+                      ease: "easeInOut",
+                    }}
+                    className="pointer-events-none fixed inset-x-0 bottom-[25%] z-40 flex items-center justify-center sm:bottom-[20%]"
+                    aria-hidden="true"
+                  >
+                    <PartyEntryVehicleArtwork
+                      level={entryBanner.senderLevel}
+                      entryBadgeId={entryBanner.entryBadgeId}
+                      size="stage"
+                      className="scale-110 sm:scale-125"
+                    />
+                  </motion.div>
+                )}
               </AnimatePresence>
 
               {/* Sticky On-Screen Live Gift Banner */}
@@ -4927,15 +4930,44 @@ export function LivePartyRoomView({
                     pk.status === "active"
                       ? Math.max(0, Math.ceil((pk.endsAtMs - liveClockNowMs) / 1000))
                       : 0;
+                  const isUrgentCountdown = pk.status === "active" && remainSec > 0 && remainSec <= 30;
+                  const mvpSupporter =
+                    pk.mvpSupporter ||
+                    (activeRoom.topContributors?.[0]
+                      ? {
+                          partyId: activeRoom.topContributors[0].partyId,
+                          name: activeRoom.topContributors[0].name,
+                          dp: activeRoom.topContributors[0].dp,
+                          coins: activeRoom.topContributors[0].coins,
+                        }
+                      : undefined);
                   return (
-                    <div className="relative z-20 mb-1.5 w-full max-w-lg rounded-2xl border border-amber-300/35 bg-black/65 px-3 py-2 text-white shadow-lg backdrop-blur-md">
+                    <div
+                      className={`relative z-20 mb-1.5 w-full max-w-lg rounded-2xl border px-3 py-2 text-white shadow-lg backdrop-blur-md transition-colors ${
+                        isUrgentCountdown
+                          ? "border-rose-400/80 bg-gradient-to-r from-rose-950/85 via-black/80 to-amber-950/85 ring-1 ring-rose-400/50"
+                          : "border-amber-300/35 bg-black/65"
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold">
                         <span className="flex items-center gap-1 truncate text-[#FDE047]">
                           <Swords className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">{pk.title}</span>
+                          {isUrgentCountdown && (
+                            <span className="animate-pulse rounded bg-rose-600 px-1.5 py-0.5 text-[8.5px] font-black text-white uppercase">
+                              Final 30s
+                            </span>
+                          )}
                         </span>
                         <div className="flex shrink-0 items-center gap-2">
-                          <span className="font-mono-tabular text-amber-100">
+                          <span
+                            className={`font-mono-tabular inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 ${
+                              isUrgentCountdown
+                                ? "animate-pulse bg-rose-600/85 font-black text-white"
+                                : "text-amber-100"
+                            }`}
+                          >
+                            <Clock className="h-2.5 w-2.5" />
                             {pk.status === "active"
                               ? formatElapsedClock(remainSec)
                               : pk.winnerSide === "draw"
@@ -4982,18 +5014,30 @@ export function LivePartyRoomView({
                         />
                       </div>
 
-                      {(pk.leftTopSupporter || pk.rightTopSupporter) && (
-                        <div className="mt-1 flex items-center justify-between gap-2 text-[9.5px] font-medium text-amber-100/75">
-                          <span className="truncate">
-                            {pk.leftTopSupporter
-                              ? `MVP: ${pk.leftTopSupporter.name} (${pk.leftTopSupporter.coins.toLocaleString("en-IN")})`
-                              : ""}
-                          </span>
-                          <span className="truncate text-right">
-                            {pk.rightTopSupporter
-                              ? `MVP: ${pk.rightTopSupporter.name} (${pk.rightTopSupporter.coins.toLocaleString("en-IN")})`
-                              : ""}
-                          </span>
+                      {(mvpSupporter || pk.leftTopSupporter || pk.rightTopSupporter) && (
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[9.5px] font-medium text-amber-100/85">
+                          {mvpSupporter && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/35 bg-amber-400/15 px-1.5 py-0.5 font-extrabold text-[#FDE047]">
+                              <Crown className="h-2.5 w-2.5 shrink-0 text-[#FDE047]" />
+                              <span className="max-w-[140px] truncate">
+                                Top Crown: {mvpSupporter.name}
+                              </span>
+                              <span className="font-mono-tabular text-amber-200">
+                                ({mvpSupporter.coins.toLocaleString("en-IN")})
+                              </span>
+                            </span>
+                          )}
+                          {(pk.leftTopSupporter || pk.rightTopSupporter) && (
+                            <span className="ml-auto truncate text-[9px] text-amber-100/70">
+                              {pk.leftTopSupporter
+                                ? `L: ${pk.leftTopSupporter.name} (${pk.leftTopSupporter.coins.toLocaleString("en-IN")})`
+                                : ""}
+                              {pk.leftTopSupporter && pk.rightTopSupporter ? " · " : ""}
+                              {pk.rightTopSupporter
+                                ? `R: ${pk.rightTopSupporter.name} (${pk.rightTopSupporter.coins.toLocaleString("en-IN")})`
+                                : ""}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -5467,7 +5511,7 @@ export function LivePartyRoomView({
                         {m.type === "system" ? (
                           <p className="font-semibold">{m.text}</p>
                         ) : m.type === "entry" ? (
-                          <div className="relative z-10 flex items-center gap-2">
+                          <div className="relative z-10 flex flex-wrap items-center gap-1.5">
                             <PartyAvatar
                               dp={m.senderDp}
                               name={m.senderName}
@@ -5482,6 +5526,9 @@ export function LivePartyRoomView({
                             >
                               {m.senderName}
                             </button>
+                            <span className="text-[11px] font-semibold text-white/90">
+                              joined the room
+                            </span>
                           </div>
                         ) : (
                           <div className="relative z-10 flex flex-wrap items-center gap-1.5">
@@ -5732,9 +5779,67 @@ export function LivePartyRoomView({
             </div>
           )}
 
-          {/* CLEAN PRO-LIVE BOTTOM DOCK: Always-Visible Comment Bar + Mic/Sit + Speaker + Reactions + Room Hub */}
+          {/* CLEAN PRO-LIVE BOTTOM DOCK: Quick Emoji Strip + Comment Bar + Mic/Gain + Speaker + Reactions + Room Hub */}
           {!isSplitView && (
             <footer className="relative z-30 shrink-0 border-t border-[#E2B257]/25 bg-black/80 px-2.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-lg sm:px-4">
+              {/* 1-Tap Quick Emoji Reaction Strip */}
+              <div className="mx-auto mb-1.5 flex max-w-6xl items-center justify-between gap-1.5 overflow-x-auto [scrollbar-width:none]">
+                <div className="flex items-center gap-1">
+                  {[
+                    { id: "dil-love", emoji: "❤️", label: "Dil" },
+                    { id: "flame-roast", emoji: "🔥", label: "Fire" },
+                    { id: "swag-crown", emoji: "👑", label: "King" },
+                    { id: "diamond-flex", emoji: "💎", label: "VIP" },
+                    { id: "flying-kiss", emoji: "😘", label: "Kiss" },
+                    { id: "angry-rage", emoji: "😡", label: "Angry" },
+                  ].map((qr) => (
+                    <button
+                      key={qr.id}
+                      type="button"
+                      onClick={() =>
+                        sendWsMessage({
+                          type: "reaction_send",
+                          roomId: activeRoom.roomId,
+                          reactionId: qr.id,
+                          ...(reactionTargetSeatIdx !== null
+                            ? { targetSeatIndex: reactionTargetSeatIdx }
+                            : {}),
+                        })
+                      }
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-white/8 px-2 text-[11px] font-bold text-white/90 transition-transform hover:border-amber-300/50 hover:bg-white/15 active:scale-95"
+                      title={`Quick Send ${qr.label}`}
+                    >
+                      <span>{qr.emoji}</span>
+                      <span className="hidden text-[10px] text-amber-100/80 sm:inline">
+                        {qr.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {mySeat && !mySeat.isSelfMuted && !mySeat.isMutedByHost && !isMicBanned && (
+                  <div
+                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/25 bg-emerald-950/50 px-2 py-1 text-[10px] font-bold text-emerald-200"
+                    title={`Live Mic Gain: ${localMicGain}%`}
+                  >
+                    <span>Mic Gain</span>
+                    <div className="flex h-2.5 items-end gap-0.5">
+                      {[18, 38, 62, 84].map((threshold, barIdx) => (
+                        <span
+                          key={barIdx}
+                          className={`w-1 rounded-xs transition-all duration-100 ${
+                            localMicGain >= threshold ? "bg-emerald-400" : "bg-white/20"
+                          }`}
+                          style={{ height: `${5 + barIdx * 2}px` }}
+                        />
+                      ))}
+                    </div>
+                    <span className="font-mono-tabular w-7 text-right text-[9.5px] text-emerald-300">
+                      {localMicGain}%
+                    </span>
+                  </div>
+                )}
+              </div>
+
               <div className="mx-auto flex max-w-6xl items-center gap-1.5 sm:gap-2">
                 {/* Wide Always-Visible Comment Input */}
                 <form onSubmit={handleSendChat} className="flex min-w-[120px] flex-1 items-center gap-1.5">
@@ -5778,13 +5883,14 @@ export function LivePartyRoomView({
                         !isMicBanned &&
                         (isMicSpeakingLocal || mySeat.isSpeaking)
                     );
+                    const micMutedNow = mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned;
                     return (
                       <button
                         type="button"
                         onClick={() => void handleToggleMyMic()}
                         disabled={mySeat.isMutedByHost || isMicBanned}
                         className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-extrabold whitespace-nowrap shadow-md transition-colors disabled:opacity-60 ${
-                          mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned
+                          micMutedNow
                             ? "bg-rose-600 text-white hover:bg-rose-500"
                             : myMicSpeaking
                               ? "animate-pulse bg-emerald-500 text-white ring-2 ring-emerald-300/80 shadow-[0_0_16px_rgba(52,211,153,0.75)]"
@@ -5798,14 +5904,27 @@ export function LivePartyRoomView({
                               : mySeat.isSelfMuted
                                 ? "Tap to Allow Mic & Unmute"
                                 : myMicSpeaking
-                                  ? "Speaking Live (Tap to Mute)"
-                                  : "Mic Ready — Speak to light green (Tap to Mute)"
+                                  ? `Speaking Live (${localMicGain}%) — Tap to Mute`
+                                  : `Mic Ready (${localMicGain}%) — Tap to Mute`
                         }
                       >
-                        {mySeat.isSelfMuted || mySeat.isMutedByHost || isMicBanned ? (
+                        {micMutedNow ? (
                           <MicOff className="h-4 w-4" />
                         ) : (
                           <Mic className="h-4 w-4" />
+                        )}
+                        {!micMutedNow && (
+                          <span className="flex h-3 items-end gap-0.5 sm:hidden" aria-hidden="true">
+                            {[20, 50, 80].map((t, idx) => (
+                              <span
+                                key={idx}
+                                className={`w-0.5 rounded-xs ${
+                                  localMicGain >= t ? "bg-emerald-200" : "bg-white/30"
+                                }`}
+                                style={{ height: `${5 + idx * 3}px` }}
+                              />
+                            ))}
+                          </span>
                         )}
                         <span className="hidden sm:inline">
                           {isMicBanned
@@ -6218,8 +6337,13 @@ export function LivePartyRoomView({
                       equippedFrameId: profile.equippedFrameId,
                       equippedEntryBadgeId: profile.equippedEntryBadgeId,
                       equippedChatBubbleId: profile.equippedChatBubbleId,
-                      watchMinutesTotal: profile.watchMinutesTotal,
-                      liveMinutesTotal: profile.liveMinutesTotal || 0,
+                      watchMinutesTotal: 0,
+                      liveMinutesTotal: 0,
+                      weeklyTopGifters: pruneWeeklyTopGifters(
+                        profile.weeklyTopGifters,
+                        profile.weeklyTopGiftersWeekKey
+                      ),
+                      weeklyTopGiftersWeekKey: profile.weeklyTopGiftersWeekKey,
                       sharesCount: profile.sharesCount,
                       isBanned,
                       isGlobalCommentMuted: isTimeRestrictionActive(
@@ -6603,87 +6727,137 @@ export function LivePartyRoomView({
                     </div>
                   )}
 
-                  {/* Quick Country / Filter Strip (Clean Poppo Bar) */}
-                  <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoomCountryFilter("ALL");
-                        setRoomVisibilityFilter("all");
-                        setRoomFilterType("all");
-                      }}
-                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                        roomCountryFilter === "ALL" &&
-                        roomVisibilityFilter === "all" &&
-                        roomFilterType === "all"
-                          ? "bg-[#FFE4EC] text-[#E11D48]"
-                          : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
-                      }`}
-                    >
-                      Popular
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRoomCountryFilter((prev) => (prev === "India" ? "ALL" : "India"))
-                      }
-                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                        roomCountryFilter === "India"
-                          ? "bg-[#FFE4EC] text-[#E11D48]"
-                          : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
-                      }`}
-                    >
-                      🇮🇳 India
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRoomVisibilityFilter((prev) => (prev === "public" ? "all" : "public"))
-                      }
-                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                        roomVisibilityFilter === "public"
-                          ? "bg-[#FFE4EC] text-[#E11D48]"
-                          : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
-                      }`}
-                    >
-                      Public ({publicRooms.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRoomVisibilityFilter((prev) => (prev === "private" ? "all" : "private"))
-                      }
-                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                        roomVisibilityFilter === "private"
-                          ? "bg-[#FFE4EC] text-[#E11D48]"
-                          : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
-                      }`}
-                    >
-                      Locked ({privateRooms.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRoomFilterType((prev) =>
-                          prev === "open_seats" ? "all" : "open_seats"
-                        )
-                      }
-                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                        roomFilterType === "open_seats"
-                          ? "bg-[#FFE4EC] text-[#E11D48]"
-                          : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
-                      }`}
-                    >
-                      Open Seats
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void loadLobbyState()}
-                      aria-label="Refresh live feed"
-                      className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-stone-500 ring-1 ring-stone-200/80 hover:text-stone-900"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </button>
+                  {/* Discovery Sort & Quick Filter Strip */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+                      <button
+                        type="button"
+                        onClick={() => setRoomSortMode("trending")}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors ${
+                          roomSortMode === "trending"
+                            ? "bg-stone-900 text-white"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        <Flame className="h-3.5 w-3.5 text-rose-500" />
+                        <span>Trending</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRoomSortMode("gifts")}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors ${
+                          roomSortMode === "gifts"
+                            ? "bg-stone-900 text-white"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        <Gift className="h-3.5 w-3.5 text-amber-500" />
+                        <span>Hot Gifts</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRoomSortMode("new")}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors ${
+                          roomSortMode === "new"
+                            ? "bg-stone-900 text-white"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-sky-500" />
+                        <span>New</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRoomCountryFilter((prev) => (prev === "India" ? "ALL" : "India"))
+                        }
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                          roomCountryFilter === "India"
+                            ? "bg-[#FFE4EC] text-[#E11D48]"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        🇮🇳 India
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRoomVisibilityFilter((prev) => (prev === "public" ? "all" : "public"))
+                        }
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                          roomVisibilityFilter === "public"
+                            ? "bg-[#FFE4EC] text-[#E11D48]"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        Public ({publicRooms.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRoomVisibilityFilter((prev) => (prev === "private" ? "all" : "private"))
+                        }
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                          roomVisibilityFilter === "private"
+                            ? "bg-[#FFE4EC] text-[#E11D48]"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        Locked ({privateRooms.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRoomFilterType((prev) =>
+                            prev === "open_seats" ? "all" : "open_seats"
+                          )
+                        }
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                          roomFilterType === "open_seats"
+                            ? "bg-[#FFE4EC] text-[#E11D48]"
+                            : "bg-white text-stone-600 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        Open Seats
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void loadLobbyState()}
+                        aria-label="Refresh live feed"
+                        className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-stone-500 ring-1 ring-stone-200/80 hover:text-stone-900"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Host Tag Filter Strip */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+                      <button
+                        type="button"
+                        onClick={() => setRoomTagFilter("ALL")}
+                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                          roomTagFilter === "ALL"
+                            ? "bg-[#FFE4EC] text-[#E11D48]"
+                            : "bg-white text-stone-500 ring-1 ring-stone-200/80 hover:text-stone-900"
+                        }`}
+                      >
+                        All Tags
+                      </button>
+                      {PARTY_ROOM_TAG_OPTIONS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => setRoomTagFilter((prev) => (prev === tag ? "ALL" : tag))}
+                          className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            roomTagFilter === tag
+                              ? "bg-[#FFE4EC] text-[#E11D48]"
+                              : "bg-white text-stone-500 ring-1 ring-stone-200/80 hover:text-stone-900"
+                          }`}
+                        >
+                          #{tag}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {rooms.length === 0 ? (
@@ -6730,6 +6904,8 @@ export function LivePartyRoomView({
                               setRoomSearchQuery("");
                               setRoomFilterType("all");
                               setRoomCountryFilter("ALL");
+                              setRoomSortMode("trending");
+                              setRoomTagFilter("ALL");
                             }}
                             className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-stone-900 px-4 text-xs font-extrabold text-white"
                           >
@@ -6778,6 +6954,18 @@ export function LivePartyRoomView({
 
                             {/* Bottom Host & Room Title */}
                             <div className="absolute right-2.5 bottom-2.5 left-2.5 text-white">
+                              {Array.isArray(room.tags) && room.tags.length > 0 && (
+                                <div className="mb-1 flex flex-wrap gap-1">
+                                  {room.tags.slice(0, 2).map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded bg-black/55 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 backdrop-blur-xs"
+                                    >
+                                      #{tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               <p className="truncate text-[13px] leading-tight font-extrabold drop-shadow-sm">
                                 {room.title}
                               </p>
@@ -6840,6 +7028,18 @@ export function LivePartyRoomView({
                               </div>
 
                               <div className="absolute right-2.5 bottom-2.5 left-2.5 text-white">
+                                {Array.isArray(room.tags) && room.tags.length > 0 && (
+                                  <div className="mb-1 flex flex-wrap gap-1">
+                                    {room.tags.slice(0, 2).map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="rounded bg-black/55 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 backdrop-blur-xs"
+                                      >
+                                        #{tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                                 <p className="truncate text-[13px] leading-tight font-extrabold drop-shadow-sm">
                                   {room.title}
                                 </p>
@@ -6904,6 +7104,18 @@ export function LivePartyRoomView({
                                   {getCountryMeta(room.hostCountry).flag} {room.hostName} ·{" "}
                                   <span className="font-mono-tabular">{room.roomId}</span>
                                 </p>
+                                {Array.isArray(room.tags) && room.tags.length > 0 && (
+                                  <div className="mt-1 flex flex-wrap gap-1">
+                                    {room.tags.slice(0, 3).map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700"
+                                      >
+                                        #{tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
 
                                 <div className="mt-2 flex items-center justify-between gap-2">
                                   {room.isLocked ? (
@@ -7300,11 +7512,6 @@ export function LivePartyRoomView({
                 /* SECTION 4: ME / PROFILE SECTION (CLEAN POPPO LAYOUT WITH EXISTING FEATURES ONLY) */
                 <div className="space-y-3 pb-10">
                   {(() => {
-                    const palette = getProfileCardPalette(myLevelMeta.level);
-                    const myEntryBadge = getPartyEntryBadge(
-                      myLevelMeta.level,
-                      profile.equippedEntryBadgeId
-                    );
                     const openMyCard = () =>
                       void handleInspectUser(profile.partyId, {
                         partyId: profile.partyId,
@@ -7320,8 +7527,8 @@ export function LivePartyRoomView({
                         equippedFrameId: profile.equippedFrameId,
                         equippedEntryBadgeId: profile.equippedEntryBadgeId,
                         equippedChatBubbleId: profile.equippedChatBubbleId,
-                        watchMinutesTotal: profile.watchMinutesTotal,
-                        liveMinutesTotal: profile.liveMinutesTotal || 0,
+                        watchMinutesTotal: 0,
+                        liveMinutesTotal: 0,
                         sharesCount: profile.sharesCount,
                         isBanned,
                         isGlobalCommentMuted: isTimeRestrictionActive(
@@ -7342,20 +7549,29 @@ export function LivePartyRoomView({
                         isOnline: true,
                         lastOnlineAtIso: profile.lastOnlineAtIso,
                         lastOfflineAtIso: profile.lastOfflineAtIso,
-                        weeklyLiveRecords: profile.weeklyLiveRecords,
+                        weeklyTopGifters: pruneWeeklyTopGifters(
+                          profile.weeklyTopGifters,
+                          profile.weeklyTopGiftersWeekKey
+                        ),
+                        weeklyTopGiftersWeekKey: profile.weeklyTopGiftersWeekKey,
                       });
+
+                    const myWeeklyTop3 = pruneWeeklyTopGifters(
+                      profile.weeklyTopGifters,
+                      profile.weeklyTopGiftersWeekKey
+                    );
 
                     return (
                       <>
                         {/* Identity Row + Clean 4-Stat Strip */}
                         <div className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
                           <div className="flex items-center justify-between gap-3">
-                            <div className="flex min-w-0 items-center gap-3.5">
+                            <div className="flex min-w-0 items-center gap-4">
                               <button
                                 type="button"
                                 onClick={openMyCard}
                                 aria-label="Preview profile card"
-                                className="shrink-0"
+                                className="shrink-0 rounded-full p-1 transition-transform active:scale-95"
                               >
                                 <PartyAvatar
                                   dp={profile.dp}
@@ -7478,17 +7694,14 @@ export function LivePartyRoomView({
                             </button>
                             <button
                               type="button"
-                              onClick={openMyCard}
+                              onClick={() => setShowLevelRulesModal(true)}
                               className="rounded-xl py-1 hover:bg-stone-50"
                             >
                               <p className="font-mono-tabular text-sm font-extrabold text-[#E11D48] sm:text-base">
-                                {formatWatchDuration(
-                                  (profile.liveMinutesTotal || 0) +
-                                    (profile.watchMinutesTotal || 0)
-                                )}
+                                Lv.{myLevelMeta.level}
                               </p>
                               <p className="text-[11px] font-medium text-stone-500">
-                                Live &amp; Room Time
+                                Level
                               </p>
                             </button>
                           </div>
@@ -7526,37 +7739,25 @@ export function LivePartyRoomView({
                           </div>
 
                           <div className="mt-3 grid grid-cols-2 gap-2.5">
-                            <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 p-3">
-                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900">
-                                <Coins className="h-3.5 w-3.5 text-amber-600" />
-                                <span>{PARTY_WALLET_CONFIG.coinName}</span>
-                              </div>
-                              <p className="font-mono-tabular mt-1 text-lg font-black text-stone-950">
-                                {Math.max(0, Math.round(profile.walletCoins ?? walletCredits)).toLocaleString("en-IN")}
-                              </p>
-                            </div>
-                            <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
-                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-900">
-                                <Gem className="h-3.5 w-3.5 text-sky-600" />
-                                <span>{PARTY_WALLET_CONFIG.diamondName}</span>
-                              </div>
-                              <p className="font-mono-tabular mt-1 text-lg font-black text-stone-950">
-                                {Math.max(0, Math.round(profile.withdrawalDiamonds ?? 0)).toLocaleString("en-IN")}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="mt-3 grid grid-cols-2 gap-2">
                             <button
                               type="button"
                               onClick={() => {
                                 setWalletInitialTab("coins");
                                 setShowWalletModal(true);
                               }}
-                              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-stone-950 px-3 text-xs font-extrabold text-white hover:bg-stone-800"
+                              aria-label={`Open ${PARTY_WALLET_CONFIG.coinName} wallet`}
+                              className="group rounded-xl border border-amber-200/80 bg-amber-50/70 p-3.5 text-left transition-colors hover:border-amber-300 hover:bg-amber-50 active:scale-[0.98]"
                             >
-                              <Wallet className="h-3.5 w-3.5 text-amber-300" />
-                              <span>Open Wallet</span>
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900">
+                                  <Coins className="h-3.5 w-3.5 text-amber-600" />
+                                  <span>{PARTY_WALLET_CONFIG.coinName}</span>
+                                </div>
+                                <ChevronRight className="h-3.5 w-3.5 text-amber-500/80 transition-transform group-hover:translate-x-0.5" />
+                              </div>
+                              <p className="font-mono-tabular mt-1.5 text-lg font-black text-stone-950">
+                                {Math.max(0, Math.round(profile.walletCoins ?? walletCredits)).toLocaleString("en-IN")}
+                              </p>
                             </button>
                             <button
                               type="button"
@@ -7564,95 +7765,89 @@ export function LivePartyRoomView({
                                 setWalletInitialTab("withdraw");
                                 setShowWalletModal(true);
                               }}
-                              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-extrabold text-stone-800 hover:bg-stone-50"
+                              aria-label={`Open ${PARTY_WALLET_CONFIG.diamondName} balance`}
+                              className="group rounded-xl border border-sky-200/80 bg-sky-50/70 p-3.5 text-left transition-colors hover:border-sky-300 hover:bg-sky-50 active:scale-[0.98]"
                             >
-                              <Gem className="h-3.5 w-3.5 text-sky-600" />
-                              <span>Withdraw</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Royal Wealth Tier & XP Progress Card */}
-                        <div
-                          className={`rounded-2xl bg-gradient-to-r ${palette.bannerGradient} p-4 text-white shadow-sm`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <Crown className="h-4 w-4 text-[#FDE047]" />
-                                <p className="truncate text-sm font-extrabold">
-                                  Wealth Lv.{myLevelMeta.level} · {myLevelMeta.tierTitle}
-                                </p>
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-900">
+                                  <Gem className="h-3.5 w-3.5 text-sky-600" />
+                                  <span>{PARTY_WALLET_CONFIG.diamondName}</span>
+                                </div>
+                                <ChevronRight className="h-3.5 w-3.5 text-sky-500/80 transition-transform group-hover:translate-x-0.5" />
                               </div>
-                              <p className="mt-0.5 truncate text-[11px] text-white/80">
-                                Gifts Only · {myEntryBadge.vehicleName}
+                              <p className="font-mono-tabular mt-1.5 text-lg font-black text-stone-950">
+                                {Math.max(0, Math.round(profile.withdrawalDiamonds ?? 0)).toLocaleString("en-IN")}
                               </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setShowLevelRulesModal(true)}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-black/25 px-3 py-1.5 text-xs font-extrabold text-[#FDE68A] hover:bg-black/40"
-                            >
-                              <span>Wealth Rules</span>
-                              <ChevronRight className="h-3.5 w-3.5" />
                             </button>
-                          </div>
-                          <div className="mt-3">
-                            <div className="flex items-center justify-between text-[11px] font-bold text-white/85">
-                              <span>Wealth XP to Next Level</span>
-                              <span className="font-mono-tabular">
-                                {profile.xp.toLocaleString("en-IN")} /{" "}
-                                {myLevelMeta.nextLevelXp.toLocaleString("en-IN")} XP
-                              </span>
-                            </div>
-                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-black/25">
-                              <div
-                                className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
-                                style={{ width: `${myLevelMeta.progressPercent}%` }}
-                              />
-                            </div>
                           </div>
                         </div>
 
-                        {/* Host Weekly Live Time Record (Auto-deletes after 2 weeks) */}
+                        {/* Weekly Top 3 Supporters (Monday–Sunday · Auto-clears Monday 12:00 AM IST) */}
                         <div className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <div>
-                              <p className="text-xs font-extrabold text-stone-950">
-                                Weekly Live Time Record
-                              </p>
-                              <p className="text-[10px] font-medium text-stone-500">
-                                Saved on host account · Auto-deletes after 2 weeks
-                              </p>
+                            <div className="flex items-center gap-2">
+                              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                                <Trophy className="h-4 w-4" />
+                              </span>
+                              <div>
+                                <p className="text-xs font-extrabold text-stone-950">
+                                  Weekly Top 3 Supporters
+                                </p>
+                                <p className="text-[10px] font-medium text-stone-500">
+                                  Mon–Sun IST · Auto-clears Monday 12:00 AM
+                                </p>
+                              </div>
                             </div>
-                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[10px] font-extrabold text-stone-600">
-                              2W Auto-Clear
+                            <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
+                              Top 3
                             </span>
                           </div>
-                          {(profile.weeklyLiveRecords || []).length === 0 ? (
+                          {myWeeklyTop3.length === 0 ? (
                             <p className="mt-2.5 text-xs text-stone-500">
-                              Go live on stage or host a room to start recording your weekly live time.
+                              No gifts received this week yet. Top 3 gifters appear here every week.
                             </p>
                           ) : (
-                            <div className="mt-2.5 space-y-1.5">
-                              {(profile.weeklyLiveRecords || []).map((rec) => (
-                                <div
-                                  key={rec.weekStartDateKey}
-                                  className="flex items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50/75 px-3 py-2"
+                            <div className="mt-3 space-y-2">
+                              {myWeeklyTop3.map((sup, idx) => (
+                                <button
+                                  key={sup.partyId}
+                                  type="button"
+                                  onClick={() => void handleInspectUser(sup.partyId)}
+                                  className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-stone-100 bg-stone-50/80 px-3 py-2 text-left transition-colors hover:bg-amber-50/50"
                                 >
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold text-stone-900">
-                                      {rec.weekLabel}
-                                    </p>
-                                    <p className="font-mono-tabular text-[10px] text-stone-500">
-                                      Live Mic: {formatWatchDuration(rec.liveMinutes)} · Room:{" "}
-                                      {formatWatchDuration(rec.watchMinutes)}
-                                    </p>
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <span
+                                      className={`font-mono-tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-black ${
+                                        idx === 0
+                                          ? "bg-amber-400 text-stone-950"
+                                          : idx === 1
+                                            ? "bg-stone-300 text-stone-900"
+                                            : "bg-amber-700/80 text-white"
+                                      }`}
+                                    >
+                                      #{idx + 1}
+                                    </span>
+                                    <PartyAvatar
+                                      dp={sup.dp}
+                                      name={sup.name}
+                                      level={sup.level}
+                                      frameId={sup.equippedFrameId}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-extrabold text-stone-900">
+                                        {sup.name}
+                                      </p>
+                                      <p className="font-mono-tabular text-[10px] font-medium text-stone-500">
+                                        ID: {sup.partyId} · {sup.giftsCount} gift{sup.giftsCount === 1 ? "" : "s"}
+                                      </p>
+                                    </div>
                                   </div>
-                                  <span className="font-mono-tabular shrink-0 text-xs font-black text-[#E11D48]">
-                                    {formatWatchDuration(rec.totalMinutes)}
+                                  <span className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-100/80 px-2 py-1 text-xs font-black text-amber-900">
+                                    <Coins className="h-3 w-3 text-amber-600" />
+                                    {sup.coins.toLocaleString("en-IN")}
                                   </span>
-                                </div>
+                                </button>
                               ))}
                             </div>
                           )}
@@ -7805,15 +8000,15 @@ export function LivePartyRoomView({
                           >
                             <span className="flex items-center gap-3 text-sm font-bold text-stone-800">
                               <Briefcase className="h-4.5 w-4.5 text-indigo-600" />
-                              <span>Agency Center &amp; Host Binding</span>
+                              <span>My Agency</span>
                             </span>
                             <span className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-600">
                               <span>
                                 {(profile.agentLevel || 0) >= 1
-                                  ? `Agent Lv.${profile.agentLevel}`
+                                  ? `Agency Management · Lv.${profile.agentLevel}`
                                   : profile.connectedAgentPartyId
-                                    ? "Bound"
-                                    : "Bind"}
+                                    ? "Joined"
+                                    : "Join via Code"}
                               </span>
                               <ChevronRight className="h-4 w-4 text-stone-400" />
                             </span>
@@ -8591,15 +8786,17 @@ export function LivePartyRoomView({
                 )}
 
                 {/* Avatar Preview + Upload + Presets */}
-                <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-                  <PartyAvatar
-                    dp={editDp}
-                    name={editName || profile.name}
-                    level={myLevelMeta.level}
-                    frameId={profile.equippedFrameId}
-                    showFrame
-                    size="lg"
-                  />
+                <div className="flex items-center gap-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+                  <div className="shrink-0 p-1.5">
+                    <PartyAvatar
+                      dp={editDp}
+                      name={editName || profile.name}
+                      level={myLevelMeta.level}
+                      frameId={profile.equippedFrameId}
+                      showFrame
+                      size="lg"
+                    />
+                  </div>
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100">
@@ -8901,6 +9098,43 @@ export function LivePartyRoomView({
                 </div>
 
                 <div>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                    Host Room Tags (Pick up to 5)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PARTY_ROOM_TAG_OPTIONS.map((tag) => {
+                      const active = roomTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            setRoomTags((prev) => {
+                              if (prev.includes(tag)) {
+                                const remaining = prev.filter((t) => t !== tag);
+                                return remaining.length > 0 ? remaining : [tag];
+                              }
+                              if (prev.length >= 5) {
+                                onToast("You can select up to 5 room tags.");
+                                return prev;
+                              }
+                              return [...prev, tag];
+                            })
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                            active
+                              ? "border-rose-600 bg-rose-600 text-white"
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:border-rose-300"
+                          }`}
+                        >
+                          #{tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
                     Room Welcome Notice
                   </label>
@@ -9069,9 +9303,9 @@ export function LivePartyRoomView({
                   e.stopPropagation();
                   if (showProfileMoreMenu) setShowProfileMoreMenu(false);
                 }}
-                className="relative w-full max-w-md rounded-t-[28px] bg-white px-4 pt-[76px] pb-[max(1rem,env(safe-area-inset-bottom))] text-stone-900 shadow-[0_-10px_40px_rgba(0,0,0,0.32)] sm:rounded-[28px] sm:pb-4"
+                className="relative w-full max-w-md rounded-t-[28px] bg-white px-4 pt-[78px] pb-[max(1rem,env(safe-area-inset-bottom))] text-stone-900 shadow-[0_-10px_40px_rgba(0,0,0,0.32)] sm:rounded-[28px] sm:pb-4"
               >
-                {/* Centered Larger Clickable Overlapping Avatar -> Opens Full Profile View */}
+                {/* Centered Crisp Clickable Overlapping Avatar -> Opens Full Profile View */}
                 <div className="absolute -top-12 left-1/2 z-20 -translate-x-1/2">
                   <button
                     type="button"
@@ -9082,18 +9316,16 @@ export function LivePartyRoomView({
                     }}
                     title="Tap DP to view full profile"
                     aria-label={`Open full profile for ${inspectedUser.name}`}
-                    className="group relative block rounded-full bg-white p-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] transition-transform active:scale-95"
+                    className="group relative block rounded-full bg-white p-2 shadow-[0_10px_28px_rgba(0,0,0,0.28)] transition-transform active:scale-95"
                   >
-                    <div className="scale-[1.12] rounded-full">
-                      <PartyAvatar
-                        dp={inspectedUser.dp}
-                        name={inspectedUser.name}
-                        level={lv.level}
-                        frameId={inspectedUser.equippedFrameId}
-                        showFrame
-                        size="xl"
-                      />
-                    </div>
+                    <PartyAvatar
+                      dp={inspectedUser.dp}
+                      name={inspectedUser.name}
+                      level={lv.level}
+                      frameId={inspectedUser.equippedFrameId}
+                      showFrame
+                      size="xl"
+                    />
                     <span className="absolute right-0.5 bottom-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-stone-900 text-white shadow-sm transition-transform group-hover:scale-110">
                       <Search className="h-3 w-3" />
                     </span>
@@ -9666,35 +9898,42 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
-                  {/* Card 2: Level Progress + Unified Room/Seat Time (Max 3h/day) */}
-                  <div className="rounded-2xl bg-[#F6F5FA] px-3 py-2.5">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[11px] font-extrabold text-stone-800">
-                        {lv.tierTitle}
-                      </span>
-                      <span className="font-mono-tabular shrink-0 text-[10px] font-bold text-stone-500">
-                        Lv.{lv.level}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
-                      <div
-                        className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
-                        style={{ width: `${lv.progressPercent}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[9px] font-semibold text-stone-500">
-                      <span>
-                        Live{" "}
-                        {formatWatchDuration(
-                          (inspectedUser.liveMinutesTotal || 0) +
-                            (inspectedUser.watchMinutesTotal || 0)
-                        )}
-                      </span>
-                      <span>
-                        {isOwnProfileCard ? "Wealth XP · Gifts Only" : `Wealth Lv.${lv.level}`}
-                      </span>
-                    </div>
-                  </div>
+                  {/* Card 2: Wealth Rank & Weekly Top 3 Preview */}
+                  {(() => {
+                    const quickTop3 = pruneWeeklyTopGifters(
+                      inspectedUser.weeklyTopGifters,
+                      inspectedUser.weeklyTopGiftersWeekKey
+                    );
+                    return (
+                      <div className="rounded-2xl bg-[#F6F5FA] px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-[11px] font-extrabold text-stone-800">
+                            {lv.tierTitle}
+                          </span>
+                          <span className="font-mono-tabular shrink-0 text-[10px] font-bold text-stone-500">
+                            Lv.{lv.level}
+                          </span>
+                        </div>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                          <div
+                            className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
+                            style={{ width: `${lv.progressPercent}%` }}
+                          />
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-1 text-[9px] font-semibold text-stone-500">
+                          {quickTop3.length > 0 ? (
+                            <span className="inline-flex items-center gap-1 truncate font-bold text-amber-700">
+                              <Trophy className="h-2.5 w-2.5 shrink-0 text-amber-500" />
+                              <span className="truncate">Top #1: {quickTop3[0].name}</span>
+                            </span>
+                          ) : (
+                            <span>Weekly Top 3: Open</span>
+                          )}
+                          <span className="shrink-0">{lv.progressPercent}%</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Seated Stage Individual Microphone Control Bar */}
@@ -10028,9 +10267,10 @@ export function LivePartyRoomView({
                 ? "♂"
                 : "✦";
           const presence = formatOnlinePresenceLabel(fullProfileUser);
-          const totalRoomMinutes =
-            (fullProfileUser.liveMinutesTotal || 0) +
-            (fullProfileUser.watchMinutesTotal || 0);
+          const fullWeeklyTop3 = pruneWeeklyTopGifters(
+            fullProfileUser.weeklyTopGifters,
+            fullProfileUser.weeklyTopGiftersWeekKey
+          );
           const onlineStamp = fullProfileUser.lastOnlineAtIso
             ? formatSmartMessageTime(fullProfileUser.lastOnlineAtIso, {
                 includeTimeForPast: true,
@@ -10108,21 +10348,19 @@ export function LivePartyRoomView({
               <div className="relative flex-1 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
                 <div className="mx-auto max-w-2xl">
                   {/* Large Centered Full-View Circular DP */}
-                  <div className="-mt-14 flex flex-col items-center text-center">
-                    <div className="rounded-full bg-[#FFFDF9] p-2 shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
-                      <div className="scale-[1.28] p-2">
-                        <PartyAvatar
-                          dp={fullProfileUser.dp}
-                          name={fullProfileUser.name}
-                          level={lv.level}
-                          frameId={fullProfileUser.equippedFrameId}
-                          showFrame
-                          size="xl"
-                        />
-                      </div>
+                  <div className="-mt-16 flex flex-col items-center text-center">
+                    <div className="rounded-full bg-[#FFFDF9] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
+                      <PartyAvatar
+                        dp={fullProfileUser.dp}
+                        name={fullProfileUser.name}
+                        level={lv.level}
+                        frameId={fullProfileUser.equippedFrameId}
+                        showFrame
+                        size="2xl"
+                      />
                     </div>
 
-                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                       <h2 className="font-display text-2xl font-extrabold text-stone-950">
                         {fullProfileUser.name}
                       </h2>
@@ -10239,7 +10477,7 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
-                  {/* Wealth Level & Host Weekly Live Record */}
+                  {/* Wealth Level & Weekly Top 3 Supporters */}
                   <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -10253,10 +10491,10 @@ export function LivePartyRoomView({
                       </div>
                       <div className="text-right">
                         <p className="font-mono-tabular text-sm font-extrabold text-[#E11D48]">
-                          {formatWatchDuration(totalRoomMinutes)}
+                          {lv.progressPercent}%
                         </p>
                         <p className="text-[10px] font-semibold text-stone-500">
-                          Total Live &amp; Room Time
+                          To Lv.{lv.level + 1}
                         </p>
                       </div>
                     </div>
@@ -10268,50 +10506,78 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
-                  {(isOwnFullProfile || (fullProfileUser.weeklyLiveRecords || []).length > 0) && (
-                    <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
-                      <div className="flex items-center justify-between gap-2">
+                  <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                          <Trophy className="h-4 w-4" />
+                        </span>
                         <div>
                           <p className="text-xs font-extrabold text-stone-900">
-                            Weekly Live Time Record
+                            Weekly Top 3 Supporters
                           </p>
                           <p className="text-[10px] text-stone-500">
-                            Auto-deletes after 2 weeks
+                            Mon–Sun IST · Auto-clears Monday 12:00 AM
                           </p>
                         </div>
-                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">
-                          2W Retention
-                        </span>
                       </div>
-                      {(fullProfileUser.weeklyLiveRecords || []).length === 0 ? (
-                        <p className="mt-2 text-xs text-stone-500">
-                          No weekly live time recorded yet.
-                        </p>
-                      ) : (
-                        <div className="mt-2.5 space-y-1.5">
-                          {(fullProfileUser.weeklyLiveRecords || []).map((rec) => (
-                            <div
-                              key={rec.weekStartDateKey}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50 px-3 py-2"
-                            >
+                      <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                        Top 3
+                      </span>
+                    </div>
+                    {fullWeeklyTop3.length === 0 ? (
+                      <p className="mt-2.5 text-xs text-stone-500">
+                        No gifts received this week yet.
+                      </p>
+                    ) : (
+                      <div className="mt-3 space-y-2">
+                        {fullWeeklyTop3.map((sup, idx) => (
+                          <button
+                            key={sup.partyId}
+                            type="button"
+                            onClick={() => {
+                              setFullProfileUser(null);
+                              void handleInspectUser(sup.partyId);
+                            }}
+                            className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-stone-100 bg-stone-50 px-3 py-2 text-left transition-colors hover:bg-amber-50/60"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`font-mono-tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-black ${
+                                  idx === 0
+                                    ? "bg-amber-400 text-stone-950"
+                                    : idx === 1
+                                      ? "bg-stone-300 text-stone-900"
+                                      : "bg-amber-700/80 text-white"
+                                }`}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <PartyAvatar
+                                dp={sup.dp}
+                                name={sup.name}
+                                level={sup.level}
+                                frameId={sup.equippedFrameId}
+                                size="sm"
+                              />
                               <div className="min-w-0">
-                                <p className="text-xs font-bold text-stone-900">
-                                  {rec.weekLabel}
+                                <p className="truncate text-xs font-extrabold text-stone-900">
+                                  {sup.name}
                                 </p>
                                 <p className="font-mono-tabular text-[10px] text-stone-500">
-                                  Live Mic: {formatWatchDuration(rec.liveMinutes)} · Room:{" "}
-                                  {formatWatchDuration(rec.watchMinutes)}
+                                  ID: {sup.partyId} · {sup.giftsCount} gift{sup.giftsCount === 1 ? "" : "s"}
                                 </p>
                               </div>
-                              <span className="font-mono-tabular shrink-0 text-xs font-black text-[#E11D48]">
-                                {formatWatchDuration(rec.totalMinutes)}
-                              </span>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                            <span className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-100/80 px-2 py-1 text-xs font-black text-amber-900">
+                              <Coins className="h-3 w-3 text-amber-600" />
+                              {sup.coins.toLocaleString("en-IN")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -13675,6 +13941,7 @@ export function LivePartyRoomView({
             onWalletUpdated={handleWalletUpdated}
             onProfileUpdated={(updated) => setProfile(updated)}
             onGiftSentLocal={(giftEvent) => {
+              void logGiftEventToFirestore(giftEvent).catch(() => {});
               setGiftQueue((prev) =>
                 prev.some((g) => g.eventId === giftEvent.eventId)
                   ? prev
@@ -13695,6 +13962,7 @@ export function LivePartyRoomView({
       {/* FULL-SCREEN ANIMATED GIFT STAGE OVERLAY */}
       <PartyFullScreenGiftOverlay
         queue={giftQueue}
+        muted={speakerMutedAll}
         onConsumeHead={handleConsumeGiftHead}
       />
 
@@ -13806,6 +14074,12 @@ export function LivePartyRoomView({
                               <p className="truncate text-xs font-extrabold text-stone-950">
                                 {c.name}
                               </p>
+                              {idx === 0 && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-black text-amber-800">
+                                  <Crown className="h-2.5 w-2.5 text-amber-600" />
+                                  <span>MVP</span>
+                                </span>
+                              )}
                               <PartyLevelBadge level={c.level} size="xs" />
                             </div>
                             <p className="text-[10px] text-stone-500">

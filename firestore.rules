@@ -38,7 +38,31 @@ service cloud.firestore {
     function isValidBoundedIdList(listVal, maxItems) {
       return listVal is list &&
         listVal.size() <= maxItems &&
-        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 32));
+        (
+          listVal.size() == 0 ||
+          (
+            listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 32 &&
+            listVal[listVal.size() - 1] is string && listVal[listVal.size() - 1].size() >= 1 && listVal[listVal.size() - 1].size() <= 32
+          )
+        );
+    }
+
+    function isValidBoundedStringList(listVal, maxItems, maxItemLen) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (
+          listVal.size() == 0 ||
+          (
+            listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= maxItemLen &&
+            listVal[listVal.size() - 1] is string && listVal[listVal.size() - 1].size() >= 1 && listVal[listVal.size() - 1].size() <= maxItemLen
+          )
+        );
+    }
+
+    function matchesAuthEmail(emailVal) {
+      return emailVal is string &&
+        request.auth.token.email is string &&
+        emailVal.lower() == request.auth.token.email.lower();
     }
 
     // 3. Entity Validation Blueprints
@@ -176,6 +200,125 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPartyWallet(data) {
+      return data.keys().hasAll([
+          'uid', 'partyId', 'walletCoins', 'withdrawalDiamonds', 'recentTransactions', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'partyId', 'walletCoins', 'withdrawalDiamonds', 'recentTransactions', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.partyId is string && data.partyId.size() >= 3 && data.partyId.size() <= 24 && data.partyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.walletCoins is int && data.walletCoins >= 0 && data.walletCoins <= 1000000000 &&
+        data.withdrawalDiamonds is int && data.withdrawalDiamonds >= 0 && data.withdrawalDiamonds <= 1000000000 &&
+        data.recentTransactions is list && data.recentTransactions.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRechargeOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'uid', 'partyId', 'userName', 'packId', 'coins',
+          'amountInr', 'utrRef', 'paymentNote', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'uid', 'partyId', 'userName', 'packId', 'coins',
+          'amountInr', 'utrRef', 'paymentNote', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 5 && data.orderId.size() <= 64 && data.orderId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidId(data.uid) &&
+        data.partyId is string && data.partyId.size() >= 3 && data.partyId.size() <= 24 && data.partyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 42 &&
+        data.packId is string && data.packId.size() >= 1 && data.packId.size() <= 48 &&
+        data.coins is number && data.coins >= 100 && data.coins <= 5000000 &&
+        data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 1000000 &&
+        data.utrRef is string && data.utrRef.size() >= 4 && data.utrRef.size() <= 80 &&
+        data.paymentNote is string && data.paymentNote.size() <= 160 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.adminNote is string && data.adminNote.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWithdrawalDoc(data) {
+      return data.keys().hasAll([
+          'requestId', 'uid', 'partyId', 'userName', 'diamonds', 'rateLabel',
+          'payoutMethod', 'payoutAccount', 'status', 'adminNote', 'payoutRef', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'uid', 'partyId', 'userName', 'diamonds', 'rateLabel',
+          'payoutMethod', 'payoutAccount', 'status', 'adminNote', 'payoutRef', 'createdAt', 'updatedAt'
+        ]) &&
+        data.requestId is string && data.requestId.size() >= 5 && data.requestId.size() <= 64 && data.requestId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidId(data.uid) &&
+        data.partyId is string && data.partyId.size() >= 3 && data.partyId.size() <= 24 && data.partyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 42 &&
+        data.diamonds is number && data.diamonds >= 1000 && data.diamonds <= 50000000 &&
+        data.rateLabel is string && data.rateLabel.size() >= 1 && data.rateLabel.size() <= 80 &&
+        data.payoutMethod is string && data.payoutMethod.size() >= 2 && data.payoutMethod.size() <= 48 &&
+        data.payoutAccount is string && data.payoutAccount.size() >= 3 && data.payoutAccount.size() <= 140 &&
+        data.status in ['PENDING', 'APPROVED', 'PAID', 'REJECTED'] &&
+        data.adminNote is string && data.adminNote.size() <= 160 &&
+        data.payoutRef is string && data.payoutRef.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartyRoomDoc(data) {
+      return data.keys().hasAll([
+          'roomId', 'hostUid', 'hostPartyId', 'hostName', 'title', 'notice',
+          'theme', 'roomMap', 'seatCount', 'isLocked', 'tags', 'viewerCount',
+          'seatedCount', 'roomContributionCoins', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId', 'hostUid', 'hostPartyId', 'hostName', 'title', 'notice',
+          'theme', 'roomMap', 'seatCount', 'isLocked', 'tags', 'viewerCount',
+          'seatedCount', 'roomContributionCoins', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.roomId is string && data.roomId.size() >= 3 && data.roomId.size() <= 32 && data.roomId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidId(data.hostUid) &&
+        data.hostPartyId is string && data.hostPartyId.size() >= 3 && data.hostPartyId.size() <= 24 && data.hostPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 42 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 48 &&
+        data.notice is string && data.notice.size() <= 160 &&
+        data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 32 &&
+        data.roomMap is string && data.roomMap.size() >= 1 && data.roomMap.size() <= 32 &&
+        data.seatCount in [6, 9, 12, 16] &&
+        data.isLocked is bool &&
+        isValidBoundedStringList(data.tags, 5, 24) &&
+        data.viewerCount is number && data.viewerCount >= 0 &&
+        data.seatedCount is number && data.seatedCount >= 0 &&
+        data.roomContributionCoins is number && data.roomContributionCoins >= 0 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartyGiftLog(data) {
+      return data.keys().hasAll([
+          'eventId', 'roomId', 'senderUid', 'senderPartyId', 'senderName',
+          'recipientPartyId', 'recipientName', 'giftId', 'giftName',
+          'quantity', 'totalCoins', 'diamondsCredited', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'roomId', 'senderUid', 'senderPartyId', 'senderName',
+          'recipientPartyId', 'recipientName', 'giftId', 'giftName',
+          'quantity', 'totalCoins', 'diamondsCredited', 'createdAt'
+        ]) &&
+        data.eventId is string && data.eventId.size() >= 5 && data.eventId.size() <= 64 && data.eventId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.roomId is string && data.roomId.size() >= 3 && data.roomId.size() <= 32 && data.roomId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidId(data.senderUid) &&
+        data.senderPartyId is string && data.senderPartyId.size() >= 3 && data.senderPartyId.size() <= 24 && data.senderPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 42 &&
+        data.recipientPartyId is string && data.recipientPartyId.size() >= 3 && data.recipientPartyId.size() <= 24 && data.recipientPartyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 64 &&
+        data.giftId is string && data.giftId.size() >= 1 && data.giftId.size() <= 48 &&
+        data.giftName is string && data.giftName.size() >= 1 && data.giftName.size() <= 48 &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 66 &&
+        data.totalCoins is number && data.totalCoins >= 1 &&
+        data.diamondsCredited is number && data.diamondsCredited >= 0 &&
+        data.createdAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /admins/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
@@ -193,6 +336,7 @@ service cloud.firestore {
         isValidPartyUser(incoming()) &&
         userId == request.auth.uid &&
         incoming().uid == request.auth.uid &&
+        matchesAuthEmail(incoming().email) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerifiedUser() &&
@@ -206,6 +350,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             userId == request.auth.uid &&
+            incoming().email == existing().email &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'gender', 'dob', 'country', 'dp', 'bio',
               'xp', 'level', 'watchMinutesTotal', 'liveMinutesTotal', 'sharesCount',
@@ -271,6 +416,8 @@ service cloud.firestore {
         incoming().edgeId == edgeId &&
         incoming().followerUid == request.auth.uid &&
         incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/party_public_profiles/$(incoming().followerPartyId)) &&
+        get(/databases/$(database)/documents/party_public_profiles/$(incoming().followerPartyId)).data.ownerUid == request.auth.uid &&
         exists(/databases/$(database)/documents/party_public_profiles/$(incoming().targetPartyId)) &&
         get(/databases/$(database)/documents/party_public_profiles/$(incoming().targetPartyId)).data.ownerUid == incoming().targetOwnerUid;
       allow update: if false;
@@ -298,13 +445,20 @@ service cloud.firestore {
         incoming().fromUid == request.auth.uid &&
         incoming().read == false &&
         incoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/party_public_profiles/$(incoming().toPartyId));
+        exists(/databases/$(database)/documents/party_public_profiles/$(incoming().fromPartyId)) &&
+        get(/databases/$(database)/documents/party_public_profiles/$(incoming().fromPartyId)).data.ownerUid == request.auth.uid &&
+        exists(/databases/$(database)/documents/party_public_profiles/$(incoming().toPartyId)) &&
+        get(/databases/$(database)/documents/party_public_profiles/$(incoming().toPartyId)).data.ownerUid == incoming().toUid;
       allow update: if isVerifiedUser() &&
         isValidId(messageId) &&
         isValidPartyDm(incoming()) &&
         incoming().id == existing().id &&
+        incoming().conversationId == existing().conversationId &&
         incoming().fromUid == existing().fromUid &&
+        incoming().fromPartyId == existing().fromPartyId &&
         incoming().toUid == existing().toUid &&
+        incoming().toPartyId == existing().toPartyId &&
+        incoming().text == existing().text &&
         incoming().createdAt == existing().createdAt &&
         (
           isAdmin() ||
@@ -317,6 +471,134 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() &&
         isValidId(messageId) &&
         (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+    }
+
+    match /party_wallets/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPartyWallet(incoming()) &&
+        userId == request.auth.uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPartyWallet(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().partyId == existing().partyId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'walletCoins', 'withdrawalDiamonds', 'recentTransactions', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /party_recharge_orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        resource == null ||
+        existing().uid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidRechargeOrder(incoming()) &&
+        incoming().orderId == orderId &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(orderId) &&
+        isValidRechargeOrder(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().uid == existing().uid &&
+        incoming().partyId == existing().partyId &&
+        incoming().coins == existing().coins &&
+        incoming().utrRef == existing().utrRef &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'PENDING' &&
+        incoming().status in ['APPROVED', 'REJECTED'];
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /party_withdrawals/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        resource == null ||
+        existing().uid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidWithdrawalDoc(incoming()) &&
+        incoming().requestId == requestId &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().adminNote == '' &&
+        incoming().payoutRef == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(requestId) &&
+        isValidWithdrawalDoc(incoming()) &&
+        incoming().requestId == existing().requestId &&
+        incoming().uid == existing().uid &&
+        incoming().partyId == existing().partyId &&
+        incoming().diamonds == existing().diamonds &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status in ['PENDING', 'APPROVED'] &&
+        incoming().status in ['APPROVED', 'PAID', 'REJECTED'];
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    match /party_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && (resource.data.hostUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(roomId) &&
+        isValidPartyRoomDoc(incoming()) &&
+        incoming().roomId == roomId &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(roomId) &&
+        isValidPartyRoomDoc(incoming()) &&
+        incoming().roomId == existing().roomId &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().hostPartyId == existing().hostPartyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().hostUid == request.auth.uid || isAdmin());
+      allow delete: if isAdmin() && isValidId(roomId);
+    }
+
+    match /party_gifts/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        resource == null ||
+        existing().senderUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.senderUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(eventId) &&
+        isValidPartyGiftLog(incoming()) &&
+        incoming().eventId == eventId &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(eventId);
     }
   }
 }

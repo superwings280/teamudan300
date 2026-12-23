@@ -113,6 +113,16 @@ export interface PartyWeeklyLiveRecord {
   updatedAtIso: string;
 }
 
+export interface PartyWeeklyTopSupporter {
+  partyId: string;
+  name: string;
+  dp: string;
+  level: number;
+  equippedFrameId?: PartyProfileFrameId;
+  coins: number;
+  giftsCount: number;
+}
+
 export interface PartyUserProfile {
   partyId: string; // Unique platform ID e.g. TP-501001
   googleUid: string;
@@ -130,6 +140,8 @@ export interface PartyUserProfile {
   dailyRoomMinutesDateKey?: string;
   dailyRoomMinutesCount?: number;
   weeklyLiveRecords?: PartyWeeklyLiveRecord[];
+  weeklyTopGifters?: PartyWeeklyTopSupporter[];
+  weeklyTopGiftersWeekKey?: string;
   sharesCount: number;
   dailyShareDateKey?: string;
   dailyShareCount?: number;
@@ -165,8 +177,16 @@ export interface PartyUserProfile {
   walletTransactions?: PartyWalletTransaction[];
   connectedAgentPartyId?: string; // Agent Party ID binding
   agentLevel?: number; // Agent tier level (1..4 -> 4%, 6%, 8%, 10%)
+  agentCode?: string; // Auto-assigned official Agent Code e.g. AG-501002
   agentCommissionPct?: number; // Cached agent commission rate
   agentEarningsDiamonds?: number; // Total Agent commissions earned in Diamonds
+  todayLiveMinutes?: number; // Host live minutes today (IST)
+  liveMinutesDateKey?: string; // YYYY-MM-DD (IST)
+  weeklyLiveMinutes?: number; // Host live minutes this week (Mon-Sun IST)
+  weeklyLiveWeekKey?: string; // Monday YYYY-MM-DD (IST)
+  weeklyHostDiamonds?: number; // Diamonds earned by host this week (Mon-Sun IST)
+  weeklyHostDiamondsWeekKey?: string; // Monday YYYY-MM-DD (IST)
+  weeklyHostAgentCommissionDiamonds?: number; // Commission earned by bound agent from this host this week
 }
 
 export type PartyWalletCurrency = "coins" | "diamonds";
@@ -178,6 +198,9 @@ export type PartyWalletTxType =
   | "gift_received"
   | "withdrawal_request"
   | "withdrawal_refund"
+  | "diamond_to_coin"
+  | "coin_trade_out"
+  | "coin_trade_in"
   | "game_bet"
   | "game_win";
 
@@ -191,6 +214,17 @@ export interface PartyWalletTransaction {
   counterpartyPartyId?: string;
   counterpartyName?: string;
   giftId?: string;
+  createdAtIso: string;
+}
+
+export interface PartyCoinTradeRecord {
+  tradeId: string;
+  agentPartyId: string;
+  agentName: string;
+  buyerPartyId: string;
+  buyerName: string;
+  coins: number;
+  note: string;
   createdAtIso: string;
 }
 
@@ -235,8 +269,12 @@ export interface PartyAgencyHostRecord {
   dp: string;
   level: number;
   withdrawalDiamonds: number;
+  todayLiveMinutes: number;
   weeklyLiveMinutes: number;
+  weeklyDiamondsEarned: number;
+  agentCommissionEarnedDiamonds: number;
   isOnline: boolean;
+  isLiveNow?: boolean;
 }
 
 export interface PartyRechargePackTemplate {
@@ -246,6 +284,24 @@ export interface PartyRechargePackTemplate {
   bonusLabel: string;
   priceLabel: string; // e.g. "Price TBD"
   popular?: boolean;
+}
+
+export type PartyRechargeOrderStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface PartyRechargeOrder {
+  orderId: string;
+  partyId: string;
+  userName: string;
+  packId: string;
+  packTitle: string;
+  coins: number;
+  amountInr: number;
+  utrRef: string;
+  paymentNote: string;
+  status: PartyRechargeOrderStatus;
+  adminNote: string;
+  createdAtIso: string;
+  processedAtIso: string;
 }
 
 export type PartyWithdrawalStatus = "PENDING" | "APPROVED" | "PAID" | "REJECTED";
@@ -258,6 +314,7 @@ export interface PartyWithdrawalRequest {
   rateLabel: string;
   payoutMethod: string;
   payoutAccount: string;
+  payoutRef?: string;
   status: PartyWithdrawalStatus;
   adminNote: string;
   createdAtIso: string;
@@ -353,6 +410,8 @@ export interface PartyPublicUserCard {
   watchMinutesTotal: number;
   liveMinutesTotal?: number;
   weeklyLiveRecords?: PartyWeeklyLiveRecord[];
+  weeklyTopGifters?: PartyWeeklyTopSupporter[];
+  weeklyTopGiftersWeekKey?: string;
   sharesCount: number;
   isOnline?: boolean;
   lastOnlineAtIso?: string;
@@ -476,6 +535,7 @@ export interface PartyRoomPkState {
   rightScore: number;
   leftTopSupporter?: { partyId: string; name: string; coins: number };
   rightTopSupporter?: { partyId: string; name: string; coins: number };
+  mvpSupporter?: { partyId: string; name: string; dp?: string; coins: number };
   winnerSide?: "left" | "right" | "draw" | null;
 }
 
@@ -492,6 +552,8 @@ export interface PartyRoomSummary {
   theme: PartyRoomTheme;
   roomMap: PartyRoomMap;
   seatCount?: PartyRoomSeatCount;
+  tags?: string[];
+  trendingScore?: number;
   viewerCount: number;
   seatedCount: number;
   seatedUsers?: PartyRoomSeatedPreview[];
@@ -534,6 +596,7 @@ export interface StoredPartyRoomRecord {
   theme: PartyRoomTheme;
   roomMap?: PartyRoomMap;
   seatCount?: PartyRoomSeatCount;
+  tags?: string[];
   seatLocks: number[]; // locked seat indices
   roomAdmins?: string[]; // partyIds promoted by host to Room Admin
   mutedUsers: Record<string, PartyRoomMuteRecord>;
@@ -587,5 +650,9 @@ export interface PartyDatabaseSlice {
   serviceSettings?: PartyServiceSettings;
   currencyConfig?: PartyCurrencyConfig;
   platformProfitSummary?: PartyPlatformProfitSummary;
+  rechargeOrders?: PartyRechargeOrder[];
   withdrawalRequests?: PartyWithdrawalRequest[];
+  coinTrades?: PartyCoinTradeRecord[];
+  walletZeroResetV1?: boolean;
+  servicesLiveLaunchV1?: boolean;
 }

@@ -1,9 +1,9 @@
 /**
- * Adaptively crops and compresses an uploaded image file into a compact square JPEG
- * data URL (< 12,000 characters) so it renders crisply in circular avatars and fits
- * comfortably inside a single Google Sheet cell (50,000-character cell limit).
+ * Adaptively crops and compresses an uploaded image file into a crisp HD square JPEG
+ * data URL (< 38,000 characters) so profile DPs render sharply in large circular headers
+ * while staying inside Google Sheet single-cell limits.
  */
-const MAX_DP_DATA_URL_CHARS = 11800;
+const MAX_DP_DATA_URL_CHARS = 38000;
 
 function isLikelyImageFile(file: File): boolean {
   if (!file) return false;
@@ -60,11 +60,11 @@ export async function compressDpImageFile(file: File): Promise<string> {
 
   const img = await loadFileToImage(file);
   const attempts: Array<{ size: number; quality: number }> = [
-    { size: 112, quality: 0.72 },
-    { size: 112, quality: 0.58 },
-    { size: 96, quality: 0.55 },
-    { size: 84, quality: 0.48 },
-    { size: 72, quality: 0.42 },
+    { size: 240, quality: 0.82 },
+    { size: 220, quality: 0.76 },
+    { size: 180, quality: 0.70 },
+    { size: 144, quality: 0.62 },
+    { size: 112, quality: 0.56 },
   ];
 
   const srcWidth = Math.max(1, img.naturalWidth || img.width);

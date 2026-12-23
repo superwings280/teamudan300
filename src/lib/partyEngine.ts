@@ -21,6 +21,25 @@ export function isOfficialPlatformId(partyId: unknown): boolean {
   return norm === OFFICIAL_PLATFORM_ADMIN_ID;
 }
 
+export function normalizeCanonicalEmail(rawEmail: unknown): string {
+  const clean = String(rawEmail || "").trim().replace(/^'+/, "").toLowerCase();
+  const atIdx = clean.indexOf("@");
+  if (atIdx <= 0) return clean;
+  let local = clean.slice(0, atIdx);
+  let domain = clean.slice(atIdx + 1);
+  if (domain === "googlemail.com") {
+    domain = "gmail.com";
+  }
+  if (domain === "gmail.com") {
+    const plusIdx = local.indexOf("+");
+    if (plusIdx >= 0) {
+      local = local.slice(0, plusIdx);
+    }
+    local = local.replace(/\./g, "");
+  }
+  return `${local}@${domain}`;
+}
+
 export function resolvePlatformAdminIds(extraIds?: unknown): string[] {
   const set = new Set<string>([OFFICIAL_PLATFORM_ADMIN_ID]);
   if (Array.isArray(extraIds)) {
@@ -425,18 +444,44 @@ export function pruneWeeklyLiveRecords<
     .slice(0, 4);
 }
 
+export function getWeeklyResetInfo(nowMs = Date.now()): {
+  weekKey: string;
+  weekLabel: string;
+  nextResetLabel: string;
+} {
+  const meta = getWeeklyLiveRecordMeta(nowMs);
+  return {
+    weekKey: meta.weekStartDateKey,
+    weekLabel: meta.weekLabel,
+    nextResetLabel: "Clears every Monday 12:00 AM IST",
+  };
+}
+
+export function pruneWeeklyTopGifters<
+  T extends { partyId?: string; coins?: number; giftsCount?: number }
+>(supporters: T[] | undefined, savedWeekKey: string | undefined, nowMs = Date.now()): T[] {
+  const currentWeekKey = getWeeklyLiveRecordMeta(nowMs).weekStartDateKey;
+  if (!savedWeekKey || savedWeekKey !== currentWeekKey || !Array.isArray(supporters)) {
+    return [];
+  }
+  return supporters
+    .filter((entry) => Boolean(entry?.partyId) && Number(entry?.coins || 0) > 0)
+    .sort((a, b) => Number(b.coins || 0) - Number(a.coins || 0))
+    .slice(0, 3);
+}
+
 export const PARTY_XP_REWARDS = {
   GIFT_SENT_XP_PER_COIN: 1, // Wealth Level XP: +1 XP per 1 Udan Coin gifted
   GIFT_RECEIVED_XP_PER_COIN: 1, // Wealth Level XP: +1 XP per 1 Udan Coin gift received
-  ROOM_PER_MINUTE: 0, // Time does NOT grant Wealth Level XP (saved in Weekly Live Record instead)
+  ROOM_PER_MINUTE: 0, // Timing does NOT grant XP
   WATCH_PER_MINUTE: 0,
   LIVE_PER_MINUTE: 0,
-  ROOM_MAX_MINUTES_PER_DAY: 1440,
+  ROOM_MAX_MINUTES_PER_DAY: 0,
   SHARE_ROOM: 0,
   SHARE_REFERRAL_JOIN: 0,
   SHARE_MAX_PER_DAY: 0,
   SHARE_COOLDOWN_MS: 5 * 60 * 1000,
-  WATCH_TICK_MIN_INTERVAL_MS: 58 * 1000, // 1 min server guard for weekly live time record
+  WATCH_TICK_MIN_INTERVAL_MS: 58 * 1000,
 } as const;
 
 export type PartyEntryVehicleType =

@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { sendPartyRoomGift } from "../lib/partyApi";
+import { playGiftTierSound } from "../lib/partySoundEffects";
 import { PARTY_GIFT_CATALOG, PARTY_WALLET_CONFIG } from "../lib/partyWalletCatalog";
 import type {
   PartyGiftCatalogItem,
@@ -741,22 +742,41 @@ export function PartyStickyGiftBanner({
   );
 }
 
-/* ==================== FULL-SCREEN CINEMATIC GIFT OVERLAY ==================== */
+/* ==================== 5-TIER VALUE-SCALED CINEMATIC GIFT OVERLAY ==================== */
 
-const PARTICLE_SEEDS = Array.from({ length: 24 }, (_, idx) => ({
+function resolveGiftEffectTier(totalCoins: number): 1 | 2 | 3 | 4 | 5 {
+  const c = Math.max(0, Number(totalCoins || 0));
+  if (c >= 20000) return 5; // Mythic Sovereign Premiere
+  if (c >= 5000) return 4; // Royal Cinema Flyby / Drive
+  if (c >= 500) return 3; // Luxury Spotlight Gala
+  if (c >= 100) return 2; // Spark Celebration Shower
+  return 1; // Starter Soft Pop
+}
+
+const PARTICLE_SEEDS = Array.from({ length: 34 }, (_, idx) => ({
   id: idx,
   leftPct: ((idx * 37 + 11) % 92) + 4,
-  delay: (idx % 6) * 0.14,
-  driftX: ((idx % 5) - 2) * 34,
-  scale: 0.7 + (idx % 4) * 0.22,
-  rotate: ((idx % 7) - 3) * 45,
+  delay: (idx % 7) * 0.12,
+  driftX: ((idx % 5) - 2) * 38,
+  scale: 0.65 + (idx % 5) * 0.2,
+  rotate: ((idx % 7) - 3) * 50,
 }));
+
+const FIREWORK_ORIGINS = [
+  { left: "22%", top: "24%", delay: 0.15, color: "#FDE047" },
+  { left: "78%", top: "20%", delay: 0.45, color: "#FB7185" },
+  { left: "50%", top: "18%", delay: 0.85, color: "#38BDF8" },
+  { left: "30%", top: "48%", delay: 1.25, color: "#C084FC" },
+  { left: "72%", top: "45%", delay: 1.6, color: "#F59E0B" },
+];
 
 export function PartyFullScreenGiftOverlay({
   queue,
+  muted,
   onConsumeHead,
 }: {
   queue: PartyGiftSendEvent[];
+  muted?: boolean;
   onConsumeHead: (eventId: string) => void;
 }) {
   const activeEvent = queue[0] || null;
@@ -765,19 +785,30 @@ export function PartyFullScreenGiftOverlay({
 
   useEffect(() => {
     if (!activeEvent) return;
-    const duration = Math.max(2400, Math.min(7200, activeEvent.durationMs || 4200));
+    playGiftTierSound(activeEvent.totalCoins, muted);
+    const tier = resolveGiftEffectTier(activeEvent.totalCoins);
+    const defaultMs = tier === 5 ? 6500 : tier === 4 ? 5200 : tier === 3 ? 3900 : tier === 2 ? 2900 : 2100;
+    const duration = Math.max(1900, Math.min(7200, activeEvent.durationMs || defaultMs));
     const timer = window.setTimeout(() => {
       onConsumeHeadRef.current(activeEvent.eventId);
     }, duration);
     return () => window.clearTimeout(timer);
-  }, [activeEvent?.eventId, activeEvent?.durationMs]);
+  }, [activeEvent?.eventId, activeEvent?.durationMs, activeEvent?.totalCoins, muted]);
+
+  const effectTier = activeEvent ? resolveGiftEffectTier(activeEvent.totalCoins) : 1;
+  const particleCount = effectTier === 5 ? 34 : effectTier === 4 ? 26 : effectTier === 3 ? 18 : effectTier === 2 ? 12 : 6;
+  const visibleParticles = PARTICLE_SEEDS.slice(0, particleCount);
 
   const isRisingEffect =
+    effectTier >= 5 ||
     activeEvent?.effectId === "imperial_phoenix" ||
     activeEvent?.effectId === "galaxy_castle" ||
     activeEvent?.effectId === "cosmic_dragon" ||
     activeEvent?.effectId === "sovereign_universe" ||
     activeEvent?.effectId === "firework_burst";
+
+  const isVehicleHorizontal =
+    activeEvent?.effectId === "golden_supercar" || activeEvent?.effectId === "luxury_yacht";
 
   return (
     <AnimatePresence mode="wait">
@@ -789,59 +820,128 @@ export function PartyFullScreenGiftOverlay({
           exit={{ opacity: 0 }}
           className="pointer-events-none fixed inset-0 z-[220] overflow-hidden"
         >
-          {/* Full-screen theatrical lighting wash */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: [0, 0.92, 0.85, 0] }}
-            transition={{
-              duration: (activeEvent.durationMs || 4000) / 1000,
-              times: [0, 0.15, 0.8, 1],
-            }}
-            className="absolute inset-0"
-            style={{
-              background:
-                activeEvent.tier === "royal"
-                  ? `radial-gradient(circle at 50% 45%, ${activeEvent.accentHex}55 0%, rgba(15, 10, 26, 0.68) 62%, rgba(9, 7, 16, 0.85) 100%)`
-                  : `radial-gradient(circle at 50% 45%, ${activeEvent.accentHex}40 0%, rgba(15, 10, 26, 0.42) 70%, transparent 100%)`,
-            }}
-          />
+          {/* Tier-Scaled Atmospheric Lighting Wash */}
+          {effectTier >= 2 && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{
+                opacity:
+                  effectTier === 5
+                    ? [0, 0.96, 0.9, 0]
+                    : effectTier === 4
+                      ? [0, 0.88, 0.8, 0]
+                      : effectTier === 3
+                        ? [0, 0.65, 0.55, 0]
+                        : [0, 0.35, 0.25, 0],
+              }}
+              transition={{
+                duration: (activeEvent.durationMs || 3800) / 1000,
+                times: [0, 0.14, 0.82, 1],
+              }}
+              className="absolute inset-0"
+              style={{
+                background:
+                  effectTier === 5
+                    ? `radial-gradient(circle at 50% 42%, ${activeEvent.accentHex}75 0%, rgba(30, 10, 48, 0.82) 52%, rgba(7, 5, 14, 0.94) 100%)`
+                    : effectTier === 4
+                      ? `radial-gradient(circle at 50% 48%, ${activeEvent.accentHex}60 0%, rgba(16, 10, 24, 0.74) 60%, rgba(8, 6, 14, 0.88) 100%)`
+                      : effectTier === 3
+                        ? `radial-gradient(circle at 50% 45%, ${activeEvent.accentHex}45 0%, rgba(15, 10, 26, 0.42) 68%, transparent 100%)`
+                        : `radial-gradient(circle at 50% 50%, ${activeEvent.accentHex}2A 0%, transparent 62%)`,
+              }}
+            />
+          )}
 
-          {/* Orbiting shockwave rings */}
-          <motion.div
-            initial={{ scale: 0.3, opacity: 0.85 }}
-            animate={{ scale: [0.3, 1.85], opacity: [0.85, 0] }}
-            transition={{ duration: 1.5, repeat: Infinity, ease: "easeOut" }}
-            className="absolute left-1/2 top-1/2 h-56 w-56 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-            style={{ borderColor: `${activeEvent.accentHex}AA` }}
-          />
+          {/* Tier 3-5 Rotating Volumetric Light Rays */}
+          {effectTier >= 3 && (
+            <motion.div
+              initial={{ rotate: 0, opacity: 0 }}
+              animate={{ rotate: effectTier === 5 ? 180 : 90, opacity: [0, effectTier === 5 ? 0.55 : 0.32, 0] }}
+              transition={{ duration: (activeEvent.durationMs || 4200) / 1000, ease: "linear" }}
+              className="absolute left-1/2 top-1/2 h-[140vmax] w-[140vmax] -translate-x-1/2 -translate-y-1/2"
+              style={{
+                background: `conic-gradient(from 0deg, transparent 0deg 22deg, ${activeEvent.accentHex}38 30deg, transparent 42deg 82deg, #FDE04730 92deg, transparent 106deg 160deg, ${activeEvent.accentHex}30 172deg, transparent 190deg 260deg, #FDE04735 272deg, transparent 288deg 360deg)`,
+              }}
+            />
+          )}
 
-          {/* Particle Field across entire viewport */}
-          {PARTICLE_SEEDS.map((p) => (
+          {/* Tier 3-5 Expanding Shockwave Rings */}
+          {effectTier >= 3 &&
+            Array.from({ length: effectTier === 5 ? 3 : effectTier === 4 ? 2 : 1 }).map((_, idx) => (
+              <motion.div
+                key={`ring-${idx}`}
+                initial={{ scale: 0.25, opacity: 0.85 }}
+                animate={{ scale: [0.25, effectTier === 5 ? 2.6 : 2.0], opacity: [0.85, 0] }}
+                transition={{
+                  duration: effectTier === 5 ? 1.8 : 1.45,
+                  delay: idx * 0.42,
+                  repeat: Infinity,
+                  ease: "easeOut",
+                }}
+                className="absolute left-1/2 top-1/2 h-52 w-52 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
+                style={{
+                  borderColor: idx % 2 === 0 ? "#FDE047CC" : `${activeEvent.accentHex}CC`,
+                }}
+              />
+            ))}
+
+          {/* Tier 5 Mythic Multi-Burst Fireworks */}
+          {effectTier === 5 &&
+            FIREWORK_ORIGINS.map((fw, idx) => (
+              <motion.div
+                key={`fw-${idx}`}
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: [0, 2.2, 2.6], opacity: [0, 1, 0] }}
+                transition={{
+                  duration: 1.4,
+                  delay: fw.delay,
+                  repeat: 2,
+                  repeatDelay: 0.7,
+                  ease: "easeOut",
+                }}
+                className="absolute h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                style={{
+                  left: fw.left,
+                  top: fw.top,
+                  boxShadow: `0 0 0 3px ${fw.color}88, 0 0 36px ${fw.color}CC, inset 0 0 24px ${fw.color}66`,
+                }}
+              />
+            ))}
+
+          {/* Value-Scaled Particle Field */}
+          {visibleParticles.map((p) => (
             <motion.div
               key={p.id}
               initial={{
-                y: isRisingEffect ? "105vh" : "-8vh",
-                x: `${p.leftPct}vw`,
+                y: isRisingEffect ? "104vh" : effectTier === 1 ? "42vh" : "-8vh",
+                x: effectTier === 1 ? "50vw" : `${p.leftPct}vw`,
                 opacity: 0,
                 rotate: 0,
-                scale: p.scale,
+                scale: p.scale * (effectTier >= 4 ? 1.25 : 0.9),
               }}
               animate={{
-                y: isRisingEffect ? "-12vh" : "105vh",
-                x: `calc(${p.leftPct}vw + ${p.driftX}px)`,
+                y: isRisingEffect
+                  ? "-14vh"
+                  : effectTier === 1
+                    ? `${30 + (p.id % 3) * 8}vh`
+                    : "105vh",
+                x:
+                  effectTier === 1
+                    ? `${36 + p.id * 6}vw`
+                    : `calc(${p.leftPct}vw + ${p.driftX}px)`,
                 opacity: [0, 1, 1, 0],
                 rotate: p.rotate,
               }}
               transition={{
-                duration: 2.7 + (p.id % 4) * 0.4,
-                delay: p.delay,
+                duration: effectTier === 1 ? 1.5 : 2.3 + (p.id % 4) * 0.42,
+                delay: effectTier === 1 ? p.id * 0.05 : p.delay,
                 ease: "easeInOut",
               }}
               className="absolute top-0 left-0"
             >
               {activeEvent.effectId === "rose_petals" || activeEvent.effectId === "heart_pop" ? (
                 <div
-                  className="h-4 w-3 rounded-full shadow-sm"
+                  className="h-4 w-3 shadow-sm"
                   style={{
                     background: p.id % 3 === 0 ? "#FDE047" : "#FB7185",
                     borderRadius: "75% 15% 75% 15%",
@@ -849,7 +949,7 @@ export function PartyFullScreenGiftOverlay({
                 />
               ) : (
                 <Sparkles
-                  className="h-4 w-4 drop-shadow"
+                  className={effectTier >= 4 ? "h-5 w-5 drop-shadow-md" : "h-3.5 w-3.5 drop-shadow"}
                   style={{
                     color: p.id % 2 === 0 ? "#FDE047" : activeEvent.accentHex,
                   }}
@@ -858,130 +958,166 @@ export function PartyFullScreenGiftOverlay({
             </motion.div>
           ))}
 
-          {/* Center-Stage Hero Motion Choreography per Gift */}
+          {/* Center-Stage Hero Motion Choreography scaled strictly by Coin Value */}
           <div className="absolute inset-0 flex flex-col items-center justify-center px-4">
-            {activeEvent.effectId === "golden_supercar" || activeEvent.effectId === "luxury_yacht" ? (
+            {effectTier === 1 ? (
               <motion.div
-                initial={{ x: "-90vw", scale: 0.72, opacity: 0 }}
-                animate={{
-                  x: ["-90vw", "-4vw", "4vw", "95vw"],
-                  scale: [0.72, 1.35, 1.35, 0.8],
-                  opacity: [0, 1, 1, 0],
-                }}
-                transition={{ duration: 4.4, times: [0, 0.35, 0.72, 1], ease: "easeInOut" }}
+                initial={{ scale: 0.4, y: 26, opacity: 0 }}
+                animate={{ scale: [0.4, 1.15, 1], y: [26, -8, -14], opacity: [0, 1, 0] }}
+                transition={{ duration: 1.9, times: [0, 0.4, 1], ease: "easeOut" }}
                 className="relative flex flex-col items-center"
               >
-                <div className="h-3 w-72 rounded-full bg-amber-400/35 blur-xl" />
-                <GiftEmblemArtwork effectId={activeEvent.effectId} className="h-44 w-64 drop-shadow-2xl" />
+                <GiftEmblemArtwork effectId={activeEvent.effectId} className="h-24 w-24 drop-shadow-xl" />
+              </motion.div>
+            ) : isVehicleHorizontal ? (
+              <motion.div
+                initial={{ x: "-95vw", scale: 0.72, opacity: 0 }}
+                animate={{
+                  x: ["-95vw", "-4vw", "4vw", "98vw"],
+                  scale: [0.72, 1.48, 1.48, 0.85],
+                  opacity: [0, 1, 1, 0],
+                }}
+                transition={{ duration: 4.5, times: [0, 0.34, 0.72, 1], ease: "easeInOut" }}
+                className="relative flex flex-col items-center"
+              >
+                <div className="h-4 w-80 rounded-full bg-amber-400/45 blur-xl" />
+                <GiftEmblemArtwork effectId={activeEvent.effectId} className="h-48 w-72 drop-shadow-2xl" />
               </motion.div>
             ) : activeEvent.effectId === "private_jet" ? (
               <motion.div
-                initial={{ x: "-85vw", y: "28vh", rotate: -14, scale: 0.65, opacity: 0 }}
+                initial={{ x: "-92vw", y: "30vh", rotate: -14, scale: 0.65, opacity: 0 }}
                 animate={{
-                  x: ["-85vw", "0vw", "6vw", "90vw"],
-                  y: ["28vh", "-4vh", "-6vh", "-36vh"],
-                  scale: [0.65, 1.4, 1.4, 0.75],
+                  x: ["-92vw", "0vw", "6vw", "96vw"],
+                  y: ["30vh", "-4vh", "-6vh", "-38vh"],
+                  scale: [0.65, 1.55, 1.5, 0.8],
                   opacity: [0, 1, 1, 0],
                 }}
-                transition={{ duration: 4.8, times: [0, 0.38, 0.7, 1], ease: "easeInOut" }}
+                transition={{ duration: 4.9, times: [0, 0.38, 0.7, 1], ease: "easeInOut" }}
                 className="relative flex flex-col items-center"
               >
-                <GiftEmblemArtwork effectId="private_jet" className="h-44 w-64 drop-shadow-2xl" />
+                <GiftEmblemArtwork effectId="private_jet" className="h-48 w-72 drop-shadow-2xl" />
               </motion.div>
-            ) : activeEvent.effectId === "imperial_phoenix" || activeEvent.effectId === "cosmic_dragon" ? (
+            ) : effectTier === 5 ? (
               <motion.div
-                initial={{ y: "36vh", scale: 0.45, opacity: 0 }}
+                initial={{ y: "38vh", scale: 0.35, opacity: 0 }}
                 animate={{
-                  y: ["36vh", "-2vh", "-6vh"],
-                  scale: [0.45, 1.5, 1.38],
-                  opacity: [0, 1, 0],
+                  y: ["38vh", "-4vh", "-2vh", "-8vh"],
+                  scale: [0.35, 1.65, 1.45, 1.52],
+                  opacity: [0, 1, 1, 0],
                 }}
-                transition={{ duration: 5.2, times: [0, 0.4, 1], ease: "easeOut" }}
+                transition={{ duration: 5.8, times: [0, 0.32, 0.76, 1], ease: "easeOut" }}
                 className="relative flex flex-col items-center"
               >
-                <div className="absolute inset-0 rounded-full bg-orange-500/30 blur-3xl" />
-                <GiftEmblemArtwork effectId={activeEvent.effectId} className="relative h-52 w-72 drop-shadow-2xl" />
+                <div className="absolute inset-0 rounded-full bg-amber-400/45 blur-3xl" />
+                <GiftEmblemArtwork effectId={activeEvent.effectId} className="relative h-60 w-80 drop-shadow-[0_24px_55px_rgba(0,0,0,0.75)]" />
               </motion.div>
             ) : (
               <motion.div
-                initial={{ scale: 0.35, y: 40, opacity: 0, rotate: -8 }}
+                initial={{ scale: 0.38, y: 36, opacity: 0, rotate: effectTier >= 3 ? -10 : 0 }}
                 animate={{
-                  scale: [0.35, 1.28, 1.12, 1.18],
-                  y: [40, -10, 0, -6],
-                  opacity: [0, 1, 1, 0.95],
-                  rotate: [-8, 4, 0, 0],
+                  scale:
+                    effectTier === 4
+                      ? [0.38, 1.42, 1.24, 1.3]
+                      : effectTier === 3
+                        ? [0.38, 1.26, 1.12, 1.16]
+                        : [0.42, 1.12, 1.0],
+                  y: [36, -12, 0, -6],
+                  opacity: [0, 1, 1, 0.92],
+                  rotate: effectTier >= 3 ? [-10, 4, 0, 0] : [0, 0, 0, 0],
                 }}
                 transition={{
-                  duration: Math.min(3.6, (activeEvent.durationMs || 3500) / 1000),
+                  duration: Math.min(4.2, (activeEvent.durationMs || 3200) / 1000),
                   ease: "easeOut",
                 }}
                 className="relative flex flex-col items-center"
               >
-                <div
-                  className="absolute inset-0 rounded-full blur-3xl"
-                  style={{ backgroundColor: `${activeEvent.accentHex}55` }}
-                />
+                {effectTier >= 3 && (
+                  <div
+                    className="absolute inset-0 rounded-full blur-3xl"
+                    style={{ backgroundColor: `${activeEvent.accentHex}60` }}
+                  />
+                )}
                 <GiftEmblemArtwork
                   effectId={activeEvent.effectId}
-                  className="relative h-40 w-44 drop-shadow-[0_16px_38px_rgba(0,0,0,0.6)] sm:h-48 sm:w-52"
+                  className={
+                    effectTier === 4
+                      ? "relative h-48 w-52 drop-shadow-[0_20px_44px_rgba(0,0,0,0.68)] sm:h-56 sm:w-60"
+                      : effectTier === 3
+                        ? "relative h-40 w-44 drop-shadow-[0_16px_36px_rgba(0,0,0,0.58)] sm:h-44 sm:w-48"
+                        : "relative h-32 w-32 drop-shadow-2xl"
+                  }
                 />
               </motion.div>
             )}
 
-            {/* Sender → Recipient Celebration Banner */}
+            {/* Sender → Recipient Celebration Banner (Compact on Tier 1-2, Royal Framed on Tier 4-5) */}
             <motion.div
-              initial={{ y: 26, scale: 0.9, opacity: 0 }}
+              initial={{ y: 24, scale: 0.9, opacity: 0 }}
               animate={{ y: 0, scale: 1, opacity: 1 }}
-              exit={{ y: -16, opacity: 0 }}
-              transition={{ delay: 0.15, duration: 0.35 }}
-              className="mt-5 flex max-w-[92vw] items-center gap-3 rounded-3xl border border-white/25 bg-stone-950/80 px-4 py-2.5 text-white shadow-2xl backdrop-blur-md"
+              exit={{ y: -14, opacity: 0 }}
+              transition={{ delay: 0.12, duration: 0.32 }}
+              className={`mt-4 flex max-w-[92vw] items-center gap-2.5 rounded-3xl px-3.5 py-2 text-white shadow-2xl backdrop-blur-md ${
+                effectTier === 5
+                  ? "border-2 border-amber-300/80 bg-gradient-to-r from-[#28093B]/92 via-[#5E1148]/92 to-[#28093B]/92"
+                  : effectTier === 4
+                    ? "border border-amber-300/60 bg-stone-950/88"
+                    : "border border-white/20 bg-stone-950/76"
+              }`}
             >
               <PartyAvatar
                 dp={activeEvent.senderDp}
                 name={activeEvent.senderName}
                 level={activeEvent.senderLevel}
-                size="sm"
+                size={effectTier >= 4 ? "sm" : "xs"}
               />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
-                  <span className="max-w-[115px] truncate text-amber-300">
+                  <span className="max-w-[110px] truncate text-amber-300">
                     {activeEvent.senderName}
                   </span>
                   <span className="text-white/70">sent</span>
                   <span className="text-white">{activeEvent.giftName}</span>
                   <ArrowRight className="h-3.5 w-3.5 text-amber-300" />
-                  <span className="max-w-[125px] truncate text-rose-300">
+                  <span className="max-w-[120px] truncate text-rose-300">
                     {activeEvent.recipientName}
                   </span>
                 </div>
-                <p className="font-mono-tabular mt-0.5 text-[11px] font-bold text-amber-200/90">
+                <p className="font-mono-tabular mt-0.5 text-[10px] font-bold text-amber-200/90">
                   +{activeEvent.diamondsCredited.toLocaleString("en-IN")}{" "}
-                  {PARTY_WALLET_CONFIG.diamondShortName} (75% Host Share)
+                  {PARTY_WALLET_CONFIG.diamondShortName}
                 </p>
               </div>
-              <PartyAvatar
-                dp={activeEvent.recipientDp}
-                name={activeEvent.recipientName}
-                size="sm"
-              />
+              {effectTier >= 3 && (
+                <PartyAvatar
+                  dp={activeEvent.recipientDp}
+                  name={activeEvent.recipientName}
+                  size="xs"
+                />
+              )}
               <motion.div
                 initial={{ scale: 0.5 }}
                 animate={{ scale: [0.5, 1.25, 1] }}
-                transition={{ duration: 0.45 }}
-                className="font-mono-tabular ml-1 rounded-2xl bg-[#E11D48] px-3 py-1.5 text-sm font-black text-white shadow-lg"
+                transition={{ duration: 0.42 }}
+                className={`font-mono-tabular ml-0.5 rounded-2xl px-2.5 py-1 text-sm font-black text-white shadow-lg ${
+                  effectTier === 5 ? "bg-amber-500 text-stone-950" : "bg-[#E11D48]"
+                }`}
               >
                 ×{activeEvent.quantity}
               </motion.div>
             </motion.div>
 
-            {activeEvent.tier === "royal" && (
+            {effectTier >= 4 && (
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-400/20 px-3 py-1 text-[11px] font-extrabold text-amber-200 backdrop-blur-xs"
+                className={`mt-2 inline-flex items-center gap-1.5 rounded-xl px-3 py-1 text-[11px] font-extrabold backdrop-blur-xs ${
+                  effectTier === 5
+                    ? "border border-amber-300/60 bg-amber-400/25 text-amber-100"
+                    : "bg-amber-400/20 text-amber-200"
+                }`}
               >
                 <Crown className="h-3.5 w-3.5 text-amber-300" />
-                <span>ROYAL FULL-SCREEN GIFT</span>
+                <span>{effectTier === 5 ? "MYTHIC FULL-SCREEN PREMIERE" : "ROYAL CINEMA GIFT"}</span>
               </motion.div>
             )}
           </div>
