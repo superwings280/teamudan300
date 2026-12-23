@@ -34,7 +34,9 @@ import {
   platformAdminMicBanUser,
   platformAdminMuteUser,
   platformAdminSendSystemMessage,
+  platformAdminSetAgent,
   platformAdminSetUserLevel,
+  platformAdminUpdateCurrency,
   platformAdminUpdatePlatformAdmins,
   platformAdminUpdateServices,
 } from "../lib/partyApi";
@@ -47,10 +49,13 @@ import {
   normalizePartyIdInput,
 } from "../lib/partyEngine";
 import {
+  DEFAULT_PARTY_CURRENCY_CONFIG,
   DEFAULT_PARTY_SERVICE_SETTINGS,
   PARTY_WALLET_CONFIG,
 } from "../lib/partyWalletCatalog";
 import type {
+  PartyCurrencyConfig,
+  PartyPlatformProfitSummary,
   PartyReportPenaltyType,
   PartyReportRecord,
   PartyRoomSummary,
@@ -89,6 +94,18 @@ export function PartyPlatformAdminConsoleModal({
   const [serviceSettings, setServiceSettings] = useState<PartyServiceSettings>(
     DEFAULT_PARTY_SERVICE_SETTINGS
   );
+  const [currencyConfig, setCurrencyConfig] = useState<PartyCurrencyConfig>(
+    DEFAULT_PARTY_CURRENCY_CONFIG
+  );
+  const [coinInrDraft, setCoinInrDraft] = useState("100");
+  const [diamondInrDraft, setDiamondInrDraft] = useState("75");
+  const [profitSummary, setProfitSummary] = useState<PartyPlatformProfitSummary>({
+    totalCoinsGifted: 0,
+    totalHostDiamondsCredited: 0,
+    totalAgentCommissionDiamonds: 0,
+    totalPlatformProfitCoins: 0,
+    entries: [],
+  });
   const [withdrawalRequests, setWithdrawalRequests] = useState<PartyWithdrawalRequest[]>([]);
 
   const [userSearch, setUserSearch] = useState("");
@@ -99,6 +116,10 @@ export function PartyPlatformAdminConsoleModal({
   const [walletCoinsDelta, setWalletCoinsDelta] = useState<string>("50000");
   const [walletDiamondsDelta, setWalletDiamondsDelta] = useState<string>("0");
   const [walletAdjustNote, setWalletAdjustNote] = useState<string>("");
+  const [agentTargetId, setAgentTargetId] = useState<string>("");
+  const [agentLevelDraft, setAgentLevelDraft] = useState<string>("1");
+  const [bindHostId, setBindHostId] = useState<string>("");
+  const [bindAgentId, setBindAgentId] = useState<string>("");
   const [sysTitle, setSysTitle] = useState("Official TEAM PARTY Notice");
   const [sysPriority, setSysPriority] = useState<"normal" | "important" | "urgent">("important");
   const [sysBody, setSysBody] = useState("");
@@ -119,6 +140,14 @@ export function PartyPlatformAdminConsoleModal({
       setPlatformAdminIds(res.platformAdminPartyIds || [OFFICIAL_PLATFORM_ADMIN_ID]);
       if (res.serviceSettings) {
         setServiceSettings(res.serviceSettings);
+      }
+      if (res.currencyConfig) {
+        setCurrencyConfig(res.currencyConfig);
+        setCoinInrDraft(String(res.currencyConfig.coinInrPer1000));
+        setDiamondInrDraft(String(res.currencyConfig.diamondInrPer1000));
+      }
+      if (res.platformProfitSummary) {
+        setProfitSummary(res.platformProfitSummary);
       }
       setWithdrawalRequests(res.withdrawalRequests || []);
     } catch (err) {
@@ -917,39 +946,263 @@ export function PartyPlatformAdminConsoleModal({
                 </div>
               </div>
 
-              {/* Economy Split, Agent Commission Tiers & Mon/Wed Schedule */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                <h4 className="text-sm font-extrabold text-slate-900">
-                  Revenue Split, Agent Commission &amp; Withdrawal Schedule
-                </h4>
-                <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-2.5">
-                    <p className="text-[10px] font-extrabold text-rose-700 uppercase">Host Gift Share</p>
-                    <p className="text-xs font-extrabold text-slate-900">
-                      75% in {PARTY_WALLET_CONFIG.diamondName}
-                    </p>
-                    <p className="text-[10px] text-slate-600">
-                      Self-gifts &amp; stage gifts credit 75% Diamonds; remaining 25% goes to Agent + Platform Profit.
+              {/* Coin & Diamond INR Pricing + Agent Program Toggle */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      Coin Pack Rate, Diamond Payout Rate &amp; Agent Program
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Preset: 1,000 {PARTY_WALLET_CONFIG.coinName} = ₹{currencyConfig.coinInrPer1000} · 1,000 {PARTY_WALLET_CONFIG.diamondName} = ₹{currencyConfig.diamondInrPer1000}
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    disabled={busyKey === "currency:agent"}
+                    onClick={() =>
+                      void runAction("currency:agent", async () => {
+                        const res = await platformAdminUpdateCurrency(
+                          { agentProgramEnabled: !currencyConfig.agentProgramEnabled },
+                          sessionToken
+                        );
+                        setCurrencyConfig(res.currencyConfig);
+                        return res.message;
+                      })
+                    }
+                    className={`h-9 rounded-xl px-3.5 text-xs font-extrabold text-white transition-colors disabled:opacity-50 ${
+                      currencyConfig.agentProgramEnabled
+                        ? "bg-rose-600 hover:bg-rose-700"
+                        : "bg-indigo-600 hover:bg-indigo-700"
+                    }`}
+                  >
+                    {currencyConfig.agentProgramEnabled
+                      ? "Agent Program: ON (Turn OFF)"
+                      : "Agent Program: Paused (Turn ON)"}
+                  </button>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-amber-700 uppercase">
+                      ₹ per 1,000 Coins
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      value={coinInrDraft}
+                      onChange={(e) => setCoinInrDraft(e.target.value)}
+                      className="font-mono-tabular mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-rose-700 uppercase">
+                      ₹ per 1,000 Diamonds
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      value={diamondInrDraft}
+                      onChange={(e) => setDiamondInrDraft(e.target.value)}
+                      className="font-mono-tabular mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </label>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={busyKey === "currency:rates"}
+                      onClick={() =>
+                        void runAction("currency:rates", async () => {
+                          const res = await platformAdminUpdateCurrency(
+                            {
+                              coinInrPer1000: Math.max(1, Number(coinInrDraft || 100)),
+                              diamondInrPer1000: Math.max(1, Number(diamondInrDraft || 75)),
+                            },
+                            sessionToken
+                          );
+                          setCurrencyConfig(res.currencyConfig);
+                          return res.message;
+                        })
+                      }
+                      className="h-10 w-full rounded-xl bg-slate-900 px-3 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Save Rates
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Platform Profit & Revenue Split Ledger */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900">
+                      Platform Profit &amp; Revenue Split Ledger
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      75% Host Diamonds · 4%/6%/8%/10% Connected Agent · Remaining Platform Profit
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    Mon &amp; Wed (IST) Withdrawals
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5">
-                    <p className="text-[10px] font-extrabold text-amber-800 uppercase">Host Withdrawals (IST)</p>
-                    <p className="text-xs font-extrabold text-slate-900">
-                      {PARTY_WALLET_CONFIG.withdrawalScheduleDays}
-                    </p>
-                    <p className="text-[10px] text-slate-600">
-                      Coin pack prices &amp; Diamond payout rate stay TBD until next update.
+                    <p className="text-[10px] font-extrabold text-amber-800 uppercase">Total Gifted</p>
+                    <p className="font-mono-tabular mt-0.5 text-sm font-black text-slate-950">
+                      {profitSummary.totalCoinsGifted.toLocaleString("en-IN")} Coins
                     </p>
                   </div>
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:col-span-2">
-                    <p className="text-[10px] font-extrabold text-slate-600 uppercase">
-                      Agent Program Tiers (Paused · Ready for Future Rollout)
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-2.5">
+                    <p className="text-[10px] font-extrabold text-rose-700 uppercase">Host 75% Share</p>
+                    <p className="font-mono-tabular mt-0.5 text-sm font-black text-slate-950">
+                      {profitSummary.totalHostDiamondsCredited.toLocaleString("en-IN")} Dia
                     </p>
-                    <p className="mt-0.5 text-[11px] font-semibold text-slate-700">
-                      Lv.1: 4% · Lv.2: 6% · Lv.3: 8% · Lv.4: 10% credited to connected agent; remaining balance booked as Platform Profit.
+                  </div>
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-2.5">
+                    <p className="text-[10px] font-extrabold text-indigo-700 uppercase">Agent Payouts</p>
+                    <p className="font-mono-tabular mt-0.5 text-sm font-black text-slate-950">
+                      {profitSummary.totalAgentCommissionDiamonds.toLocaleString("en-IN")} Dia
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+                    <p className="text-[10px] font-extrabold text-emerald-700 uppercase">Platform Profit</p>
+                    <p className="font-mono-tabular mt-0.5 text-sm font-black text-emerald-950">
+                      {profitSummary.totalPlatformProfitCoins.toLocaleString("en-IN")} Coins
                     </p>
                   </div>
                 </div>
+
+                {profitSummary.entries.length > 0 && (
+                  <div className="max-h-40 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-1.5">
+                    {profitSummary.entries.slice(0, 12).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 py-1.5 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-bold text-slate-900">
+                            {entry.giftName} · {entry.senderName} → {entry.recipientName}
+                          </p>
+                          <p className="font-mono-tabular text-[10px] text-slate-500">
+                            Host +{entry.hostDiamonds.toLocaleString("en-IN")} Dia · Agent +
+                            {entry.agentCommissionDiamonds.toLocaleString("en-IN")} Dia
+                          </p>
+                        </div>
+                        <span className="font-mono-tabular shrink-0 font-black text-emerald-700">
+                          +{entry.platformProfitCoins.toLocaleString("en-IN")} Profit
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Agent Manager (Set Tiers Lv.1-4 & Bind Host -> Agent) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  Agent Tiers &amp; Host-Agent Binding
+                </h4>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={agentTargetId}
+                    onChange={(e) => setAgentTargetId(e.target.value)}
+                    placeholder="User Party ID (e.g. TP-501002)"
+                    className="font-mono-tabular h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                  />
+                  <select
+                    value={agentLevelDraft}
+                    onChange={(e) => setAgentLevelDraft(e.target.value)}
+                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                  >
+                    <option value="0">Remove Agent (0%)</option>
+                    <option value="1">Agent Lv.1 (4%)</option>
+                    <option value="2">Agent Lv.2 (6%)</option>
+                    <option value="3">Agent Lv.3 (8%)</option>
+                    <option value="4">Agent Lv.4 (10%)</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={busyKey === "agent:tier" || !agentTargetId.trim()}
+                    onClick={() =>
+                      void runAction("agent:tier", async () => {
+                        const res = await platformAdminSetAgent(
+                          {
+                            partyId: normalizePartyIdInput(agentTargetId),
+                            agentLevel: Math.max(0, Math.min(4, Number(agentLevelDraft || 0))),
+                          },
+                          sessionToken
+                        );
+                        setAgentTargetId("");
+                        return res.message;
+                      })
+                    }
+                    className="h-10 rounded-xl bg-indigo-600 px-3 text-xs font-extrabold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    Update Agent Tier
+                  </button>
+                </div>
+
+                <div className="grid gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={bindHostId}
+                    onChange={(e) => setBindHostId(e.target.value)}
+                    placeholder="Host Party ID"
+                    className="font-mono-tabular h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                  />
+                  <input
+                    type="text"
+                    value={bindAgentId}
+                    onChange={(e) => setBindAgentId(e.target.value)}
+                    placeholder="Agent ID (blank to unbind)"
+                    className="font-mono-tabular h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={busyKey === "agent:bind" || !bindHostId.trim()}
+                    onClick={() =>
+                      void runAction("agent:bind", async () => {
+                        const res = await platformAdminSetAgent(
+                          {
+                            hostPartyId: normalizePartyIdInput(bindHostId),
+                            agentPartyId: bindAgentId.trim()
+                              ? normalizePartyIdInput(bindAgentId)
+                              : "",
+                          },
+                          sessionToken
+                        );
+                        setBindHostId("");
+                        setBindAgentId("");
+                        return res.message;
+                      })
+                    }
+                    className="h-10 rounded-xl bg-slate-900 px-3 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Bind / Unbind Host
+                  </button>
+                </div>
+
+                {users.some((u) => (u.agentLevel || 0) >= 1) && (
+                  <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                    {users
+                      .filter((u) => (u.agentLevel || 0) >= 1)
+                      .map((ag) => (
+                        <span
+                          key={ag.partyId}
+                          className="font-mono-tabular rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 font-bold text-indigo-900"
+                        >
+                          {ag.name} ({ag.partyId}) · Lv.{ag.agentLevel} (
+                          {Math.round((ag.agentCommissionPct || 0) * 100)}%)
+                        </span>
+                      ))}
+                  </div>
+                )}
               </div>
 
               {/* Admin Coins & Diamonds Balance Adjustment */}

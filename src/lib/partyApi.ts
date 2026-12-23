@@ -1,11 +1,14 @@
 import { ApiError } from "./api";
 import type {
+  PartyAgencyHostRecord,
+  PartyCurrencyConfig,
   PartyDirectMessage,
   PartyDmThreadSummary,
   PartyGender,
   PartyGiftCatalogItem,
   PartyGiftSendEvent,
   PartyNotification,
+  PartyPlatformProfitSummary,
   PartyProfileFrameId,
   PartyPublicUserCard,
   PartyRechargePackTemplate,
@@ -783,6 +786,8 @@ export async function platformAdminFetchOverview(partyToken?: string): Promise<{
   reports: PartyReportRecord[];
   systemMessages: PartySystemMessage[];
   serviceSettings?: PartyServiceSettings;
+  currencyConfig?: PartyCurrencyConfig;
+  platformProfitSummary?: PartyPlatformProfitSummary;
   withdrawalRequests?: PartyWithdrawalRequest[];
 }> {
   return partyRequest("/api/party/platform-admin/overview", { method: "GET" }, partyToken);
@@ -920,6 +925,8 @@ export interface PartyWalletOverviewResponse {
   withdrawalDiamonds: number;
   walletTransactions: PartyWalletTransaction[];
   serviceSettings: PartyServiceSettings;
+  currencyConfig?: PartyCurrencyConfig;
+  diamondRateLabel?: string;
   isTrialAdmin: boolean;
   canUseWallet: boolean;
   canUseGifting: boolean;
@@ -1121,4 +1128,83 @@ export async function settleSoloLudoBet(
     token
   );
 }
+
+/* ==================== AGENCY PROGRAM & PLATFORM PRICING API ==================== */
+
+export interface PartyAgencyOverviewResponse {
+  success: boolean;
+  agentProgramEnabled: boolean;
+  currencyConfig: PartyCurrencyConfig;
+  profile: PartyUserProfile;
+  connectedAgent: PartyPublicUserCard | null;
+  agentTier: number;
+  agentCommissionPct: number;
+  agentEarningsDiamonds: number;
+  linkedHosts: PartyAgencyHostRecord[];
+}
+
+export async function fetchPartyAgency(token?: string): Promise<PartyAgencyOverviewResponse> {
+  return partyRequest("/api/party/agency", { method: "GET" }, token);
+}
+
+export async function bindPartyAgent(
+  agentPartyId: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  connectedAgent: PartyPublicUserCard;
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/agency/bind",
+    {
+      method: "POST",
+      body: JSON.stringify({ agentPartyId }),
+    },
+    token
+  );
+}
+
+export async function platformAdminUpdateCurrency(
+  payload: Partial<PartyCurrencyConfig>,
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  currencyConfig: PartyCurrencyConfig;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/currency",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    partyToken
+  );
+}
+
+export async function platformAdminSetAgent(
+  payload: {
+    partyId?: string;
+    agentLevel?: number;
+    hostPartyId?: string;
+    agentPartyId?: string;
+  },
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  user: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/agent/set",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    partyToken
+  );
+}
+
 

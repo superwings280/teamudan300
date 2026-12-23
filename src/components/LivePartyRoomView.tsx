@@ -8,6 +8,7 @@ import {
   Ban,
   Bell,
   BellRing,
+  Briefcase,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -55,6 +56,7 @@ import {
   Smile,
   Sparkles,
   Sun,
+  Swords,
   Trash2,
   Trophy,
   Unlock,
@@ -180,6 +182,7 @@ import {
   PARTY_WALLET_CONFIG,
 } from "../lib/partyWalletCatalog";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
+import { PartyAgencyModal } from "./PartyAgencyModal";
 import { PartyAvatar, PartyEntryVehicleArtwork, PartyLevelBadge } from "./PartyLevelBadge";
 import {
   PartyGiftDrawerModal,
@@ -550,6 +553,14 @@ export function LivePartyRoomView({
   const [walletCredits, setWalletCredits] = useState<number>(0);
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [walletInitialTab, setWalletInitialTab] = useState<"coins" | "withdraw" | "history">("coins");
+  const [showAgencyModal, setShowAgencyModal] = useState(false);
+  const [showContributorsModal, setShowContributorsModal] = useState(false);
+  const [showPkSetupModal, setShowPkSetupModal] = useState(false);
+  const [pkTitleDraft, setPkTitleDraft] = useState("Crown Team PK");
+  const [pkLeftTeamDraft, setPkLeftTeamDraft] = useState("Team Ruby");
+  const [pkRightTeamDraft, setPkRightTeamDraft] = useState("Team Sapphire");
+  const [pkDurationDraft, setPkDurationDraft] = useState<180 | 300 | 600>(180);
+  const [announcementDraft, setAnnouncementDraft] = useState("");
   const [showGiftDrawer, setShowGiftDrawer] = useState(false);
   const [giftTargetPartyId, setGiftTargetPartyId] = useState<string | undefined>(undefined);
   const [serviceSettings, setServiceSettings] = useState<PartyServiceSettings>(
@@ -2211,6 +2222,8 @@ export function LivePartyRoomView({
           setInRoomSlotMode("closed");
           setInRoomLudoMode("closed");
           setShowGiftDrawer(false);
+          setShowContributorsModal(false);
+          setShowPkSetupModal(false);
           setGiftQueue([]);
           setStickyGiftEvents([]);
           setPendingLudoInvite(null);
@@ -4276,15 +4289,6 @@ export function LivePartyRoomView({
 
     const micBadgeInner = effectivelyMuted ? (
       <MicOff className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
-    ) : isVoiceActive ? (
-      <span
-        aria-hidden="true"
-        className="flex h-2.5 items-end justify-center gap-[1.5px]"
-      >
-        <span className="tp-wave-bar-1 h-2 w-[1.5px] rounded-full bg-white" />
-        <span className="tp-wave-bar-2 h-2.5 w-[1.5px] rounded-full bg-[#FEF08A]" />
-        <span className="tp-wave-bar-3 h-2 w-[1.5px] rounded-full bg-white" />
-      </span>
     ) : (
       <Mic className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
     );
@@ -4509,11 +4513,11 @@ export function LivePartyRoomView({
                   </span>
                 )}
 
-                {/* Live 5-Band Audio Frequency Equalizer Visualizer Beside Speaking Seat */}
+                {/* Single 5-Band Audio Frequency Equalizer Visualizer Beside Speaking Seat */}
                 {isVoiceActive && occ && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 -right-5 z-25 flex h-5 -translate-y-1/2 items-end gap-[1.5px] rounded-full border border-emerald-400/55 bg-black/75 px-1 py-0.5 shadow-[0_0_12px_rgba(52,211,153,0.65)] backdrop-blur-xs sm:-right-6 sm:h-5.5"
+                    className="pointer-events-none absolute top-[34%] -right-4 z-25 flex h-5 -translate-y-1/2 items-end gap-[1.5px] rounded-full border border-emerald-400/55 bg-black/75 px-1.5 py-0.5 shadow-[0_0_12px_rgba(52,211,153,0.65)] backdrop-blur-xs sm:-right-5 sm:h-5.5"
                   >
                     {isMe ? (
                       localVoiceBands.slice(0, 5).map((band, bandIdx) => (
@@ -4723,6 +4727,23 @@ export function LivePartyRoomView({
                 </button>
               )}
 
+              {/* Room Top Gifters & Contribution Counter Pill */}
+              <button
+                type="button"
+                onClick={() => setShowContributorsModal(true)}
+                className={`inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-black/50 px-2 text-[11px] font-extrabold text-[#FDE68A] hover:bg-white/15 ${
+                  isSplitView ? "h-8" : "h-8 min-[390px]:h-9"
+                }`}
+                title="Top Room Gifters"
+              >
+                <Trophy className="h-3.5 w-3.5 text-[#FDE047]" />
+                <span className="font-mono-tabular">
+                  {(activeRoom.roomContributionCoins || 0) >= 1000
+                    ? `${((activeRoom.roomContributionCoins || 0) / 1000).toFixed(1)}K`
+                    : (activeRoom.roomContributionCoins || 0).toLocaleString("en-IN")}
+                </span>
+              </button>
+
               {/* Incoming Live Audience Avatars + Count Pill (Opens Bottom-to-Top Audience Sheet) */}
               <button
                 type="button"
@@ -4778,6 +4799,28 @@ export function LivePartyRoomView({
               )}
             </div>
           </header>
+
+          {/* ROOM ANNOUNCEMENT MARQUEE TICKER */}
+          {activeRoom.roomAnnouncement && (
+            <div className="relative z-20 flex h-7 shrink-0 items-center gap-2 border-b border-amber-300/20 bg-black/55 px-3 text-[11px] font-semibold text-amber-100 backdrop-blur-sm">
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#FDE047]" />
+              <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+                <span className="tp-marquee-track">{activeRoom.roomAnnouncement}</span>
+              </div>
+              {canManageSeatLocks && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAnnouncementDraft(activeRoom.roomAnnouncement || "");
+                    setShowRoomStyleModal(true);
+                  }}
+                  className="shrink-0 text-[10px] font-extrabold text-amber-300 hover:underline"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
+          )}
 
           {/* MAIN AUDIO STAGE + CHAT OR HALF-SCREEN 3D SLOT / LUDO SPLIT VIEW */}
           <div
@@ -4868,6 +4911,148 @@ export function LivePartyRoomView({
                   events={stickyGiftEvents}
                   onClearExpired={handleClearStickyGift}
                 />
+              )}
+
+              {/* LIVE HOST VS TEAM PK BATTLE SCOREBOARD */}
+              {!isSplitView &&
+                activeRoom.pkBattle &&
+                (() => {
+                  const pk = activeRoom.pkBattle;
+                  const totalPk = Math.max(1, pk.leftScore + pk.rightScore);
+                  const leftPct =
+                    pk.leftScore === 0 && pk.rightScore === 0
+                      ? 50
+                      : Math.max(12, Math.min(88, Math.round((pk.leftScore / totalPk) * 100)));
+                  const remainSec =
+                    pk.status === "active"
+                      ? Math.max(0, Math.ceil((pk.endsAtMs - liveClockNowMs) / 1000))
+                      : 0;
+                  return (
+                    <div className="relative z-20 mb-1.5 w-full max-w-lg rounded-2xl border border-amber-300/35 bg-black/65 px-3 py-2 text-white shadow-lg backdrop-blur-md">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold">
+                        <span className="flex items-center gap-1 truncate text-[#FDE047]">
+                          <Swords className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{pk.title}</span>
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="font-mono-tabular text-amber-100">
+                            {pk.status === "active"
+                              ? formatElapsedClock(remainSec)
+                              : pk.winnerSide === "draw"
+                                ? "Draw"
+                                : pk.winnerSide === "left"
+                                  ? `${pk.leftTeamName} Won`
+                                  : `${pk.rightTeamName} Won`}
+                          </span>
+                          {canManageSeatLocks && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                sendWsMessage({
+                                  type: "pk_end",
+                                  roomId: activeRoom.roomId,
+                                  clear: pk.status !== "active",
+                                })
+                              }
+                              className="rounded-md bg-white/15 px-1.5 py-0.5 text-[9px] font-black text-white hover:bg-rose-600"
+                            >
+                              {pk.status === "active" ? "End PK" : "Clear"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-1 flex items-center justify-between text-[11px] font-black">
+                        <span className="truncate text-rose-300">
+                          {pk.leftTeamName} · {pk.leftScore.toLocaleString("en-IN")}
+                        </span>
+                        <span className="truncate text-sky-300">
+                          {pk.rightScore.toLocaleString("en-IN")} · {pk.rightTeamName}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full bg-gradient-to-r from-rose-600 to-amber-400 transition-all duration-300"
+                          style={{ width: `${leftPct}%` }}
+                        />
+                        <div
+                          className="h-full bg-gradient-to-r from-cyan-400 to-blue-600 transition-all duration-300"
+                          style={{ width: `${100 - leftPct}%` }}
+                        />
+                      </div>
+
+                      {(pk.leftTopSupporter || pk.rightTopSupporter) && (
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[9.5px] font-medium text-amber-100/75">
+                          <span className="truncate">
+                            {pk.leftTopSupporter
+                              ? `MVP: ${pk.leftTopSupporter.name} (${pk.leftTopSupporter.coins.toLocaleString("en-IN")})`
+                              : ""}
+                          </span>
+                          <span className="truncate text-right">
+                            {pk.rightTopSupporter
+                              ? `MVP: ${pk.rightTopSupporter.name} (${pk.rightTopSupporter.coins.toLocaleString("en-IN")})`
+                              : ""}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+              {/* HOST / ADMIN FLOATING MIC QUEUE QUICK-ACCEPT BAR */}
+              {!isSplitView && canManageSeatLocks && seatRequests.length > 0 && (
+                <div className="relative z-20 mb-1.5 flex w-full max-w-lg items-center justify-between gap-2 rounded-2xl border border-amber-300/45 bg-black/75 px-3 py-1.5 text-white shadow-lg backdrop-blur-md">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PartyAvatar
+                      dp={seatRequests[0].dp}
+                      name={seatRequests[0].name}
+                      level={seatRequests[0].level}
+                      size="xs"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-extrabold text-white">
+                        {seatRequests[0].name} wants Mic
+                      </p>
+                      <p className="text-[9.5px] text-amber-200/80">
+                        Lv.{seatRequests[0].level}
+                        {seatRequests.length > 1
+                          ? ` · +${seatRequests.length - 1} waiting in queue`
+                          : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        sendWsMessage({
+                          type: "seat_request_resolve",
+                          roomId: activeRoom.roomId,
+                          targetPartyId: seatRequests[0].partyId,
+                          decision: "reject",
+                        })
+                      }
+                      className="h-8 rounded-xl border border-white/20 bg-white/10 px-2.5 text-[10px] font-extrabold text-white hover:bg-rose-600"
+                    >
+                      Decline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        sendWsMessage({
+                          type: "seat_request_resolve",
+                          roomId: activeRoom.roomId,
+                          targetPartyId: seatRequests[0].partyId,
+                          decision: "approve",
+                        })
+                      }
+                      className="h-8 rounded-xl bg-emerald-500 px-3 text-[10px] font-extrabold text-white hover:bg-emerald-400"
+                    >
+                      Accept
+                    </button>
+                  </div>
+                </div>
               )}
 
               {/* STAGE MAP RENDERER: Split Upper Stage OR 6 Full Stage Maps (Poppo 6/9/12/16 Chair Stage Default) */}
@@ -7613,6 +7798,27 @@ export function LivePartyRoomView({
 
                         {/* Clean White Menu List Rows */}
                         <div className="divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-xs">
+                          <button
+                            type="button"
+                            onClick={() => setShowAgencyModal(true)}
+                            className="flex h-12 w-full items-center justify-between px-4 text-left hover:bg-stone-50"
+                          >
+                            <span className="flex items-center gap-3 text-sm font-bold text-stone-800">
+                              <Briefcase className="h-4.5 w-4.5 text-indigo-600" />
+                              <span>Agency Center &amp; Host Binding</span>
+                            </span>
+                            <span className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-600">
+                              <span>
+                                {(profile.agentLevel || 0) >= 1
+                                  ? `Agent Lv.${profile.agentLevel}`
+                                  : profile.connectedAgentPartyId
+                                    ? "Bound"
+                                    : "Bind"}
+                              </span>
+                              <ChevronRight className="h-4 w-4 text-stone-400" />
+                            </span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => setShowProfileModal(true)}
@@ -11787,6 +11993,41 @@ export function LivePartyRoomView({
                   </div>
                 </div>
 
+                {/* Room Announcement Marquee Setter (Host / Admin) */}
+                <div>
+                  <p className="mb-2 text-xs font-extrabold text-slate-700">
+                    Room Announcement Ticker (Marquee)
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={announcementDraft}
+                      onChange={(e) => setAnnouncementDraft(e.target.value)}
+                      placeholder="Type room announcement banner..."
+                      className="h-10 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-900 outline-none focus:border-rose-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sendWsMessage({
+                          type: "room_announcement_set",
+                          roomId: activeRoom.roomId,
+                          text: announcementDraft.trim(),
+                        });
+                        onToast(
+                          announcementDraft.trim()
+                            ? "Room announcement updated!"
+                            : "Room announcement cleared."
+                        );
+                      }}
+                      className="h-10 shrink-0 rounded-xl bg-rose-600 px-3.5 text-xs font-extrabold text-white hover:bg-rose-500"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setShowRoomStyleModal(false)}
@@ -12690,16 +12931,40 @@ export function LivePartyRoomView({
                           type="button"
                           onClick={() => {
                             setShowRoomHubSheet(false);
+                            setAnnouncementDraft(activeRoom.roomAnnouncement || "");
                             setShowRoomStyleModal(true);
                           }}
                           className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl border border-fuchsia-200 bg-fuchsia-50/70 px-3.5 py-2 text-left text-xs font-extrabold text-fuchsia-900 hover:bg-fuchsia-100/70"
                         >
                           <span className="flex items-center gap-3">
                             <Palette className="h-4 w-4 text-fuchsia-600" />
-                            <span>Stage Layouts, Themes &amp; Backgrounds</span>
+                            <span>Stage Layouts, Themes &amp; Announcement</span>
                           </span>
                           <span className="rounded bg-fuchsia-600 px-2 py-0.5 text-[9px] font-black text-white">
                             6+6
+                          </span>
+                        </button>
+                      )}
+
+                      {canManageSeatLocks && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowRoomHubSheet(false);
+                            setShowPkSetupModal(true);
+                          }}
+                          className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-left text-xs font-extrabold text-amber-950 hover:bg-amber-100/70"
+                        >
+                          <span className="flex items-center gap-3">
+                            <Swords className="h-4 w-4 text-rose-600" />
+                            <span>
+                              {activeRoom.pkBattle?.status === "active"
+                                ? "PK Battle Live Controls"
+                                : "Start Host vs Team PK Battle"}
+                            </span>
+                          </span>
+                          <span className="rounded bg-rose-600 px-2 py-0.5 text-[9px] font-black text-white uppercase">
+                            {activeRoom.pkBattle?.status === "active" ? "LIVE" : "PK"}
                           </span>
                         </button>
                       )}
@@ -13432,6 +13697,284 @@ export function LivePartyRoomView({
         queue={giftQueue}
         onConsumeHead={handleConsumeGiftHead}
       />
+
+      {/* AGENCY DASHBOARD MODAL */}
+      <AnimatePresence>
+        {showAgencyModal && profile && (
+          <PartyAgencyModal
+            profile={profile}
+            sessionToken={tokenRef.current || undefined}
+            onProfileUpdated={(nextProfile) => setProfile(nextProfile)}
+            onToast={onToast}
+            onClose={() => setShowAgencyModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* ROOM TOP CONTRIBUTORS / GIFTERS DRAWER */}
+      <AnimatePresence>
+        {showContributorsModal && activeRoom && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowContributorsModal(false)}
+            className="fixed inset-0 z-[185] flex items-end justify-center bg-stone-950/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <motion.div
+              initial={{ y: 36, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 36, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-stone-200 bg-white text-stone-900 shadow-2xl sm:rounded-3xl"
+            >
+              <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+                    <Trophy className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-stone-950">
+                      Room Top Contributors
+                    </h3>
+                    <p className="font-mono-tabular text-xs font-semibold text-stone-500">
+                      Session Total:{" "}
+                      {(activeRoom.roomContributionCoins || 0).toLocaleString("en-IN")}{" "}
+                      {PARTY_WALLET_CONFIG.coinName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowContributorsModal(false)}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-stone-200 text-stone-600 hover:bg-stone-50"
+                  aria-label="Close Top Contributors"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-2 overflow-y-auto bg-[#F8F9FA] p-4">
+                {(activeRoom.topContributors || []).length === 0 ? (
+                  <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center">
+                    <Gift className="mx-auto h-8 w-8 text-rose-500" />
+                    <p className="mt-2 text-sm font-extrabold text-stone-900">
+                      No gifts sent in this session yet
+                    </p>
+                    <p className="mt-1 text-xs text-stone-500">
+                      Send a gift to claim the #1 Room Contributor crown!
+                    </p>
+                  </div>
+                ) : (
+                  (activeRoom.topContributors || []).map((c, idx) => (
+                    <div
+                      key={c.partyId}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-3.5 py-2.5 shadow-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`font-mono-tabular flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black ${
+                            idx === 0
+                              ? "bg-amber-400 text-stone-950"
+                              : idx === 1
+                                ? "bg-stone-300 text-stone-900"
+                                : idx === 2
+                                  ? "bg-orange-200 text-orange-950"
+                                  : "bg-stone-100 text-stone-600"
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowContributorsModal(false);
+                            void handleInspectUser(c.partyId);
+                          }}
+                          className="flex min-w-0 items-center gap-2 text-left"
+                        >
+                          <PartyAvatar
+                            dp={c.dp}
+                            name={c.name}
+                            level={c.level}
+                            frameId={c.equippedFrameId}
+                            showFrame
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate text-xs font-extrabold text-stone-950">
+                                {c.name}
+                              </p>
+                              <PartyLevelBadge level={c.level} size="xs" />
+                            </div>
+                            <p className="text-[10px] text-stone-500">
+                              {c.giftsCount.toLocaleString("en-IN")} Gifts
+                            </p>
+                          </div>
+                        </button>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono-tabular text-xs font-black text-amber-600">
+                          {c.coins.toLocaleString("en-IN")}
+                        </p>
+                        <p className="text-[10px] text-stone-400">Coins</p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="shrink-0 border-t border-stone-100 bg-white p-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowContributorsModal(false);
+                    setGiftTargetPartyId(activeRoom.hostPartyId);
+                    setShowGiftDrawer(true);
+                  }}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#E11D48] text-xs font-extrabold text-white hover:bg-rose-700"
+                >
+                  <Gift className="h-4 w-4" />
+                  <span>Send Gift to Climb Ranking</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* HOST / ADMIN PK BATTLE SETUP MODAL */}
+      <AnimatePresence>
+        {showPkSetupModal && activeRoom && canManageSeatLocks && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowPkSetupModal(false)}
+            className="fixed inset-0 z-[186] flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ scale: 0.94, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md overflow-hidden rounded-3xl border border-stone-200 bg-white p-5 text-stone-900 shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-rose-50 text-[#E11D48]">
+                    <Swords className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-stone-950">
+                      Host vs Team PK Battle
+                    </h3>
+                    <p className="text-xs text-stone-500">
+                      Gifts to Host &amp; even seats score Left; odd seats score Right
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPkSetupModal(false)}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-stone-200 text-stone-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                <label className="block">
+                  <span className="text-xs font-bold text-stone-700">PK Match Title</span>
+                  <input
+                    type="text"
+                    maxLength={42}
+                    value={pkTitleDraft}
+                    onChange={(e) => setPkTitleDraft(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm font-bold text-stone-950 outline-none focus:border-stone-900"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block">
+                    <span className="text-xs font-bold text-rose-700">Left Team (Host)</span>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={pkLeftTeamDraft}
+                      onChange={(e) => setPkLeftTeamDraft(e.target.value)}
+                      className="mt-1 h-11 w-full rounded-xl border border-stone-300 bg-white px-3 text-xs font-bold text-stone-950 outline-none focus:border-stone-900"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-bold text-sky-700">Right Team (Challenger)</span>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={pkRightTeamDraft}
+                      onChange={(e) => setPkRightTeamDraft(e.target.value)}
+                      className="mt-1 h-11 w-full rounded-xl border border-stone-300 bg-white px-3 text-xs font-bold text-stone-950 outline-none focus:border-stone-900"
+                    />
+                  </label>
+                </div>
+
+                <div>
+                  <span className="text-xs font-bold text-stone-700">Battle Duration</span>
+                  <div className="mt-1.5 grid grid-cols-3 gap-2">
+                    {([180, 300, 600] as const).map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setPkDurationDraft(sec)}
+                        className={`h-10 rounded-xl border text-xs font-extrabold transition-colors ${
+                          pkDurationDraft === sec
+                            ? "border-stone-950 bg-stone-950 text-white"
+                            : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                        }`}
+                      >
+                        {sec / 60} Minutes
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  {activeRoom.pkBattle?.status === "active" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sendWsMessage({ type: "pk_end", roomId: activeRoom.roomId });
+                        setShowPkSetupModal(false);
+                      }}
+                      className="h-11 flex-1 rounded-2xl border border-rose-200 bg-rose-50 text-xs font-extrabold text-rose-700 hover:bg-rose-100"
+                    >
+                      End Current PK
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sendWsMessage({
+                        type: "pk_start",
+                        roomId: activeRoom.roomId,
+                        title: pkTitleDraft.trim() || "Crown Team PK",
+                        leftTeamName: pkLeftTeamDraft.trim() || "Team Ruby",
+                        rightTeamName: pkRightTeamDraft.trim() || "Team Sapphire",
+                        durationSec: pkDurationDraft,
+                      });
+                      setShowPkSetupModal(false);
+                    }}
+                    className="h-11 flex-1 rounded-2xl bg-[#E11D48] text-xs font-extrabold text-white hover:bg-rose-700"
+                  >
+                    Start PK Battle
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

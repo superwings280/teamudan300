@@ -22,9 +22,11 @@ import {
   type PartyWalletOverviewResponse,
 } from "../lib/partyApi";
 import {
+  DEFAULT_PARTY_CURRENCY_CONFIG,
   DEFAULT_PARTY_SERVICE_SETTINGS,
   PARTY_RECHARGE_PACKS,
   PARTY_WALLET_CONFIG,
+  formatDiamondsInrValue,
   getWithdrawalScheduleStatus,
 } from "../lib/partyWalletCatalog";
 import type {
@@ -100,6 +102,7 @@ export function PartyWalletModal({
   );
   const canUseWallet = Boolean(overview?.canUseWallet ?? (services.walletServiceEnabled || isTrialAdmin));
   const packs = overview?.packs?.length ? overview.packs : PARTY_RECHARGE_PACKS;
+  const currencyConfig = overview?.currencyConfig ?? DEFAULT_PARTY_CURRENCY_CONFIG;
   const minWithdrawal = overview?.minWithdrawalDiamonds ?? PARTY_WALLET_CONFIG.minWithdrawalDiamonds;
   const withdrawalSchedule = overview?.withdrawalSchedule ?? getWithdrawalScheduleStatus();
 
@@ -311,7 +314,9 @@ export function PartyWalletModal({
                   </p>
                 </>
               ) : (
-                <p className="font-medium">{PARTY_WALLET_CONFIG.priceNotice}</p>
+                <p className="font-medium">
+                  1,000 {PARTY_WALLET_CONFIG.coinName} = ₹{currencyConfig.coinInrPer1000.toLocaleString("en-IN")} · 1,000 {PARTY_WALLET_CONFIG.diamondName} = ₹{currencyConfig.diamondInrPer1000.toLocaleString("en-IN")} · Host earns 75% Diamonds on gifts.
+                </p>
               )}
             </div>
           </div>
@@ -463,8 +468,8 @@ export function PartyWalletModal({
                   </div>
                   <p className="mt-0.5 text-[11px] opacity-85">
                     {withdrawalSchedule.isOpenToday
-                      ? "Today is an active payout window. Hosts receive 75% Royal Diamonds on gifts (Rate TBD)."
-                      : `${withdrawalSchedule.nextWindowLabel} · Hosts earn 75% Royal Diamonds on gifts (Rate TBD).`}
+                      ? `Today is an active payout window. Hosts earn 75% Royal Diamonds (₹${currencyConfig.diamondInrPer1000.toLocaleString("en-IN")} / 1K Diamonds).`
+                      : `${withdrawalSchedule.nextWindowLabel} · Hosts earn 75% Royal Diamonds (₹${currencyConfig.diamondInrPer1000.toLocaleString("en-IN")} / 1K Diamonds).`}
                   </p>
                 </div>
               </div>
@@ -476,8 +481,11 @@ export function PartyWalletModal({
                       Withdraw {PARTY_WALLET_CONFIG.diamondName}
                     </p>
                     <p className="text-xs text-stone-500">
-                      Payout rate: <span className="font-bold text-stone-700">Rate TBD</span> · Min{" "}
-                      {minWithdrawal.toLocaleString("en-IN")} Diamonds
+                      Payout rate:{" "}
+                      <span className="font-bold text-stone-700">
+                        ₹{currencyConfig.diamondInrPer1000.toLocaleString("en-IN")} / 1,000
+                      </span>{" "}
+                      · Min {minWithdrawal.toLocaleString("en-IN")}
                     </p>
                   </div>
                   <div className="rounded-xl bg-rose-50 px-2.5 py-1.5 text-right">
@@ -490,9 +498,18 @@ export function PartyWalletModal({
 
                 <div className="mt-3 space-y-3">
                   <div>
-                    <label className="text-xs font-bold text-stone-700">
-                      {PARTY_WALLET_CONFIG.diamondName} Amount
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-stone-700">
+                        {PARTY_WALLET_CONFIG.diamondName} Amount
+                      </label>
+                      <span className="font-mono-tabular text-xs font-extrabold text-emerald-700">
+                        Est.{" "}
+                        {formatDiamondsInrValue(
+                          Math.max(0, Number(withdrawDiamonds || 0)),
+                          currencyConfig.diamondInrPer1000
+                        )}
+                      </span>
+                    </div>
                     <input
                       type="number"
                       min={minWithdrawal}

@@ -1417,10 +1417,27 @@
   .tp-eq-bar-5,
   .tp-entry-sweep,
   .tp-entry-vehicle-drive,
-  .tp-frame-prism {
+  .tp-frame-prism,
+  .tp-marquee-track {
     animation: none !important;
     transition: none !important;
   }
+}
+
+@keyframes tp-marquee-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.tp-marquee-track {
+  display: inline-flex;
+  white-space: nowrap;
+  will-change: transform;
+  animation: tp-marquee-scroll 16s linear infinite;
 }
 
 @media print {

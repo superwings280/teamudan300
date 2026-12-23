@@ -60,6 +60,7 @@ interface PartyLudoGameModalProps {
 const COLOR_ORDER: PartyLudoColor[] = ["red", "green", "yellow", "blue"];
 const LUDO_BET_OPTIONS = [
   { amount: 0, label: "Free" },
+  { amount: 100, label: "100" },
   { amount: 500, label: "500" },
   { amount: 1000, label: "1K" },
   { amount: 5000, label: "5K" },

@@ -163,9 +163,10 @@ export interface PartyUserProfile {
   walletCoins?: number; // Udan Coins (spendable for Gifts & Games)
   withdrawalDiamonds?: number; // Royal Diamonds (earned from received gifts; withdrawal virtual currency)
   walletTransactions?: PartyWalletTransaction[];
-  connectedAgentPartyId?: string; // Future Agent Program binding
+  connectedAgentPartyId?: string; // Agent Party ID binding
   agentLevel?: number; // Agent tier level (1..4 -> 4%, 6%, 8%, 10%)
-  agentCommissionPct?: number; // Cached agent commission rate when Agent Program launches
+  agentCommissionPct?: number; // Cached agent commission rate
+  agentEarningsDiamonds?: number; // Total Agent commissions earned in Diamonds
 }
 
 export type PartyWalletCurrency = "coins" | "diamonds";
@@ -197,6 +198,45 @@ export interface PartyServiceSettings {
   walletServiceEnabled: boolean;
   giftingServiceEnabled: boolean;
   gameWalletServiceEnabled: boolean;
+}
+
+export interface PartyCurrencyConfig {
+  coinInrPer1000: number;
+  diamondInrPer1000: number;
+  agentProgramEnabled: boolean;
+}
+
+export interface PartyPlatformProfitEntry {
+  id: string;
+  giftName: string;
+  senderPartyId: string;
+  senderName: string;
+  recipientPartyId: string;
+  recipientName: string;
+  totalCoins: number;
+  hostDiamonds: number;
+  agentPartyId?: string;
+  agentCommissionDiamonds: number;
+  platformProfitCoins: number;
+  createdAtIso: string;
+}
+
+export interface PartyPlatformProfitSummary {
+  totalCoinsGifted: number;
+  totalHostDiamondsCredited: number;
+  totalAgentCommissionDiamonds: number;
+  totalPlatformProfitCoins: number;
+  entries: PartyPlatformProfitEntry[];
+}
+
+export interface PartyAgencyHostRecord {
+  partyId: string;
+  name: string;
+  dp: string;
+  level: number;
+  withdrawalDiamonds: number;
+  weeklyLiveMinutes: number;
+  isOnline: boolean;
 }
 
 export interface PartyRechargePackTemplate {
@@ -413,6 +453,32 @@ export interface PartyRoomMuteRecord {
   mutedBy: string;
 }
 
+export interface PartyRoomContributor {
+  partyId: string;
+  name: string;
+  dp: string;
+  level: number;
+  equippedFrameId?: PartyProfileFrameId;
+  coins: number;
+  giftsCount: number;
+}
+
+export interface PartyRoomPkState {
+  pkId: string;
+  title: string;
+  status: "active" | "ended";
+  durationSec: number;
+  startedAtMs: number;
+  endsAtMs: number;
+  leftTeamName: string;
+  rightTeamName: string;
+  leftScore: number;
+  rightScore: number;
+  leftTopSupporter?: { partyId: string; name: string; coins: number };
+  rightTopSupporter?: { partyId: string; name: string; coins: number };
+  winnerSide?: "left" | "right" | "draw" | null;
+}
+
 export interface PartyRoomSummary {
   roomId: string;
   title: string;
@@ -429,6 +495,7 @@ export interface PartyRoomSummary {
   viewerCount: number;
   seatedCount: number;
   seatedUsers?: PartyRoomSeatedPreview[];
+  roomContributionCoins?: number;
   createdAtIso: string;
   isActive: boolean;
 }
@@ -452,6 +519,9 @@ export interface PartyRoomSnapshot extends PartyRoomSummary {
   roomAdmins: string[];
   seatRequests?: PartySeatRequest[];
   ludoGame?: PartyLudoGameState | null;
+  topContributors?: PartyRoomContributor[];
+  roomAnnouncement?: string;
+  pkBattle?: PartyRoomPkState | null;
 }
 
 export interface StoredPartyRoomRecord {
@@ -515,5 +585,7 @@ export interface PartyDatabaseSlice {
   reports?: PartyReportRecord[];
   platformAdminPartyIds?: string[];
   serviceSettings?: PartyServiceSettings;
+  currencyConfig?: PartyCurrencyConfig;
+  platformProfitSummary?: PartyPlatformProfitSummary;
   withdrawalRequests?: PartyWithdrawalRequest[];
 }

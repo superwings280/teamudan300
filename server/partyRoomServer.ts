@@ -34,17 +34,23 @@ import {
   chooseSmartBotTokenIndex,
 } from "../src/lib/partyLudoEngine.ts";
 import {
+  DEFAULT_PARTY_CURRENCY_CONFIG,
   DEFAULT_PARTY_SERVICE_SETTINGS,
   PARTY_GIFT_CATALOG,
   PARTY_RECHARGE_PACKS,
   PARTY_WALLET_CONFIG,
+  buildDynamicRechargePacks,
   computeGiftRevenueSplit,
+  formatDiamondsInrValue,
+  getAgentCommissionPctForLevel,
   getPartyGiftById,
   getRechargePackById,
   getWithdrawalScheduleStatus,
 } from "../src/lib/partyWalletCatalog.ts";
 import type {
+  PartyAgencyHostRecord,
   PartyChatMessage,
+  PartyCurrencyConfig,
   PartyDatabaseSlice,
   PartyDirectMessage,
   PartyDmThreadSummary,
@@ -53,12 +59,16 @@ import type {
   PartyLudoGameState,
   PartyLudoInvite,
   PartyNotification,
+  PartyPlatformProfitEntry,
+  PartyPlatformProfitSummary,
   PartyProfileFrameId,
   PartyPublicUserCard,
   PartyReportPenaltyType,
   PartyReportRecord,
+  PartyRoomContributor,
   PartyRoomMap,
   PartyRoomMuteRecord,
+  PartyRoomPkState,
   PartyRoomSeatCount,
   PartyRoomSeatedPreview,
   PartyRoomSnapshot,
@@ -114,7 +124,7 @@ const PARTY_COOKIE_NAME = "udan_party_session";
 const PARTY_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MAX_ROOM_MESSAGES = 120;
 const DEFAULT_SEAT_COUNT: PartyRoomSeatCount = 9;
-const ALLOWED_LUDO_BETS = new Set([0, 500, 1000, 5000, 10000, 25000, 50000]);
+const ALLOWED_LUDO_BETS = new Set([0, 100, 500, 1000, 5000, 10000, 25000, 50000]);
 
 const revokedPartySessionIds = new Set<string>();
 
@@ -147,6 +157,10 @@ interface LiveRoomRuntime {
   isActive: boolean;
   referralAwardedPairs: Set<string>;
   ludoGame: PartyLudoGameState | null;
+  contributionCoins: number;
+  contributorMap: Map<string, { coins: number; giftsCount: number }>;
+  roomAnnouncement: string;
+  pkBattle: PartyRoomPkState | null;
 }
 
 interface PartySocketClient {
@@ -814,6 +828,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       isActive: true,
       referralAwardedPairs: new Set<string>(),
       ludoGame: null,
+      contributionCoins: 0,
+      contributorMap: new Map<string, { coins: number; giftsCount: number }>(),
+      roomAnnouncement: "",
+      pkBattle: null,
     });
   }
 
@@ -1021,6 +1039,96 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         ...DEFAULT_PARTY_SERVICE_SETTINGS,
       }
     );
+  }
+
+  function getPartyCurrencyConfig(db: StoredPortalDatabase): PartyCurrencyConfig {
+    const raw = getPartySlice(db).currencyConfig;
+    return {
+      coinInrPer1000:
+        typeof raw?.coinInrPer1000 === "number" && Number.isFinite(raw.coinInrPer1000) && raw.coinInrPer1000 > 0
+          ? Math.round(raw.coinInrPer1000 * 100) / 100
+          : DEFAULT_PARTY_CURRENCY_CONFIG.coinInrPer1000,
+      diamondInrPer1000:
+        typeof raw?.diamondInrPer1000 === "number" &&
+        Number.isFinite(raw.diamondInrPer1000) &&
+        raw.diamondInrPer1000 > 0
+          ? Math.round(raw.diamondInrPer1000 * 100) / 100
+          : DEFAULT_PARTY_CURRENCY_CONFIG.diamondInrPer1000,
+      agentProgramEnabled:
+        typeof raw?.agentProgramEnabled === "boolean"
+          ? raw.agentProgramEnabled
+          : DEFAULT_PARTY_CURRENCY_CONFIG.agentProgramEnabled,
+    };
+  }
+
+  function getPartyProfitSummary(db: StoredPortalDatabase): PartyPlatformProfitSummary {
+    const partyData = getPartySlice(db);
+    const existing = partyData.platformProfitSummary;
+    if (!existing) {
+      return {
+        totalCoinsGifted: 0,
+        totalHostDiamondsCredited: 0,
+        totalAgentCommissionDiamonds: 0,
+        totalPlatformProfitCoins: 0,
+        entries: [],
+      };
+    }
+    return {
+      totalCoinsGifted: Math.max(0, Math.round(existing.totalCoinsGifted || 0)),
+      totalHostDiamondsCredited: Math.max(0, Math.round(existing.totalHostDiamondsCredited || 0)),
+      totalAgentCommissionDiamonds: Math.max(0, Math.round(existing.totalAgentCommissionDiamonds || 0)),
+      totalPlatformProfitCoins: Math.max(0, Math.round(existing.totalPlatformProfitCoins || 0)),
+      entries: Array.isArray(existing.entries) ? existing.entries.slice(0, 80) : [],
+    };
+  }
+
+  function recordPlatformProfit(
+    db: StoredPortalDatabase,
+    entry: PartyPlatformProfitEntry
+  ): void {
+    const partyData = getPartySlice(db);
+    const prev = getPartyProfitSummary(db);
+    partyData.platformProfitSummary = {
+      totalCoinsGifted: prev.totalCoinsGifted + Math.max(0, Math.round(entry.totalCoins)),
+      totalHostDiamondsCredited:
+        prev.totalHostDiamondsCredited + Math.max(0, Math.round(entry.hostDiamonds)),
+      totalAgentCommissionDiamonds:
+        prev.totalAgentCommissionDiamonds + Math.max(0, Math.round(entry.agentCommissionDiamonds)),
+      totalPlatformProfitCoins:
+        prev.totalPlatformProfitCoins + Math.max(0, Math.round(entry.platformProfitCoins)),
+      entries: [entry, ...prev.entries].slice(0, 80),
+    };
+  }
+
+  function syncRoomPkState(room: LiveRoomRuntime): boolean {
+    if (!room.pkBattle || room.pkBattle.status !== "active") return false;
+    if (Date.now() < room.pkBattle.endsAtMs) return false;
+    const pk = room.pkBattle;
+    pk.status = "ended";
+    pk.winnerSide =
+      pk.leftScore > pk.rightScore ? "left" : pk.rightScore > pk.leftScore ? "right" : "draw";
+    const winnerLabel =
+      pk.winnerSide === "draw"
+        ? "It's a Draw!"
+        : pk.winnerSide === "left"
+          ? `${pk.leftTeamName} Wins!`
+          : `${pk.rightTeamName} Wins!`;
+    room.messages.push({
+      id: `PKEND-${crypto.randomBytes(4).toString("hex")}`,
+      roomId: room.roomId,
+      type: "system",
+      senderPartyId: "SYSTEM",
+      senderName: "TEAM PARTY",
+      senderDp: "avatar:champagne-crown",
+      senderLevel: 99,
+      senderCountry: "India",
+      text: `⚔️ PK Battle "${pk.title}" Ended! ${pk.leftTeamName} ${pk.leftScore.toLocaleString("en-IN")} vs ${pk.rightScore.toLocaleString("en-IN")} ${pk.rightTeamName} — ${winnerLabel}`,
+      createdAtIso: new Date().toISOString(),
+    });
+    if (room.messages.length > MAX_ROOM_MESSAGES) {
+      room.messages = room.messages.slice(-MAX_ROOM_MESSAGES);
+    }
+    return true;
   }
 
   function ensureUserWalletFields(user: PartyUserProfile): {
@@ -1240,6 +1348,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       viewerCount: audienceIds.size,
       seatedCount,
       seatedUsers,
+      roomContributionCoins: Math.max(0, Math.round(room.contributionCoins || 0)),
       createdAtIso: room.createdAtIso,
       isActive: room.isActive,
     };
@@ -1250,6 +1359,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     db: StoredPortalDatabase,
     viewerUser?: PartyUserProfile | null
   ): PartyRoomSnapshot {
+    syncRoomPkState(room);
     const partyData = getPartySlice(db);
     const userById = new Map<string, PartyUserProfile>();
     for (const u of partyData.users) {
@@ -1338,6 +1448,23 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
+    const topContributors: PartyRoomContributor[] = Array.from(room.contributorMap.entries())
+      .map(([pid, stats]) => {
+        const u = userById.get(pid);
+        return {
+          partyId: pid,
+          name: u?.name || pid,
+          dp: u?.dp || "avatar:champagne-crown",
+          level: u ? calculatePartyLevel(u.xp).level : 1,
+          equippedFrameId: u?.equippedFrameId,
+          coins: Math.max(0, Math.round(stats.coins)),
+          giftsCount: Math.max(0, Math.round(stats.giftsCount)),
+        };
+      })
+      .filter((entry) => entry.coins > 0)
+      .sort((a, b) => b.coins - a.coins)
+      .slice(0, 25);
+
     return {
       ...summary,
       seats,
@@ -1347,6 +1474,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       roomAdmins: Array.from(room.roomAdmins),
       seatRequests,
       ludoGame: room.ludoGame,
+      topContributors,
+      roomAnnouncement: room.roomAnnouncement || "",
+      pkBattle: room.pkBattle || null,
     };
   }
 
@@ -3647,6 +3777,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       isActive: true,
       referralAwardedPairs: new Set<string>(),
       ludoGame: null,
+      contributionCoins: 0,
+      contributorMap: new Map<string, { coins: number; giftsCount: number }>(),
+      roomAnnouncement: "",
+      pkBattle: null,
     };
 
     liveRooms.set(permanentRoomId, runtime);
@@ -3677,6 +3811,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const partyData = getPartySlice(db);
     const wallet = ensureUserWalletFields(auth.user);
     const services = getPartyServiceSettings(db);
+    const currencyConfig = getPartyCurrencyConfig(db);
     const isTrialAdmin = isTrialAdminUser(db, auth.user.partyId);
     const canUseWallet = services.walletServiceEnabled || isTrialAdmin;
     const canUseGifting = services.giftingServiceEnabled || isTrialAdmin;
@@ -3691,16 +3826,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       withdrawalDiamonds: wallet.withdrawalDiamonds,
       walletTransactions: wallet.walletTransactions,
       serviceSettings: services,
+      currencyConfig,
+      diamondRateLabel: `₹${currencyConfig.diamondInrPer1000.toLocaleString("en-IN")} / 1,000 ${PARTY_WALLET_CONFIG.diamondName}`,
       isTrialAdmin,
       canUseWallet,
       canUseGifting,
       canUseGameWallet,
-      packs: PARTY_RECHARGE_PACKS,
+      packs: buildDynamicRechargePacks(currencyConfig.coinInrPer1000),
       gifts: PARTY_GIFT_CATALOG,
       withdrawalRequests: myWithdrawals,
       minWithdrawalDiamonds: PARTY_WALLET_CONFIG.minWithdrawalDiamonds,
       hostDiamondSharePct: PARTY_WALLET_CONFIG.hostDiamondSharePct,
-      agentProgramEnabled: PARTY_WALLET_CONFIG.agentProgramEnabled,
+      agentProgramEnabled: currencyConfig.agentProgramEnabled,
       withdrawalSchedule,
     });
   });
@@ -3820,14 +3957,16 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       return;
     }
 
+    const currencyConfig = getPartyCurrencyConfig(db);
     auth.user.withdrawalDiamonds = wallet.withdrawalDiamonds - diamonds;
     const nowIso = new Date().toISOString();
+    const estInr = formatDiamondsInrValue(diamonds, currencyConfig.diamondInrPer1000);
     const requestRecord: PartyWithdrawalRequest = {
       requestId: `WD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
       partyId: auth.user.partyId,
       userName: auth.user.name,
       diamonds,
-      rateLabel: "Trial Mode · Rate TBD",
+      rateLabel: `₹${currencyConfig.diamondInrPer1000.toLocaleString("en-IN")}/1K · Est. ${estInr}`,
       payoutMethod,
       payoutAccount,
       status: "PENDING",
@@ -3980,10 +4119,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     sender.updatedAtIso = nowIso;
     sender.sheetSynced = false;
 
+    const currencyConfig = getPartyCurrencyConfig(db);
     let totalHostDiamonds = 0;
     let totalAgentCommission = 0;
     let totalPlatformProfit = 0;
     let latestAgentPct = 0;
+    let primaryAgentPartyId = "";
     const leveledUpUsers: Array<{ user: PartyUserProfile; newLevel: number }> = [];
     if (senderLevelResult.leveledUp) {
       leveledUpUsers.push({ user: sender, newLevel: senderLevelResult.newLevel });
@@ -3993,12 +4134,15 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     for (const rec of recipientUsers) {
       const recWallet = ensureUserWalletFields(rec);
       const linkedAgent =
-        PARTY_WALLET_CONFIG.agentProgramEnabled && rec.connectedAgentPartyId
+        currencyConfig.agentProgramEnabled && rec.connectedAgentPartyId
           ? partyData.users.find(
-              (u) => u.partyId.toLowerCase() === rec.connectedAgentPartyId!.toLowerCase()
+              (u) =>
+                u.partyId.toLowerCase() === rec.connectedAgentPartyId!.toLowerCase() &&
+                (u.agentLevel || 0) >= 1
             )
           : undefined;
       const split = computeGiftRevenueSplit(coinsPerRecipient, {
+        agentProgramEnabled: currencyConfig.agentProgramEnabled,
         hasConnectedAgent: Boolean(linkedAgent),
         agentLevel: linkedAgent?.agentLevel ?? rec.agentLevel,
         agentCommissionPct: linkedAgent?.agentCommissionPct ?? rec.agentCommissionPct,
@@ -4023,10 +4167,16 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         giftId: gift.id,
       });
 
-      // Future Agent Program commission payout when enabled
+      // Agent Program commission payout when enabled by Admin
       if (linkedAgent && split.agentCommissionCoins > 0) {
         const agentWallet = ensureUserWalletFields(linkedAgent);
         linkedAgent.withdrawalDiamonds = agentWallet.withdrawalDiamonds + split.agentCommissionCoins;
+        linkedAgent.agentEarningsDiamonds =
+          Math.max(0, Math.round(linkedAgent.agentEarningsDiamonds || 0)) +
+          split.agentCommissionCoins;
+        if (!primaryAgentPartyId) {
+          primaryAgentPartyId = linkedAgent.partyId;
+        }
         appendUserWalletTx(linkedAgent, {
           currency: "diamonds",
           type: "gift_received",
@@ -4039,6 +4189,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         });
         linkedAgent.updatedAtIso = nowIso;
         linkedAgent.sheetSynced = false;
+        emitWalletUpdateToUser(db, linkedAgent);
       }
 
       // Recipient Wealth XP on gift received (skip double-XP if host self-gifted)
@@ -4054,12 +4205,81 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       rec.sheetSynced = false;
     }
 
-    saveDatabase(db);
-
     const primaryRecipient = recipientUsers[0];
     const senderNewLevel = calculatePartyLevel(sender.xp).level;
+    const giftEventId = `GIFT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+
+    // Persist platform profit ledger entry
+    recordPlatformProfit(db, {
+      id: giftEventId,
+      giftName: `${gift.name} ×${quantity}`,
+      senderPartyId: sender.partyId,
+      senderName: sender.name,
+      recipientPartyId:
+        targetMode === "all_seated" ? "ALL_SEATED" : primaryRecipient.partyId,
+      recipientName: recipientSummary,
+      totalCoins,
+      hostDiamonds: totalHostDiamonds,
+      ...(primaryAgentPartyId ? { agentPartyId: primaryAgentPartyId } : {}),
+      agentCommissionDiamonds: totalAgentCommission,
+      platformProfitCoins: totalPlatformProfit,
+      createdAtIso: nowIso,
+    });
+
+    // Update live room session contribution & Top Contributors map
+    room.contributionCoins = Math.max(0, Math.round((room.contributionCoins || 0) + totalCoins));
+    const prevContrib = room.contributorMap.get(sender.partyId) || { coins: 0, giftsCount: 0 };
+    room.contributorMap.set(sender.partyId, {
+      coins: prevContrib.coins + totalCoins,
+      giftsCount: prevContrib.giftsCount + quantity * recipientUsers.length,
+    });
+
+    // Update live PK Battle scoreboard if active
+    syncRoomPkState(room);
+    if (room.pkBattle && room.pkBattle.status === "active") {
+      let leftAdd = 0;
+      let rightAdd = 0;
+      for (const rec of recipientUsers) {
+        const recSeat = room.seats.find(
+          (s) => s.occupantPartyId?.toLowerCase() === rec.partyId.toLowerCase()
+        );
+        const isLeftTeam =
+          rec.partyId === room.hostPartyId ||
+          (recSeat ? recSeat.seatIndex % 2 === 0 : false);
+        if (isLeftTeam) {
+          leftAdd += coinsPerRecipient;
+        } else {
+          rightAdd += coinsPerRecipient;
+        }
+      }
+      room.pkBattle.leftScore += leftAdd;
+      room.pkBattle.rightScore += rightAdd;
+      if (leftAdd > 0) {
+        const curLeftTop = room.pkBattle.leftTopSupporter;
+        if (!curLeftTop || leftAdd >= curLeftTop.coins) {
+          room.pkBattle.leftTopSupporter = {
+            partyId: sender.partyId,
+            name: sender.name,
+            coins: leftAdd,
+          };
+        }
+      }
+      if (rightAdd > 0) {
+        const curRightTop = room.pkBattle.rightTopSupporter;
+        if (!curRightTop || rightAdd >= curRightTop.coins) {
+          room.pkBattle.rightTopSupporter = {
+            partyId: sender.partyId,
+            name: sender.name,
+            coins: rightAdd,
+          };
+        }
+      }
+    }
+
+    saveDatabase(db);
+
     const giftEvent: PartyGiftSendEvent = {
-      eventId: `GIFT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+      eventId: giftEventId,
       roomId: room.roomId,
       giftId: gift.id,
       giftName: gift.name,
@@ -5154,6 +5374,109 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return { db, actor: auth.user };
   }
 
+  app.get("/api/party/agency", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const currencyConfig = getPartyCurrencyConfig(db);
+    const me = auth.user;
+    const connectedAgentUser = me.connectedAgentPartyId
+      ? partyData.users.find(
+          (u) => u.partyId.toLowerCase() === me.connectedAgentPartyId!.toLowerCase()
+        )
+      : undefined;
+    const agentTier = Math.max(0, Math.min(4, Math.round(me.agentLevel || 0)));
+    const agentCommissionPct =
+      agentTier > 0
+        ? me.agentCommissionPct && me.agentCommissionPct > 0
+          ? me.agentCommissionPct
+          : getAgentCommissionPctForLevel(agentTier)
+        : 0;
+    const linkedHosts: PartyAgencyHostRecord[] = partyData.users
+      .filter(
+        (u) =>
+          u.connectedAgentPartyId &&
+          u.connectedAgentPartyId.toLowerCase() === me.partyId.toLowerCase()
+      )
+      .map((u) => {
+        const weeklyLiveMinutes = (u.weeklyLiveRecords || []).reduce(
+          (acc, rec) => acc + Math.max(0, Math.round(rec.liveMinutes || 0)),
+          0
+        );
+        return {
+          partyId: u.partyId,
+          name: u.name,
+          dp: u.dp,
+          level: calculatePartyLevel(u.xp).level,
+          withdrawalDiamonds: Math.max(0, Math.round(u.withdrawalDiamonds || 0)),
+          weeklyLiveMinutes,
+          isOnline: Boolean(findLiveRoomOfUser(u.partyId)) || hasActiveSocketForParty(u.partyId),
+        };
+      })
+      .sort((a, b) => b.weeklyLiveMinutes - a.weeklyLiveMinutes);
+
+    res.json({
+      success: true,
+      agentProgramEnabled: currencyConfig.agentProgramEnabled,
+      currencyConfig,
+      profile: enrichProfileForClient(db, me),
+      connectedAgent: connectedAgentUser ? buildPublicUserCard(connectedAgentUser, me, db) : null,
+      agentTier,
+      agentCommissionPct,
+      agentEarningsDiamonds: Math.max(0, Math.round(me.agentEarningsDiamonds || 0)),
+      linkedHosts,
+    });
+  });
+
+  app.post("/api/party/agency/bind", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as { agentPartyId?: string };
+    const agentPid = normalizePartyIdInput(body.agentPartyId);
+    if (!agentPid) {
+      res.status(400).json({ success: false, message: "Enter a valid Agent Party ID." });
+      return;
+    }
+    if (agentPid.toLowerCase() === auth.user.partyId.toLowerCase()) {
+      res.status(400).json({ success: false, message: "You cannot bind yourself as your own Agent." });
+      return;
+    }
+    const agentUser = partyData.users.find(
+      (u) => normalizePartyIdInput(u.partyId) === agentPid
+    );
+    if (!agentUser || (agentUser.agentLevel || 0) < 1) {
+      res.status(404).json({
+        success: false,
+        message: "No authorized Agent found for this Party ID. Ask Admin to enable Agent Tier first.",
+      });
+      return;
+    }
+    auth.user.connectedAgentPartyId = agentUser.partyId;
+    auth.user.updatedAtIso = new Date().toISOString();
+    auth.user.sheetSynced = false;
+    saveDatabase(db);
+    const enrichedMe = enrichProfileForClient(db, auth.user);
+    sendToPartyUser(auth.user.partyId, { type: "profile_updated", profile: enrichedMe });
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      connectedAgent: buildPublicUserCard(agentUser, auth.user, db),
+      profile: enrichedMe,
+      message: `Connected to Agent ${agentUser.name} (${agentUser.partyId})!`,
+    });
+  });
+
   app.get("/api/party/platform-admin/overview", (req, res) => {
     const ctx = requirePartyPlatformAdmin(req, res);
     if (!ctx) return;
@@ -5166,6 +5489,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       reports: partyData.reports || [],
       systemMessages: partyData.systemMessages || [],
       serviceSettings: getPartyServiceSettings(ctx.db),
+      currencyConfig: getPartyCurrencyConfig(ctx.db),
+      platformProfitSummary: getPartyProfitSummary(ctx.db),
       withdrawalRequests: partyData.withdrawalRequests || [],
     });
   });
@@ -5716,6 +6041,139 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       success: true,
       serviceSettings: next,
       message: "Service switches updated.",
+    });
+  });
+
+  app.post("/api/party/platform-admin/currency", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const current = getPartyCurrencyConfig(ctx.db);
+    const body = (req.body || {}) as Partial<PartyCurrencyConfig>;
+    const nextCoinInr =
+      typeof body.coinInrPer1000 === "number" && Number.isFinite(body.coinInrPer1000) && body.coinInrPer1000 > 0
+        ? Math.min(100000, Math.max(1, Math.round(body.coinInrPer1000 * 100) / 100))
+        : current.coinInrPer1000;
+    const nextDiamondInr =
+      typeof body.diamondInrPer1000 === "number" &&
+      Number.isFinite(body.diamondInrPer1000) &&
+      body.diamondInrPer1000 > 0
+        ? Math.min(100000, Math.max(1, Math.round(body.diamondInrPer1000 * 100) / 100))
+        : current.diamondInrPer1000;
+    const nextAgentEnabled =
+      typeof body.agentProgramEnabled === "boolean"
+        ? body.agentProgramEnabled
+        : current.agentProgramEnabled;
+
+    const nextConfig: PartyCurrencyConfig = {
+      coinInrPer1000: nextCoinInr,
+      diamondInrPer1000: nextDiamondInr,
+      agentProgramEnabled: nextAgentEnabled,
+    };
+    partyData.currencyConfig = nextConfig;
+    saveDatabase(ctx.db);
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+
+    for (const c of connectedClients) {
+      if (c.partyId && c.ws.readyState === WebSocket.OPEN) {
+        sendWs(c.ws, { type: "currency_config_updated", currencyConfig: nextConfig });
+      }
+    }
+
+    res.json({
+      success: true,
+      currencyConfig: nextConfig,
+      message: `Currency rates saved: 1,000 Coins = ₹${nextCoinInr} · 1,000 Diamonds = ₹${nextDiamondInr} · Agent Program ${nextAgentEnabled ? "ON" : "Paused"}.`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/agent/set", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      agentLevel?: number;
+      hostPartyId?: string;
+      agentPartyId?: string;
+    };
+
+    const nowIso = new Date().toISOString();
+    if (body.hostPartyId) {
+      const hostPid = normalizePartyIdInput(body.hostPartyId);
+      const hostUser = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === hostPid);
+      if (!hostUser) {
+        res.status(404).json({ success: false, message: "Host Party ID not found." });
+        return;
+      }
+      const rawAgentPid = String(body.agentPartyId || "").trim();
+      if (!rawAgentPid) {
+        hostUser.connectedAgentPartyId = "";
+        hostUser.updatedAtIso = nowIso;
+        hostUser.sheetSynced = false;
+        saveDatabase(ctx.db);
+        const enriched = enrichProfileForClient(ctx.db, hostUser);
+        sendToPartyUser(hostUser.partyId, { type: "profile_updated", profile: enriched });
+        res.json({
+          success: true,
+          user: enriched,
+          message: `Unbound Agent from ${hostUser.name} (${hostUser.partyId}).`,
+        });
+        return;
+      }
+      const agentPid = normalizePartyIdInput(rawAgentPid);
+      const agentUser = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === agentPid);
+      if (!agentUser || (agentUser.agentLevel || 0) < 1) {
+        res.status(400).json({
+          success: false,
+          message: "Selected Agent ID does not have an active Agent Tier (Lv.1-4).",
+        });
+        return;
+      }
+      if (agentUser.partyId.toLowerCase() === hostUser.partyId.toLowerCase()) {
+        res.status(400).json({ success: false, message: "Host cannot be their own Agent." });
+        return;
+      }
+      hostUser.connectedAgentPartyId = agentUser.partyId;
+      hostUser.updatedAtIso = nowIso;
+      hostUser.sheetSynced = false;
+      saveDatabase(ctx.db);
+      const enriched = enrichProfileForClient(ctx.db, hostUser);
+      sendToPartyUser(hostUser.partyId, { type: "profile_updated", profile: enriched });
+      schedulePartySheetPush(false);
+      broadcastPortalUpdate?.(ctx.db);
+      res.json({
+        success: true,
+        user: enriched,
+        message: `Bound Host ${hostUser.name} to Agent ${agentUser.name} (${agentUser.partyId})!`,
+      });
+      return;
+    }
+
+    const pid = normalizePartyIdInput(body.partyId);
+    const target = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!target) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    const nextLv = Math.max(0, Math.min(4, Math.round(Number(body.agentLevel ?? 1))));
+    target.agentLevel = nextLv;
+    target.agentCommissionPct = getAgentCommissionPctForLevel(nextLv);
+    target.updatedAtIso = nowIso;
+    target.sheetSynced = false;
+    saveDatabase(ctx.db);
+    const enriched = enrichProfileForClient(ctx.db, target);
+    sendToPartyUser(target.partyId, { type: "profile_updated", profile: enriched });
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(ctx.db);
+    res.json({
+      success: true,
+      user: enriched,
+      message:
+        nextLv === 0
+          ? `Removed Agent status from ${target.name} (${target.partyId}).`
+          : `Set ${target.name} (${target.partyId}) to Agent Lv.${nextLv} (${Math.round(target.agentCommissionPct * 100)}%).`,
     });
   });
 
@@ -6920,6 +7378,116 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return;
       }
 
+      if (type === "room_announcement_set") {
+        if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+          sendWs(ws, { type: "error", message: "Only Host or Room Admin can update announcements." });
+          return;
+        }
+        const nextText = String(msg.text || "").trim().replace(/\s+/g, " ").slice(0, 160);
+        room.roomAnnouncement = nextText;
+        if (nextText) {
+          appendRoomMessage(room, {
+            id: `ANN-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "system",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: actorLevel,
+            senderCountry: actor.country,
+            text: `📣 Announcement: ${nextText}`,
+            createdAtIso: new Date().toISOString(),
+          });
+        }
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "pk_start") {
+        if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+          sendWs(ws, { type: "error", message: "Only Host or Room Admin can start a PK Battle." });
+          return;
+        }
+        const rawDuration = Math.round(Number(msg.durationSec || 180));
+        const durationSec = rawDuration === 300 || rawDuration === 600 ? rawDuration : 180;
+        const pkTitle =
+          String(msg.title || "Crown Team PK").trim().slice(0, 42) || "Crown Team PK";
+        const leftTeamName =
+          String(msg.leftTeamName || "Team Ruby").trim().slice(0, 20) || "Team Ruby";
+        const rightTeamName =
+          String(msg.rightTeamName || "Team Sapphire").trim().slice(0, 20) || "Team Sapphire";
+        const nowMs = Date.now();
+        room.pkBattle = {
+          pkId: `PK-${nowMs.toString(36).toUpperCase()}`,
+          title: pkTitle,
+          status: "active",
+          durationSec,
+          startedAtMs: nowMs,
+          endsAtMs: nowMs + durationSec * 1000,
+          leftTeamName,
+          rightTeamName,
+          leftScore: 0,
+          rightScore: 0,
+          winnerSide: null,
+        };
+        appendRoomMessage(room, {
+          id: `PK-${crypto.randomBytes(4).toString("hex")}`,
+          roomId: room.roomId,
+          type: "system",
+          senderPartyId: actor.partyId,
+          senderName: actor.name,
+          senderDp: actor.dp,
+          senderLevel: actorLevel,
+          senderCountry: actor.country,
+          text: `⚔️ PK Battle Started! "${pkTitle}" (${leftTeamName} vs ${rightTeamName} · ${Math.round(durationSec / 60)} min)`,
+          createdAtIso: new Date(nowMs).toISOString(),
+        });
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
+      if (type === "pk_end") {
+        if (!isHost && !isRoomAdmin && !isPlatformAdm) {
+          sendWs(ws, { type: "error", message: "Only Host or Room Admin can end the PK Battle." });
+          return;
+        }
+        if (!room.pkBattle) return;
+        const clearCompletely = Boolean(msg.clear);
+        if (clearCompletely) {
+          room.pkBattle = null;
+        } else if (room.pkBattle.status === "active") {
+          const pk = room.pkBattle;
+          pk.status = "ended";
+          pk.endsAtMs = Date.now();
+          pk.winnerSide =
+            pk.leftScore > pk.rightScore
+              ? "left"
+              : pk.rightScore > pk.leftScore
+                ? "right"
+                : "draw";
+          const winnerLabel =
+            pk.winnerSide === "draw"
+              ? "It's a Draw!"
+              : pk.winnerSide === "left"
+                ? `${pk.leftTeamName} Wins!`
+                : `${pk.rightTeamName} Wins!`;
+          appendRoomMessage(room, {
+            id: `PKEND-${crypto.randomBytes(4).toString("hex")}`,
+            roomId: room.roomId,
+            type: "system",
+            senderPartyId: actor.partyId,
+            senderName: actor.name,
+            senderDp: actor.dp,
+            senderLevel: actorLevel,
+            senderCountry: actor.country,
+            text: `⚔️ PK Battle Ended by ${actor.name}: ${pk.leftTeamName} ${pk.leftScore.toLocaleString("en-IN")} vs ${pk.rightScore.toLocaleString("en-IN")} ${pk.rightTeamName} — ${winnerLabel}`,
+            createdAtIso: new Date().toISOString(),
+          });
+        }
+        broadcastRoomSnapshot(room);
+        return;
+      }
+
       if (type === "host_close_room") {
         if (!isHost) {
           sendWs(ws, { type: "error", message: "Only the Room Host can close this room." });
@@ -7571,6 +8139,17 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       deferUserDisconnectWithGrace(client);
     });
   });
+
+  // Auto-settle active PK battles promptly when their countdown reaches 0
+  setInterval(() => {
+    for (const room of liveRooms.values()) {
+      if (room.isActive && room.pkBattle && room.pkBattle.status === "active") {
+        if (syncRoomPkState(room)) {
+          broadcastRoomSnapshot(room);
+        }
+      }
+    }
+  }, 1500);
 
   return { getActivePartyRoomSummaries, reconcileLiveStateAfterSheetPull };
 }

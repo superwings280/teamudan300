@@ -1,4 +1,5 @@
 import type {
+  PartyCurrencyConfig,
   PartyGiftCatalogItem,
   PartyRechargePackTemplate,
   PartyServiceSettings,
@@ -14,6 +15,8 @@ export const PARTY_WALLET_CONFIG = {
   hostDiamondSharePct: 0.75,
   platformBaseProfitPct: 0.25, // 25% platform share (split with Agent when Agent Program launches)
   agentProgramEnabled: false,
+  defaultCoinInrPer1000: 100, // Rs 100 per 1,000 Udan Coins
+  defaultDiamondInrPer1000: 75, // Rs 75 per 1,000 Royal Diamonds
   agentLevelCommissionRates: {
     1: 0.04, // Agent Lv.1 -> 4%
     2: 0.06, // Agent Lv.2 -> 6%
@@ -24,7 +27,7 @@ export const PARTY_WALLET_CONFIG = {
   withdrawalScheduleDays: "Every Monday & Wednesday (IST)",
   trialSeedCoinsForAdmin: 500000,
   priceNotice:
-    "Host earns 75% Royal Diamonds on gifts. Coin recharge & withdrawal payout rates will be finalized in the next update.",
+    "1,000 Udan Coins = ₹100 · 1,000 Royal Diamonds = ₹75 (Admin editable). Host earns 75% Royal Diamonds on gifts.",
 } as const;
 
 export const DEFAULT_PARTY_SERVICE_SETTINGS: PartyServiceSettings = {
@@ -32,6 +35,28 @@ export const DEFAULT_PARTY_SERVICE_SETTINGS: PartyServiceSettings = {
   giftingServiceEnabled: false,
   gameWalletServiceEnabled: false,
 };
+
+export const DEFAULT_PARTY_CURRENCY_CONFIG: PartyCurrencyConfig = {
+  coinInrPer1000: PARTY_WALLET_CONFIG.defaultCoinInrPer1000,
+  diamondInrPer1000: PARTY_WALLET_CONFIG.defaultDiamondInrPer1000,
+  agentProgramEnabled: PARTY_WALLET_CONFIG.agentProgramEnabled,
+};
+
+export function getAgentCommissionPctForLevel(agentLevel?: number): number {
+  const lv = Math.max(0, Math.min(4, Math.round(Number(agentLevel || 0))));
+  if (lv <= 0) return 0;
+  return PARTY_WALLET_CONFIG.agentLevelCommissionRates[lv] || 0.04;
+}
+
+export function formatDiamondsInrValue(
+  diamonds: number,
+  diamondInrPer1000: number = PARTY_WALLET_CONFIG.defaultDiamondInrPer1000
+): string {
+  const cleanDiamonds = Math.max(0, Number(diamonds || 0));
+  const rate = Math.max(1, Number(diamondInrPer1000 || PARTY_WALLET_CONFIG.defaultDiamondInrPer1000));
+  const inr = Math.round(((cleanDiamonds / 1000) * rate) * 100) / 100;
+  return `₹${inr.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+}
 
 /**
  * Checks whether today in Asia/Kolkata (IST) is Monday or Wednesday for Host withdrawals.
@@ -70,6 +95,7 @@ export function getWithdrawalScheduleStatus(nowMs = Date.now()): PartyWithdrawal
 export function computeGiftRevenueSplit(
   totalCoins: number,
   opts?: {
+    agentProgramEnabled?: boolean;
     hasConnectedAgent?: boolean;
     agentLevel?: number;
     agentCommissionPct?: number;
@@ -84,9 +110,13 @@ export function computeGiftRevenueSplit(
   const cleanCoins = Math.max(0, Math.round(totalCoins));
   const hostSharePct = PARTY_WALLET_CONFIG.hostDiamondSharePct;
   const hostDiamonds = Math.floor(cleanCoins * hostSharePct);
+  const agentLive =
+    typeof opts?.agentProgramEnabled === "boolean"
+      ? opts.agentProgramEnabled
+      : PARTY_WALLET_CONFIG.agentProgramEnabled;
 
   let agentCommissionPct = 0;
-  if (PARTY_WALLET_CONFIG.agentProgramEnabled && opts?.hasConnectedAgent) {
+  if (agentLive && opts?.hasConnectedAgent) {
     if (typeof opts.agentCommissionPct === "number" && opts.agentCommissionPct > 0) {
       agentCommissionPct = Math.min(0.2, opts.agentCommissionPct);
     } else if (opts.agentLevel && PARTY_WALLET_CONFIG.agentLevelCommissionRates[opts.agentLevel]) {
@@ -109,20 +139,24 @@ export function computeGiftRevenueSplit(
   };
 }
 
-export const PARTY_RECHARGE_PACKS: readonly PartyRechargePackTemplate[] = [
+const BASE_PACK_DEFINITIONS: ReadonlyArray<{
+  id: string;
+  title: string;
+  coins: number;
+  bonusLabel: string;
+  popular?: boolean;
+}> = [
   {
     id: "pack-starter-1k",
     title: "Starter Pouch",
     coins: 1000,
-    bonusLabel: "Standard Pack",
-    priceLabel: "Price TBD",
+    bonusLabel: "1K Coins Pack",
   },
   {
     id: "pack-silver-5k",
     title: "Silver Chest",
     coins: 5000,
     bonusLabel: "Popular Choice",
-    priceLabel: "Price TBD",
     popular: true,
   },
   {
@@ -130,14 +164,12 @@ export const PARTY_RECHARGE_PACKS: readonly PartyRechargePackTemplate[] = [
     title: "Gold Vault",
     coins: 15000,
     bonusLabel: "Live Supporter",
-    priceLabel: "Price TBD",
   },
   {
     id: "pack-ruby-50k",
     title: "Ruby Reserve",
     coins: 50000,
     bonusLabel: "VIP Gifter",
-    priceLabel: "Price TBD",
     popular: true,
   },
   {
@@ -145,16 +177,30 @@ export const PARTY_RECHARGE_PACKS: readonly PartyRechargePackTemplate[] = [
     title: "Royal Treasury",
     coins: 150000,
     bonusLabel: "High Roller",
-    priceLabel: "Price TBD",
   },
   {
     id: "pack-sovereign-500k",
     title: "Sovereign Crown",
     coins: 500000,
     bonusLabel: "Grand Patron",
-    priceLabel: "Price TBD",
   },
-] as const;
+];
+
+export function buildDynamicRechargePacks(
+  coinInrPer1000: number = PARTY_WALLET_CONFIG.defaultCoinInrPer1000
+): PartyRechargePackTemplate[] {
+  const rate = Math.max(1, Number(coinInrPer1000 || PARTY_WALLET_CONFIG.defaultCoinInrPer1000));
+  return BASE_PACK_DEFINITIONS.map((pack) => {
+    const inr = Math.round((pack.coins / 1000) * rate);
+    return {
+      ...pack,
+      priceLabel: `₹${inr.toLocaleString("en-IN")}`,
+    };
+  });
+}
+
+export const PARTY_RECHARGE_PACKS: readonly PartyRechargePackTemplate[] =
+  buildDynamicRechargePacks(PARTY_WALLET_CONFIG.defaultCoinInrPer1000);
 
 export const PARTY_GIFT_CATALOG: readonly PartyGiftCatalogItem[] = [
   {
