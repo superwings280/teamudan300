@@ -153,7 +153,9 @@ import {
   getPartyChatBubble,
   getPartyEntryBadge,
   getPartyProfileFrame,
+  getPartyRoomTheme,
   isOfficialPlatformId,
+  isPartyRoomThemeUnlocked,
   isTimeRestrictionActive,
   normalizePartyIdInput,
   pruneWeeklyTopGifters,
@@ -649,7 +651,9 @@ export function LivePartyRoomView({
   const [ludoDefaultMode, setLudoDefaultMode] = useState<"solo" | "room">("solo");
   const [showPlatformAdminModal, setShowPlatformAdminModal] = useState(false);
   const [baggageOpen, setBaggageOpen] = useState(false);
-  const [baggageCategory, setBaggageCategory] = useState<"frames" | "badges" | "bubbles">("frames");
+  const [baggageCategory, setBaggageCategory] = useState<
+    "frames" | "badges" | "bubbles" | "backgrounds"
+  >("frames");
   const [legalModalTab, setLegalModalTab] = useState<LegalTabId | null>(null);
   const [dismissedWelcomeId, setDismissedWelcomeId] = useState("");
 
@@ -941,6 +945,7 @@ export function LivePartyRoomView({
       equippedFrameId?: PartyProfileFrameId;
       equippedEntryBadgeId?: string;
       equippedChatBubbleId?: string;
+      equippedBgId?: PartyRoomTheme;
     }) => {
       if (!synced?.partyId) return;
       const targetIdLower = synced.partyId.toLowerCase();
@@ -965,6 +970,7 @@ export function LivePartyRoomView({
         equippedFrameId: synced.equippedFrameId,
         equippedEntryBadgeId: synced.equippedEntryBadgeId,
         equippedChatBubbleId: synced.equippedChatBubbleId,
+        equippedBgId: synced.equippedBgId,
       });
 
       setInspectedUser((prev) =>
@@ -2754,6 +2760,7 @@ export function LivePartyRoomView({
     frameId?: PartyProfileFrameId;
     entryBadgeId?: string;
     chatBubbleId?: string;
+    bgId?: PartyRoomTheme;
   }) => {
     if (equippingBaggage) return;
     setEquippingBaggage(true);
@@ -4494,6 +4501,7 @@ export function LivePartyRoomView({
                 {occ ? (
                   <div
                     key={occ.partyId}
+                    data-party-avatar-id={occ.partyId}
                     className={`tp-seat-enter transition-transform duration-200 ease-out ${
                       isVoiceActive ? "scale-[1.04]" : "group-hover:scale-[1.03]"
                     }`}
@@ -4773,6 +4781,7 @@ export function LivePartyRoomView({
               {/* Clickable Host Capsule (DP + Title + Live Clock & ID) */}
               <button
                 type="button"
+                data-party-host-avatar={activeRoom.hostPartyId}
                 onClick={() => {
                   const hostSeat = activeRoom.seats[0]?.occupant;
                   void handleInspectUser(activeRoom.hostPartyId, hostSeat || undefined);
@@ -8282,7 +8291,12 @@ export function LivePartyRoomView({
                           <p className="mt-0.5 truncate text-xs text-[#6E4D59]">
                             {getPartyProfileFrame(myLevelMeta.level, profile.equippedFrameId).name} ·{" "}
                             {getPartyEntryBadge(myLevelMeta.level, profile.equippedEntryBadgeId).icon}{" "}
-                            {getPartyEntryBadge(myLevelMeta.level, profile.equippedEntryBadgeId).title}
+                            {getPartyEntryBadge(myLevelMeta.level, profile.equippedEntryBadgeId).title} ·{" "}
+                            {getPartyRoomTheme(
+                              myLevelMeta.level,
+                              profile.equippedBgId,
+                              Boolean(profile.isOfficialAdmin || profile.isPlatformAdmin)
+                            ).name}
                           </p>
                         </div>
                       </div>
@@ -8344,6 +8358,17 @@ export function LivePartyRoomView({
                                   }`}
                                 >
                                   Chat Bubbles ({PARTY_CHAT_BUBBLES.length})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBaggageCategory("backgrounds")}
+                                  className={`h-8 rounded-lg px-3 text-xs font-extrabold transition-colors ${
+                                    baggageCategory === "backgrounds"
+                                      ? "bg-[#2C101D] text-[#FDE047]"
+                                      : "text-[#6E4D59] hover:text-[#240F19]"
+                                  }`}
+                                >
+                                  Backgrounds ({PARTY_ROOM_THEMES.length})
                                 </button>
                               </div>
                               <span className="text-[11px] font-bold text-[#8E6A75]">
@@ -8498,7 +8523,7 @@ export function LivePartyRoomView({
                                   );
                                 })}
                               </div>
-                            ) : (
+                            ) : baggageCategory === "bubbles" ? (
                               <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2">
                                 {PARTY_CHAT_BUBBLES.map((bubble) => {
                                   const unlocked = myLevelMeta.level >= bubble.minLevel;
@@ -8565,6 +8590,91 @@ export function LivePartyRoomView({
                                           : unlocked
                                             ? "Equip Bubble"
                                             : `🔒 Lv.${bubble.minLevel}`}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2">
+                                {PARTY_ROOM_THEMES.map((theme) => {
+                                  const isAdminUser = Boolean(
+                                    profile.isOfficialAdmin || profile.isPlatformAdmin
+                                  );
+                                  const unlocked = isPartyRoomThemeUnlocked(
+                                    myLevelMeta.level,
+                                    theme.id,
+                                    isAdminUser
+                                  );
+                                  const activeBg = getPartyRoomTheme(
+                                    myLevelMeta.level,
+                                    profile.equippedBgId,
+                                    isAdminUser
+                                  );
+                                  const isEquipped = unlocked && activeBg.id === theme.id;
+                                  return (
+                                    <div
+                                      key={theme.id}
+                                      className={`flex w-60 shrink-0 snap-start flex-col justify-between gap-2.5 rounded-2xl border p-2.5 ${
+                                        isEquipped
+                                          ? "border-[#C8923E] bg-[#2C101D] text-white shadow-md"
+                                          : unlocked
+                                            ? "border-[#DEC49E] bg-[#FCF7EF] text-[#240F19]"
+                                            : "border-[#E6D9C7] bg-[#F5EFE6] text-[#7D5B66] opacity-80"
+                                      }`}
+                                    >
+                                      <div>
+                                        <div className="relative h-20 w-full overflow-hidden rounded-xl border border-black/15">
+                                          <img
+                                            src={THEME_BG_IMAGES[theme.id] || royalCrownPartyBg}
+                                            alt={theme.name}
+                                            className={`h-full w-full object-cover ${!unlocked ? "grayscale-[45%] brightness-75" : ""}`}
+                                          />
+                                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                                          <span className="absolute top-1.5 left-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[9px] font-black text-amber-200 backdrop-blur-xs">
+                                            {theme.mood}
+                                          </span>
+                                          {!unlocked && (
+                                            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-xs font-black text-white">
+                                              <Lock className="mr-1 h-3.5 w-3.5" />
+                                              Lv.{theme.minLevel}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="mt-2 truncate text-xs font-extrabold">
+                                          {theme.name}
+                                        </p>
+                                        <p
+                                          className="font-mono-tabular text-[10px] font-bold"
+                                          style={{
+                                            color: isEquipped ? theme.accentHex : "#8E1E3B",
+                                          }}
+                                        >
+                                          {unlocked
+                                            ? `Unlocked · Lv.${theme.minLevel}+`
+                                            : `🔒 Unlocks at Lv.${theme.minLevel}`}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={!unlocked || isEquipped || equippingBaggage}
+                                        onClick={() => {
+                                          setRoomTheme(theme.id);
+                                          void handleEquipBaggage({ bgId: theme.id });
+                                        }}
+                                        className={`h-9 w-full rounded-xl text-[11px] font-extrabold ${
+                                          isEquipped
+                                            ? "bg-emerald-600 text-white"
+                                            : unlocked
+                                              ? "bg-[#2C101D] text-[#FDE047] hover:bg-[#3F1629]"
+                                              : "border border-[#DEC49E] bg-white text-[#7D5B66]"
+                                        }`}
+                                      >
+                                        {isEquipped
+                                          ? "Equipped"
+                                          : unlocked
+                                            ? "Use Background"
+                                            : `🔒 Lv.${theme.minLevel}`}
                                       </button>
                                     </div>
                                   );
@@ -9138,6 +9248,76 @@ export function LivePartyRoomView({
                     />
                   </div>
                 )}
+
+                {/* Level-Gated Room Background Picker */}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
+                      <Palette className="h-3.5 w-3.5 text-rose-600" />
+                      <span>Room Background (Level Privilege)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowLevelRulesModal(true)}
+                      className="text-[10px] font-extrabold text-rose-600 hover:underline"
+                    >
+                      View Unlocks
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {PARTY_ROOM_THEMES.map((t) => {
+                      const isAdminUser = Boolean(
+                        profile.isOfficialAdmin || profile.isPlatformAdmin
+                      );
+                      const unlocked = isPartyRoomThemeUnlocked(
+                        myLevelMeta.level,
+                        t.id,
+                        isAdminUser
+                      );
+                      const selected =
+                        roomTheme === t.id ||
+                        (!roomTheme &&
+                          getPartyRoomTheme(myLevelMeta.level, profile.equippedBgId, isAdminUser)
+                            .id === t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            if (!unlocked) {
+                              onToast(`Reach Lv.${t.minLevel} to unlock ${t.name} background.`);
+                              return;
+                            }
+                            setRoomTheme(t.id);
+                          }}
+                          className={`group relative h-14 overflow-hidden rounded-xl border-2 text-left transition-all ${
+                            selected && unlocked
+                              ? "border-rose-600 ring-2 ring-rose-300"
+                              : unlocked
+                                ? "border-slate-200 opacity-95 hover:opacity-100"
+                                : "border-slate-200 opacity-70"
+                          }`}
+                        >
+                          <img
+                            src={THEME_BG_IMAGES[t.id] || royalCrownPartyBg}
+                            alt={t.name}
+                            className={`h-full w-full object-cover ${!unlocked ? "grayscale-[50%] brightness-70" : ""}`}
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                          <p className="absolute right-1.5 bottom-1 left-1.5 truncate text-[9.5px] font-extrabold text-white">
+                            {t.name}
+                          </p>
+                          {!unlocked && (
+                            <span className="absolute top-1 right-1 inline-flex items-center gap-0.5 rounded bg-black/75 px-1 py-0.5 text-[8px] font-black text-amber-200">
+                              <Lock className="h-2.5 w-2.5" />
+                              Lv.{t.minLevel}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {/* Seat Grid Selector: 6 | 9 | 12 | 16 Seats */}
                 <div>
@@ -12596,30 +12776,59 @@ export function LivePartyRoomView({
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {PARTY_ROOM_THEMES.map((t) => {
                       const active = activeRoom.theme === t.id;
+                      const isAdminUser = Boolean(
+                        profile?.isOfficialAdmin || profile?.isPlatformAdmin
+                      );
+                      const unlocked = isPartyRoomThemeUnlocked(
+                        myLevelMeta.level,
+                        t.id,
+                        isAdminUser
+                      );
                       return (
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => handleUpdateRoomStyle(t.id, undefined)}
+                          onClick={() => {
+                            if (!unlocked) {
+                              onToast(`Reach Lv.${t.minLevel} to unlock ${t.name} background.`);
+                              return;
+                            }
+                            handleUpdateRoomStyle(t.id, undefined);
+                          }}
                           className={`group relative h-20 overflow-hidden rounded-2xl border-2 text-left transition-all ${
                             active
                               ? "border-rose-600 ring-2 ring-rose-300"
-                              : "border-slate-200 opacity-90 hover:opacity-100"
+                              : unlocked
+                                ? "border-slate-200 opacity-90 hover:opacity-100"
+                                : "border-slate-200 opacity-75"
                           }`}
                         >
                           <img
                             src={THEME_BG_IMAGES[t.id] || royalCrownPartyBg}
                             alt={t.name}
-                            className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                            className={`h-full w-full object-cover transition-transform ${
+                              unlocked ? "group-hover:scale-105" : "grayscale-[45%] brightness-75"
+                            }`}
                           />
                           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
                           <div className="absolute right-2 bottom-1.5 left-2 text-white">
                             <p className="truncate text-[11px] font-extrabold">{t.name}</p>
-                            <p className="truncate text-[9px] text-amber-100/80">{t.subtitle}</p>
+                            <p className="truncate text-[9px] text-amber-100/80">
+                              {unlocked ? t.subtitle : `Unlocks at Wealth Lv.${t.minLevel}`}
+                            </p>
                           </div>
-                          {active && (
+                          {active ? (
                             <span className="absolute top-1.5 right-1.5 rounded-md bg-rose-600 px-1.5 py-0.5 text-[8px] font-black text-white">
                               ACTIVE
+                            </span>
+                          ) : !unlocked ? (
+                            <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[8px] font-black text-amber-200">
+                              <Lock className="h-2.5 w-2.5" />
+                              Lv.{t.minLevel}
+                            </span>
+                          ) : (
+                            <span className="absolute top-1.5 right-1.5 rounded-md bg-emerald-600/85 px-1.5 py-0.5 text-[8px] font-black text-white">
+                              Lv.{t.minLevel}+
                             </span>
                           )}
                         </button>
@@ -12747,6 +12956,18 @@ export function LivePartyRoomView({
             userName={profile.name}
             userDp={profile.dp}
             equippedFrameId={profile.equippedFrameId}
+            equippedEntryBadgeId={profile.equippedEntryBadgeId}
+            equippedChatBubbleId={profile.equippedChatBubbleId}
+            equippedBgId={profile.equippedBgId}
+            isAdmin={Boolean(profile.isOfficialAdmin || profile.isPlatformAdmin)}
+            themeImages={THEME_BG_IMAGES}
+            equipping={equippingBaggage}
+            onEquip={(payload) => {
+              if (payload.bgId) {
+                setRoomTheme(payload.bgId);
+              }
+              void handleEquipBaggage(payload);
+            }}
           />
 
           <PartyMusicDeckModal

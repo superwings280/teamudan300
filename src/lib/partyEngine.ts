@@ -2,9 +2,10 @@ import type {
   PartyProfileFrameId,
   PartyReactionCategory,
   PartyReactionId,
+  PartyRoomTheme,
 } from "../types/party";
 
-export type { PartyProfileFrameId, PartyReactionCategory, PartyReactionId };
+export type { PartyProfileFrameId, PartyReactionCategory, PartyReactionId, PartyRoomTheme };
 
 export const OFFICIAL_PLATFORM_ADMIN_ID = "TP-501001";
 
@@ -879,50 +880,120 @@ export function getPartyChatBubble(
   return PARTY_CHAT_BUBBLES[0];
 }
 
-export const PARTY_ROOM_THEMES = [
+export interface PartyRoomThemeSpec {
+  id: PartyRoomTheme;
+  minLevel: number;
+  rangeLabel: string;
+  name: string;
+  subtitle: string;
+  mood: string;
+  swatch: string;
+  accentHex: string;
+  perkLabel: string;
+}
+
+export const PARTY_ROOM_THEMES: PartyRoomThemeSpec[] = [
   {
-    id: "vanijya-crown" as const,
+    id: "vanijya-crown",
+    minLevel: 1,
+    rangeLabel: "Lv.1–4",
     name: "Royal Velvet Gold",
     subtitle: "Royal Chandelier Lounge",
     mood: "Royal",
     swatch: "from-[#7C1433] via-[#9F1239] to-[#C8923E]",
+    accentHex: "#F59E0B",
+    perkLabel: "Starter royal chandelier stage & warm gold glow",
   },
   {
-    id: "romantic-rose" as const,
+    id: "romantic-rose",
+    minLevel: 5,
+    rangeLabel: "Lv.5–9",
     name: "Romantic Rose Night",
     subtitle: "Candlelight Petals & Silk",
     mood: "Romantic",
     swatch: "from-[#500724] via-[#BE185D] to-[#FB7185]",
+    accentHex: "#FB7185",
+    perkLabel: "Candlelight rose velvet lounge for couple rooms",
   },
   {
-    id: "attitude-neon" as const,
-    name: "Attitude Boss Club",
-    subtitle: "Electric Obsidian & Gold VIP",
-    mood: "Attitude",
-    swatch: "from-[#0F172A] via-[#6D28D9] to-[#F59E0B]",
-  },
-  {
-    id: "imperial-ruby" as const,
-    name: "Imperial Ruby Palace",
-    subtitle: "Crimson Velvet & Rose-Gold Gala",
-    mood: "Royal",
-    swatch: "from-[#4C0519] via-[#BE123C] to-[#FB7185]",
-  },
-  {
-    id: "sapphire-darbar" as const,
-    name: "Sapphire Darbar",
-    subtitle: "Midnight Celestial Arches",
-    mood: "Luxury",
-    swatch: "from-[#0C1D4A] via-[#1D4ED8] to-[#38BDF8]",
-  },
-  {
-    id: "emerald-majlis" as const,
+    id: "emerald-majlis",
+    minLevel: 10,
+    rangeLabel: "Lv.10–19",
     name: "Emerald Majlis",
     subtitle: "Gilded Emerald Lantern Hall",
     mood: "Majlis",
     swatch: "from-[#022C22] via-[#047857] to-[#D97706]",
+    accentHex: "#34D399",
+    perkLabel: "Royal emerald lantern hall & VIP entrance glow",
   },
-] as const;
+  {
+    id: "sapphire-darbar",
+    minLevel: 20,
+    rangeLabel: "Lv.20–29",
+    name: "Sapphire Darbar",
+    subtitle: "Midnight Celestial Arches",
+    mood: "Luxury",
+    swatch: "from-[#0C1D4A] via-[#1D4ED8] to-[#38BDF8]",
+    accentHex: "#60A5FA",
+    perkLabel: "Midnight sapphire palace arches & royal blue aura",
+  },
+  {
+    id: "imperial-ruby",
+    minLevel: 30,
+    rangeLabel: "Lv.30–39",
+    name: "Imperial Ruby Palace",
+    subtitle: "Crimson Velvet & Rose-Gold Gala",
+    mood: "Royal",
+    swatch: "from-[#4C0519] via-[#BE123C] to-[#FB7185]",
+    accentHex: "#F43F5E",
+    perkLabel: "Crimson gala palace backdrop & spotlight halo",
+  },
+  {
+    id: "attitude-neon",
+    minLevel: 40,
+    rangeLabel: "Lv.40+",
+    name: "Attitude Boss Club",
+    subtitle: "Electric Obsidian & Gold VIP",
+    mood: "Attitude",
+    swatch: "from-[#0F172A] via-[#6D28D9] to-[#F59E0B]",
+    accentHex: "#E879F9",
+    perkLabel: "Boss obsidian VIP club with neon-gold prestige",
+  },
+];
+
+export function getPartyRoomThemeSpec(themeId: string): PartyRoomThemeSpec | undefined {
+  return PARTY_ROOM_THEMES.find((t) => t.id === themeId);
+}
+
+export function isPartyRoomThemeUnlocked(
+  rawLevel: number,
+  themeId: string,
+  isAdmin = false
+): boolean {
+  if (isAdmin) return true;
+  const spec = getPartyRoomThemeSpec(themeId);
+  if (!spec) return false;
+  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  return lv >= spec.minLevel;
+}
+
+export function getPartyRoomTheme(
+  rawLevel: number,
+  preferredThemeId?: PartyRoomTheme | string,
+  isAdmin = false
+): PartyRoomThemeSpec {
+  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  if (preferredThemeId) {
+    const preferred = getPartyRoomThemeSpec(preferredThemeId);
+    if (preferred && (isAdmin || lv >= preferred.minLevel)) {
+      return preferred;
+    }
+  }
+  if (isAdmin) {
+    return PARTY_ROOM_THEMES[0];
+  }
+  return PARTY_ROOM_THEMES[0];
+}
 
 export const PARTY_ROOM_MAPS = [
   {
@@ -1299,6 +1370,9 @@ export interface PartyLevelRuleRow {
   entryBadge: PartyEntryBadgeSpec;
   profileFrame: PartyProfileFrameSpec;
   chatBubble: PartyChatBubbleSpec;
+  roomTheme: PartyRoomThemeSpec;
+  unlockedThemeHere: PartyRoomThemeSpec | null;
+  perks: string[];
   unlockNote: string;
   maintenanceNote: string;
 }
@@ -1311,14 +1385,42 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
   const entryBadge = getPartyEntryBadge(lv);
   const profileFrame = getPartyProfileFrame(lv);
   const chatBubble = getPartyChatBubble(lv);
+  const unlockedThemeHere = PARTY_ROOM_THEMES.find((t) => t.minLevel === lv) || null;
+  let roomTheme = PARTY_ROOM_THEMES[0];
+  for (let i = PARTY_ROOM_THEMES.length - 1; i >= 0; i--) {
+    if (lv >= PARTY_ROOM_THEMES[i].minLevel) {
+      roomTheme = PARTY_ROOM_THEMES[i];
+      break;
+    }
+  }
 
   const unlocks: string[] = [];
+  const perks: string[] = [];
   if (lv === 1) {
-    unlocks.push("Bronze Crest", "Royal Bronze Frame", "Superbike Entry", "Bronze Chat Bubble");
+    unlocks.push("Bronze Crest", "Royal Bronze Frame", "Scooter Entry", "Bronze Bubble", "Royal Velvet Gold BG");
+    perks.push("Audio Party Mic & Live Chat", "Starter Royal Velvet Gold room background");
   } else {
-    if (profileFrame.minLevel === lv) unlocks.push(`Frame: ${profileFrame.name}`);
-    if (entryBadge.minLevel === lv) unlocks.push(`Vehicle: ${entryBadge.vehicleName}`);
-    if (chatBubble.minLevel === lv) unlocks.push(`Bubble: ${chatBubble.name}`);
+    if (profileFrame.minLevel === lv) {
+      unlocks.push(`Frame: ${profileFrame.name}`);
+      perks.push(`Animated DP Frame: ${profileFrame.name}`);
+    }
+    if (entryBadge.minLevel === lv) {
+      unlocks.push(`Vehicle: ${entryBadge.vehicleName}`);
+      perks.push(`Entry Ride: ${entryBadge.vehicleName} + ${entryBadge.domeLabel}`);
+    }
+    if (chatBubble.minLevel === lv) {
+      unlocks.push(`Bubble: ${chatBubble.name}`);
+      perks.push(`Styled Chat Bubble: ${chatBubble.name}`);
+    }
+    if (unlockedThemeHere) {
+      unlocks.push(`BG: ${unlockedThemeHere.name}`);
+      perks.push(`Room Background: ${unlockedThemeHere.name}`);
+    }
+    if (lv === 10) perks.push("Grand Entrance animated room banner");
+    if (lv === 30) perks.push("VIP Phoenix room spotlight halo");
+    if (lv === 50) perks.push("Emperor Priority Grand Entrance & 24K aura");
+    if (lv === 75) perks.push("Mythic Celestial full-room diamond spotlight");
+    if (lv === 100) perks.push("Legend Sovereign Crown prestige badge");
     if ([5, 10, 20, 35, 50, 75].includes(lv)) unlocks.push(`3D Crest: ${levelMeta.badgeTitle}`);
   }
   const maintenanceNote =
@@ -1329,7 +1431,7 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
         : lv >= 30
           ? "VIP Wealth Tier · Sweeping room spotlight & Phoenix/Carriage showcase"
           : lv >= 10
-            ? "Royal Wealth Tier · Send & receive live gifts to climb high-prestige ranks"
+            ? "Royal Wealth Tier · Grand Entrance unlocked & high-prestige ranks"
             : "Starter Wealth Tier · Send or receive gifts in live rooms to build Wealth XP";
 
   return {
@@ -1340,6 +1442,9 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
     entryBadge,
     profileFrame,
     chatBubble,
+    roomTheme,
+    unlockedThemeHere,
+    perks,
     unlockNote: unlocks.length > 0 ? unlocks.join(" • ") : `Wealth Lv.${lv} Rank`,
     maintenanceNote,
   };
@@ -1348,5 +1453,10 @@ export function getPartyLevelRuleRow(level: number): PartyLevelRuleRow {
 export const PARTY_LEVEL_RULE_MILESTONES: PartyLevelRuleRow[] = [
   1, 5, 10, 15, 20, 30, 35, 40, 50, 60, 75, 100,
 ].map((lv) => getPartyLevelRuleRow(lv));
+
+export function getNextPrivilegeMilestone(rawLevel: number): PartyLevelRuleRow | null {
+  const lv = Math.max(1, Math.floor(Number(rawLevel || 1)));
+  return PARTY_LEVEL_RULE_MILESTONES.find((row) => row.level > lv) || null;
+}
 
 

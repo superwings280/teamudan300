@@ -154,6 +154,7 @@ export interface PartyUserProfile {
   equippedFrameId?: PartyProfileFrameId;
   equippedEntryBadgeId?: string;
   equippedChatBubbleId?: string;
+  equippedBgId?: PartyRoomTheme;
   privacyAccepted?: boolean;
   profileCompleted: boolean;
   bannedUntilIso: string; // "" | "PERMANENT" | ISO timestamp
@@ -351,7 +352,13 @@ export interface PartyWithdrawalScheduleStatus {
 
 export type PartyGiftCategory = "affection" | "romantic" | "mood" | "royal";
 
+export type PartyGiftFxMode = "quick" | "spotlight" | "cinematic" | "premiere";
+
 export type PartyGiftEffectId =
+  | "velvet_rose_mini"
+  | "ruby_heart_mini"
+  | "air_kiss_mini"
+  | "rain_drop_mini"
   | "pout_sorry"
   | "couple_blush"
   | "sad_rain"
@@ -378,6 +385,7 @@ export interface PartyGiftCatalogItem {
   name: string;
   coins: number;
   tier: "classic" | "luxury" | "royal";
+  fxMode: PartyGiftFxMode;
   category: PartyGiftCategory;
   effectId: PartyGiftEffectId;
   durationMs: number;
@@ -392,6 +400,7 @@ export interface PartyGiftSendEvent {
   giftName: string;
   effectId: PartyGiftEffectId;
   tier: "classic" | "luxury" | "royal";
+  fxMode?: PartyGiftFxMode;
   accentHex: string;
   quantity: number;
   unitCoins: number;
@@ -428,6 +437,7 @@ export interface PartyPublicUserCard {
   equippedFrameId?: PartyProfileFrameId;
   equippedEntryBadgeId?: string;
   equippedChatBubbleId?: string;
+  equippedBgId?: PartyRoomTheme;
   watchMinutesTotal: number;
   liveMinutesTotal?: number;
   weeklyLiveRecords?: PartyWeeklyLiveRecord[];

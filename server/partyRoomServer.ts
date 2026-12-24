@@ -9,6 +9,7 @@ import {
   PARTY_CHAT_BUBBLES,
   PARTY_ENTRY_BADGES,
   PARTY_PROFILE_FRAMES,
+  PARTY_ROOM_THEMES,
   PARTY_SEAT_REACTIONS,
   PARTY_XP_REWARDS,
   calculateAgeFromDob,
@@ -19,9 +20,11 @@ import {
   getPartyChatBubble,
   getPartyDailyDateKey,
   getPartyEntryBadge,
+  getPartyRoomThemeSpec,
   getWeeklyLiveRecordMeta,
   getXpThresholdForLevel,
   isOfficialPlatformId,
+  isPartyRoomThemeUnlocked,
   isTimeRestrictionActive,
   normalizeCanonicalEmail,
   normalizePartyIdInput,
@@ -503,6 +506,9 @@ export function deduplicatePartyUsersByIdentity(
     }
     if (!survivor.equippedChatBubbleId && dup.equippedChatBubbleId) {
       survivor.equippedChatBubbleId = dup.equippedChatBubbleId;
+    }
+    if (!survivor.equippedBgId && dup.equippedBgId) {
+      survivor.equippedBgId = dup.equippedBgId;
     }
     if ((Number(dup.xp) || 0) > (Number(survivor.xp) || 0)) {
       survivor.xp = Math.max(0, Math.round(Number(dup.xp) || 0));
@@ -1961,6 +1967,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       equippedFrameId: target.equippedFrameId,
       equippedEntryBadgeId: target.equippedEntryBadgeId,
       equippedChatBubbleId: target.equippedChatBubbleId,
+      equippedBgId: target.equippedBgId,
       watchMinutesTotal: 0,
       liveMinutesTotal: 0,
       weeklyLiveRecords: [],
@@ -3136,8 +3143,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       frameId?: string;
       entryBadgeId?: string;
       chatBubbleId?: string;
+      bgId?: string;
     };
     const myLevel = calculatePartyLevel(user.xp).level;
+    const isAdminUser =
+      isOfficialPlatformId(user.partyId) || isPartyPlatformAdmin(db, user.partyId);
     let label = "Baggage updated!";
 
     if (typeof body.frameId === "string") {
@@ -3151,7 +3161,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           res.status(400).json({ success: false, message: "Invalid profile frame selected." });
           return;
         }
-        if (myLevel < frameSpec.minLevel) {
+        if (!isAdminUser && myLevel < frameSpec.minLevel) {
           res.status(403).json({
             success: false,
             message: `Reach Lv.${frameSpec.minLevel} to unlock ${frameSpec.name}.`,
@@ -3174,7 +3184,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           res.status(400).json({ success: false, message: "Invalid entry vehicle selected." });
           return;
         }
-        if (myLevel < badgeSpec.minLevel) {
+        if (!isAdminUser && myLevel < badgeSpec.minLevel) {
           res.status(403).json({
             success: false,
             message: `Reach Lv.${badgeSpec.minLevel} to unlock ${badgeSpec.title}.`,
@@ -3197,7 +3207,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           res.status(400).json({ success: false, message: "Invalid chat bubble selected." });
           return;
         }
-        if (myLevel < bubbleSpec.minLevel) {
+        if (!isAdminUser && myLevel < bubbleSpec.minLevel) {
           res.status(403).json({
             success: false,
             message: `Reach Lv.${bubbleSpec.minLevel} to unlock ${bubbleSpec.name}.`,
@@ -3206,6 +3216,35 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         user.equippedChatBubbleId = bubbleSpec.id;
         label = `Equipped chat bubble: ${bubbleSpec.name}`;
+      }
+    }
+
+    if (typeof body.bgId === "string") {
+      const requestedBg = body.bgId.trim();
+      if (!requestedBg) {
+        delete user.equippedBgId;
+        label = "Room background set to default Royal Velvet Gold.";
+      } else {
+        const bgSpec = PARTY_ROOM_THEMES.find((t) => t.id === requestedBg);
+        if (!bgSpec) {
+          res.status(400).json({ success: false, message: "Invalid background selected." });
+          return;
+        }
+        if (!isAdminUser && myLevel < bgSpec.minLevel) {
+          res.status(403).json({
+            success: false,
+            message: `Reach Lv.${bgSpec.minLevel} to unlock ${bgSpec.name} background.`,
+          });
+          return;
+        }
+        user.equippedBgId = bgSpec.id;
+        label = `Equipped background: ${bgSpec.name}`;
+        // Immediately apply to host's own active room if currently live
+        const hostRoom = liveRooms.get(user.partyId);
+        if (hostRoom && hostRoom.isActive) {
+          hostRoom.theme = bgSpec.id;
+          broadcastRoomSnapshot(hostRoom);
+        }
       }
     }
 
@@ -4412,7 +4451,19 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       });
       return;
     }
-    const theme: PartyRoomTheme = sanitizeRoomTheme(body.theme);
+    const creatorLevel = calculatePartyLevel(user.xp).level;
+    const creatorIsAdmin =
+      isOfficialPlatformId(user.partyId) || isPartyPlatformAdmin(db, user.partyId);
+    const requestedTheme: PartyRoomTheme = sanitizeRoomTheme(body.theme || user.equippedBgId);
+    const theme: PartyRoomTheme = isPartyRoomThemeUnlocked(
+      creatorLevel,
+      requestedTheme,
+      creatorIsAdmin
+    )
+      ? requestedTheme
+      : user.equippedBgId && isPartyRoomThemeUnlocked(creatorLevel, user.equippedBgId, creatorIsAdmin)
+        ? user.equippedBgId
+        : "vanijya-crown";
     const roomMap: PartyRoomMap = sanitizeRoomMap(body.roomMap);
     const seatCount: PartyRoomSeatCount = sanitizeSeatCount(body.seatCount);
     const tags = sanitizeRoomTags(body.tags);
@@ -5232,6 +5283,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       giftName: gift.name,
       effectId: gift.effectId,
       tier: gift.tier,
+      fxMode: gift.fxMode,
       accentHex: gift.accentHex,
       quantity,
       unitCoins: gift.coins,
@@ -8253,8 +8305,29 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         let changed = false;
         if (typeof msg.theme === "string") {
           const nextTheme = sanitizeRoomTheme(msg.theme);
+          const hostDbUser = partyData.users.find(
+            (u) => u.partyId.toUpperCase() === actor.partyId.toUpperCase()
+          );
+          const hostLevel = hostDbUser ? calculatePartyLevel(hostDbUser.xp).level : 1;
+          const hostIsAdmin =
+            isOfficialPlatformId(actor.partyId) || isPartyPlatformAdmin(db, actor.partyId);
+          if (!isPartyRoomThemeUnlocked(hostLevel, nextTheme, hostIsAdmin)) {
+            const themeSpec = getPartyRoomThemeSpec(nextTheme);
+            sendWs(ws, {
+              type: "error",
+              message: themeSpec
+                ? `Reach Lv.${themeSpec.minLevel} to unlock ${themeSpec.name} background.`
+                : "This background is locked for your current level.",
+            });
+            return;
+          }
           if (nextTheme !== room.theme) {
             room.theme = nextTheme;
+            if (hostDbUser) {
+              hostDbUser.equippedBgId = nextTheme;
+              hostDbUser.updatedAtIso = new Date().toISOString();
+              hostDbUser.sheetSynced = false;
+            }
             changed = true;
           }
         }

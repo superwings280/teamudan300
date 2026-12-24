@@ -341,6 +341,26 @@ export function playGiftTierSound(totalCoins: number, muted = false, effectId?: 
   const coins = Math.max(0, Number(totalCoins || 0));
   const fx = String(effectId || "").toLowerCase();
   try {
+    // Quick micro gifts (5–49 coins): crisp, instant non-intrusive pop chime
+    if (coins < 50) {
+      playTone(ctx, {
+        type: "sine",
+        freqStart: 784,
+        freqEnd: 1175,
+        startOffset: 0,
+        duration: 0.14,
+        gainPeak: 0.055,
+      });
+      playTone(ctx, {
+        type: "sine",
+        freqStart: 1318.5,
+        startOffset: 0.06,
+        duration: 0.18,
+        gainPeak: 0.04,
+      });
+      return;
+    }
+
     // Angry / Thunder / Jealous Flame cue
     if (fx === "angry_storm" || fx === "jealous_fire") {
       playFilteredNoise(ctx, {

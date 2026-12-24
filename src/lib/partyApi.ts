@@ -156,6 +156,7 @@ export async function equipPartyBaggage(
     frameId?: PartyProfileFrameId | "";
     entryBadgeId?: string;
     chatBubbleId?: string;
+    bgId?: string;
   },
   token?: string
 ): Promise<{
