@@ -16,6 +16,7 @@ import { createDefaultPortalDatabase, createDefaultSlotData } from "./src/data/d
 import {
   calculateAgeFromDob,
   calculatePartyLevel,
+  getPartyDailyDateKey,
   getWeeklyLiveRecordMeta,
   getXpThresholdForLevel,
   isOfficialPlatformId,
@@ -28,6 +29,7 @@ import {
   DEFAULT_PARTY_CURRENCY_CONFIG,
   DEFAULT_PARTY_SERVICE_SETTINGS,
   PARTY_WALLET_CONFIG,
+  pruneRolling15dStats,
 } from "./src/lib/partyWalletCatalog.ts";
 import type {
   PartyCurrencyConfig,
@@ -1040,6 +1042,21 @@ function buildExportablePortalSettings(db: StoredPortalDatabase): Record<string,
       if ((u.weeklyHostAgentCommissionDiamonds || 0) > 0) {
         entry.whc = Math.max(0, Math.round(u.weeklyHostAgentCommissionDiamonds || 0));
       }
+    }
+    if (u.lastWeekKey) {
+      entry.lwk = u.lastWeekKey;
+      if ((u.lastWeekLiveMinutes || 0) > 0) entry.lwm = Math.max(0, Math.round(u.lastWeekLiveMinutes || 0));
+      if ((u.lastWeekHostDiamonds || 0) > 0) entry.lwd = Math.max(0, Math.round(u.lastWeekHostDiamonds || 0));
+      if ((u.lastWeekHostAgentCommissionDiamonds || 0) > 0) {
+        entry.lwc = Math.max(0, Math.round(u.lastWeekHostAgentCommissionDiamonds || 0));
+      }
+    }
+    if (u.claimedWeeklyTaskWeekKey) {
+      entry.ctk = u.claimedWeeklyTaskWeekKey;
+    }
+    const prunedR15 = pruneRolling15dStats(u.rolling15dStats, getPartyDailyDateKey());
+    if (Object.keys(prunedR15.stats).length > 0) {
+      entry.r15 = prunedR15.stats;
     }
     if (u.dp && (u.dp.startsWith("data:image/") || u.dp.startsWith("https://")) && u.dp.length <= 45000) {
       entry.dp = u.dp;
@@ -2846,6 +2863,16 @@ function applyPulledSheetState(
       const backupDailyRoomCount = Math.max(0, Math.round(Number(backup?.drmc ?? 0) || 0));
       const backupLastOnlineAt = String(backup?.loa || "").trim();
       const backupLastOfflineAt = String(backup?.lfa || "").trim();
+      const backupLastWeekKey = String(backup?.lwk || "").trim().slice(0, 16);
+      const backupLastWeekMins = Math.max(0, Math.round(Number(backup?.lwm ?? 0) || 0));
+      const backupLastWeekDia = Math.max(0, Math.round(Number(backup?.lwd ?? 0) || 0));
+      const backupLastWeekComm = Math.max(0, Math.round(Number(backup?.lwc ?? 0) || 0));
+      const backupClaimedTaskKey = String(backup?.ctk || "").trim().slice(0, 16);
+      const backupRolling15dRaw =
+        backup?.r15 && typeof backup.r15 === "object"
+          ? (backup.r15 as Record<string, { d?: number; c?: number; m?: number }>)
+          : undefined;
+      const backupRolling15d = pruneRolling15dStats(backupRolling15dRaw, getPartyDailyDateKey()).stats;
 
       // Explicit deletion command from Google Sheet
       if (/^DELETE_USER$/i.test(sheetNameRaw)) {
@@ -2967,6 +2994,16 @@ function applyPulledSheetState(
                 weeklyHostAgentCommissionDiamonds: backupWeekHostComm,
               }
             : {}),
+          ...(backupLastWeekKey
+            ? {
+                lastWeekKey: backupLastWeekKey,
+                lastWeekLiveMinutes: backupLastWeekMins,
+                lastWeekHostDiamonds: backupLastWeekDia,
+                lastWeekHostAgentCommissionDiamonds: backupLastWeekComm,
+              }
+            : {}),
+          ...(backupClaimedTaskKey ? { claimedWeeklyTaskWeekKey: backupClaimedTaskKey } : {}),
+          ...(Object.keys(backupRolling15d).length > 0 ? { rolling15dStats: backupRolling15d } : {}),
           notifications: backupNotifications,
           createdAtIso: String(rawUser.createdAtIso || "").trim() || nowIso,
           updatedAtIso: String(rawUser.updatedAtIso || "").trim() || nowIso,
@@ -3248,6 +3285,24 @@ function applyPulledSheetState(
           existing.weeklyHostDiamonds = backupWeekHostDia;
           existing.weeklyHostAgentCommissionDiamonds = backupWeekHostComm;
           userChanged = true;
+        }
+        if (!existing.lastWeekKey && backupLastWeekKey) {
+          existing.lastWeekKey = backupLastWeekKey;
+          existing.lastWeekLiveMinutes = backupLastWeekMins;
+          existing.lastWeekHostDiamonds = backupLastWeekDia;
+          existing.lastWeekHostAgentCommissionDiamonds = backupLastWeekComm;
+          userChanged = true;
+        }
+        if (!existing.claimedWeeklyTaskWeekKey && backupClaimedTaskKey) {
+          existing.claimedWeeklyTaskWeekKey = backupClaimedTaskKey;
+          userChanged = true;
+        }
+        if (Object.keys(backupRolling15d).length > 0) {
+          const curR15 = pruneRolling15dStats(existing.rolling15dStats, getPartyDailyDateKey()).stats;
+          if (Object.keys(curR15).length === 0) {
+            existing.rolling15dStats = backupRolling15d;
+            userChanged = true;
+          }
         }
       }
 

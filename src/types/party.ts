@@ -187,6 +187,18 @@ export interface PartyUserProfile {
   weeklyHostDiamonds?: number; // Diamonds earned by host this week (Mon-Sun IST)
   weeklyHostDiamondsWeekKey?: string; // Monday YYYY-MM-DD (IST)
   weeklyHostAgentCommissionDiamonds?: number; // Commission earned by bound agent from this host this week
+  lastWeekKey?: string; // Previous Monday YYYY-MM-DD (IST) — strictly Present + Last Week kept, older auto-cleared
+  lastWeekLiveMinutes?: number; // Host live minutes during last week
+  lastWeekHostDiamonds?: number; // Diamonds earned by host during last week
+  lastWeekHostAgentCommissionDiamonds?: number; // Agent commission from host during last week
+  claimedWeeklyTaskWeekKey?: string; // IST Monday weekKey when Host claimed 8h -> 3,000 Diamonds task
+  rolling15dStats?: Record<string, PartyDailyAgencyStat>; // Keyed by YYYY-MM-DD (IST), auto-pruned to last 15 days
+}
+
+export interface PartyDailyAgencyStat {
+  d: number; // Host Royal Diamonds earned that IST day
+  c: number; // Agent commission Diamonds generated that IST day
+  m?: number; // Host live minutes that IST day
 }
 
 export type PartyWalletCurrency = "coins" | "diamonds";
@@ -202,7 +214,8 @@ export type PartyWalletTxType =
   | "coin_trade_out"
   | "coin_trade_in"
   | "game_bet"
-  | "game_win";
+  | "game_win"
+  | "weekly_task_reward";
 
 export interface PartyWalletTransaction {
   id: string;
@@ -273,6 +286,14 @@ export interface PartyAgencyHostRecord {
   weeklyLiveMinutes: number;
   weeklyDiamondsEarned: number;
   agentCommissionEarnedDiamonds: number;
+  lastWeekLiveMinutes?: number;
+  lastWeekDiamondsEarned?: number;
+  lastWeekAgentCommissionDiamonds?: number;
+  rolling15dLiveMinutes?: number;
+  rolling15dDiamondsEarned?: number;
+  rolling15dAgentCommissionDiamonds?: number;
+  weeklyTaskCompleted?: boolean;
+  weeklyTaskClaimed?: boolean;
   isOnline: boolean;
   isLiveNow?: boolean;
 }
@@ -328,29 +349,29 @@ export interface PartyWithdrawalScheduleStatus {
   nextWindowLabel: string;
 }
 
-export type PartyGiftCategory = "classic" | "romance" | "luxury" | "royal";
+export type PartyGiftCategory = "affection" | "romantic" | "mood" | "royal";
 
 export type PartyGiftEffectId =
-  | "lucky_clover"
-  | "heart_pop"
-  | "rose_petals"
-  | "champagne_toast"
-  | "neon_mic"
-  | "crystal_perfume"
-  | "velvet_teddy"
-  | "firework_burst"
-  | "solitaire_ring"
-  | "royal_scepter"
-  | "empress_crown"
-  | "diamond_chandelier"
-  | "golden_supercar"
-  | "luxury_yacht"
-  | "private_jet"
-  | "royal_throne"
-  | "imperial_phoenix"
-  | "cosmic_dragon"
-  | "galaxy_castle"
-  | "sovereign_universe";
+  | "pout_sorry"
+  | "couple_blush"
+  | "sad_rain"
+  | "broken_heart"
+  | "angry_storm"
+  | "tears_pillow"
+  | "jealous_fire"
+  | "heartbeat_pair"
+  | "sweet_kiss"
+  | "warm_hug"
+  | "flying_lips"
+  | "forehead_kiss"
+  | "rose_shower"
+  | "love_letter"
+  | "promise_ring"
+  | "candle_dinner"
+  | "couple_swing"
+  | "honeymoon_yacht"
+  | "proposal_fireworks"
+  | "royal_wedding_palace";
 
 export interface PartyGiftCatalogItem {
   id: string;

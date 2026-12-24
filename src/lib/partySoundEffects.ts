@@ -330,16 +330,92 @@ export function playVehicleEntrySound(entryBadgeId?: string, muted = false): voi
 }
 
 /**
- * Plays a value-scaled 5-tier gift sound production so higher-value gifts sound unmistakably grander.
+ * Plays a value-scaled & emotion-matched gift sound production.
  * Tier 1: <100 | Tier 2: 100–499 | Tier 3: 500–4,999 | Tier 4: 5,000–19,999 | Tier 5: 20,000+ Coins
  */
-export function playGiftTierSound(totalCoins: number, muted = false): void {
+export function playGiftTierSound(totalCoins: number, muted = false, effectId?: string): void {
   if (muted) return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
   const coins = Math.max(0, Number(totalCoins || 0));
+  const fx = String(effectId || "").toLowerCase();
   try {
+    // Angry / Thunder / Jealous Flame cue
+    if (fx === "angry_storm" || fx === "jealous_fire") {
+      playFilteredNoise(ctx, {
+        startOffset: 0,
+        duration: 1.5,
+        filterType: "lowpass",
+        freqStart: 480,
+        freqEnd: 95,
+        q: 1.0,
+        gainPeak: 0.14,
+      });
+      playTone(ctx, {
+        type: "sawtooth",
+        freqStart: 120,
+        freqEnd: 46,
+        startOffset: 0.06,
+        duration: 1.25,
+        gainPeak: 0.085,
+        filterFreq: 340,
+      });
+      playFilteredNoise(ctx, {
+        startOffset: 0.72,
+        duration: 0.9,
+        filterType: "bandpass",
+        freqStart: 900,
+        freqEnd: 180,
+        q: 1.3,
+        gainPeak: 0.09,
+      });
+      return;
+    }
+
+    // Sad / Rainy Tears / Broken Heart cue
+    if (fx === "sad_rain" || fx === "broken_heart" || fx === "tears_pillow") {
+      playFilteredNoise(ctx, {
+        startOffset: 0,
+        duration: 2.2,
+        filterType: "bandpass",
+        freqStart: 1400,
+        freqEnd: 820,
+        q: 0.8,
+        gainPeak: 0.04,
+      });
+      [440, 392, 349.23, 293.66].forEach((freq, i) => {
+        playTone(ctx, {
+          type: "sine",
+          freqStart: freq,
+          startOffset: 0.08 + i * 0.24,
+          duration: 0.85,
+          gainPeak: 0.06,
+        });
+      });
+      return;
+    }
+
+    // Kissing / Romantic gentle harp shimmer for lower/mid coins
+    if (
+      (fx.includes("kiss") || fx.includes("hug") || fx.includes("blush") || fx === "heartbeat_pair") &&
+      coins < 5000
+    ) {
+      [523.25, 659.25, 783.99, 987.77, 1174.66].forEach((freq, i) => {
+        playTone(ctx, {
+          type: "sine",
+          freqStart: freq,
+          startOffset: i * 0.11,
+          duration: 0.75,
+          gainPeak: 0.065,
+        });
+      });
+      // Soft double heartbeat pulse
+      playTone(ctx, { type: "sine", freqStart: 95, freqEnd: 55, startOffset: 0.02, duration: 0.18, gainPeak: 0.09 });
+      playTone(ctx, { type: "sine", freqStart: 88, freqEnd: 50, startOffset: 0.24, duration: 0.2, gainPeak: 0.075 });
+      return;
+    }
+
     if (coins < 100) {
       // Tier 1: Crisp sparkling chime
       [659.25, 987.77].forEach((freq, i) => {

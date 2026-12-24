@@ -5,11 +5,13 @@ import {
   ArrowLeft,
   Award,
   Calendar,
+  CheckCircle2,
   Clock,
   Coins,
   FileDown,
   Gamepad2,
   Gauge,
+  Gem,
   Gift,
   History,
   IndianRupee,
@@ -132,15 +134,188 @@ function formatInrAmount(amount: number): string {
   )}`;
 }
 
+function parseNumericValue(raw: string | number | undefined): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(0, raw);
+  const parsed = Number(String(raw || "").replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
+
+const DIAMOND_TARGET_MILESTONES = [
+  {
+    key: "50k",
+    label: "50K",
+    tierLabel: "Tier 1 · 6%",
+    target: 50_000,
+    radius: 30,
+    stroke: "#E11D48",
+    trackLight: "rgba(225, 29, 72, 0.14)",
+    badgeClass:
+      "bg-rose-50 text-[#9F1239] border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-400/25",
+    dotClass: "bg-[#E11D48]",
+  },
+  {
+    key: "150k",
+    label: "150K",
+    tierLabel: "Tier 2 · 8%",
+    target: 150_000,
+    radius: 41,
+    stroke: "#C8923E",
+    trackLight: "rgba(200, 146, 62, 0.18)",
+    badgeClass:
+      "bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-400/15 dark:text-amber-300 dark:border-amber-400/25",
+    dotClass: "bg-[#C8923E]",
+  },
+  {
+    key: "400k",
+    label: "400K",
+    tierLabel: "Tier 3 · 10%",
+    target: 400_000,
+    radius: 52,
+    stroke: "#059669",
+    trackLight: "rgba(5, 150, 105, 0.16)",
+    badgeClass:
+      "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/25",
+    dotClass: "bg-emerald-600",
+  },
+] as const;
+
+function DiamondMilestoneProgressCard({ currentDiamonds }: { currentDiamonds: number }) {
+  const safeVal = Math.max(0, Math.round(currentDiamonds));
+  const nextMilestone =
+    DIAMOND_TARGET_MILESTONES.find((m) => safeVal < m.target) || null;
+  const centerPct = nextMilestone
+    ? Math.min(100, Math.round((safeVal / nextMilestone.target) * 100))
+    : 100;
+
+  return (
+    <div className="mt-4 rounded-2xl border border-[#EFE4D4] bg-gradient-to-br from-[#FCF8F2] via-white to-[#FAF3E8] p-4 dark:border-white/10 dark:bg-none dark:bg-white/[0.03]">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        {/* Animated Concentric Circular Progress Ring */}
+        <div className="relative mx-auto flex h-32 w-32 shrink-0 items-center justify-center sm:mx-0">
+          <svg
+            viewBox="0 0 124 124"
+            className="h-32 w-32 -rotate-90"
+            role="img"
+            aria-label={`Diamond target progress: ${formatIndianNumber(safeVal)} diamonds`}
+          >
+            {DIAMOND_TARGET_MILESTONES.map((m, idx) => {
+              const circumference = 2 * Math.PI * m.radius;
+              const ratio = Math.max(0, Math.min(1, safeVal / m.target));
+              const targetOffset = circumference * (1 - ratio);
+              return (
+                <g key={m.key}>
+                  <circle
+                    cx="62"
+                    cy="62"
+                    r={m.radius}
+                    fill="none"
+                    stroke={m.trackLight}
+                    strokeWidth="7"
+                  />
+                  <motion.circle
+                    cx="62"
+                    cy="62"
+                    r={m.radius}
+                    fill="none"
+                    stroke={m.stroke}
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeDasharray={circumference}
+                    initial={{ strokeDashoffset: circumference }}
+                    animate={{ strokeDashoffset: targetOffset }}
+                    transition={{
+                      duration: 0.95,
+                      delay: idx * 0.12,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+            <Gem className="h-3.5 w-3.5 text-[#9F1239] dark:text-amber-300" />
+            <span className="font-mono-tabular mt-0.5 text-sm font-black leading-none text-stone-950 dark:text-white">
+              {centerPct}%
+            </span>
+            <span className="mt-0.5 text-[9px] font-bold tracking-wide text-stone-500 uppercase dark:text-stone-400">
+              {nextMilestone ? `To ${nextMilestone.label}` : "Maxed"}
+            </span>
+          </div>
+        </div>
+
+        {/* Milestone Legend & Live Readouts */}
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[#C8923E]" />
+              <h4 className="text-xs font-extrabold tracking-wide text-stone-900 uppercase dark:text-white">
+                Diamond Target Milestones
+              </h4>
+            </div>
+            <span className="font-mono-tabular text-[11px] font-bold text-stone-600 dark:text-stone-300">
+              {nextMilestone
+                ? `${formatIndianNumber(nextMilestone.target - safeVal)} left to ${nextMilestone.label}`
+                : "All milestones unlocked"}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {DIAMOND_TARGET_MILESTONES.map((m) => {
+              const pct = Math.max(0, Math.min(100, Math.round((safeVal / m.target) * 100)));
+              const reached = safeVal >= m.target;
+              return (
+                <div
+                  key={m.key}
+                  className="rounded-xl border border-[#EAE0D2] bg-white/95 px-3 py-2 dark:border-white/8 dark:bg-[#16131D]"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-black text-stone-950 dark:text-white">
+                      <span className={`h-2 w-2 rounded-full ${m.dotClass}`} />
+                      {m.label}
+                    </span>
+                    {reached ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <span className={`font-mono-tabular rounded border px-1.5 py-0.5 text-[10px] font-extrabold ${m.badgeClass}`}>
+                        {pct}%
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-mono-tabular mt-1 text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                    {reached
+                      ? "Milestone Achieved"
+                      : `${formatIndianNumber(safeVal)} / ${m.label}`}
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-bold text-stone-400 dark:text-stone-500">
+                    {m.tierLabel}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MonthlyStatementCard({
   record,
   onDownloadPdf,
   downloadingPdf,
+  showDiamondMilestones = false,
 }: {
   record: CreatorMonthlyRecord;
   onDownloadPdf?: () => void;
   downloadingPdf?: boolean;
+  showDiamondMilestones?: boolean;
 }) {
+  const diamondTotal = Math.max(
+    parseNumericValue(record.pointsNumeric),
+    parseNumericValue(record.totalReceivedPoints)
+  );
   return (
     <div className="rounded-2xl border border-[#E8DAC6]/85 bg-white/95 p-5 shadow-xs transition-colors hover:border-[#C8923E]/70 dark:border-white/10 dark:bg-[#1A1721]/95 dark:hover:border-amber-400/35">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFE3D2] pb-3.5 dark:border-white/8">
@@ -187,6 +362,10 @@ function MonthlyStatementCard({
           )}
         </div>
       </div>
+
+      {showDiamondMilestones && (
+        <DiamondMilestoneProgressCard currentDiamonds={diamondTotal} />
+      )}
 
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-[#EFE4D4] bg-[#FCF8F2] p-3 dark:border-white/8 dark:bg-white/[0.03]">
@@ -854,6 +1033,7 @@ export function CreatorPortalHub({
                               <MonthlyStatementCard
                                 key={`${rec.month}-${rec.userId}-${idx}`}
                                 record={rec}
+                                showDiamondMilestones
                               />
                             ))
                           ) : (

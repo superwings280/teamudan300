@@ -38,11 +38,14 @@ import {
 import {
   DEFAULT_PARTY_CURRENCY_CONFIG,
   DEFAULT_PARTY_SERVICE_SETTINGS,
+  HOST_WEEKLY_TASK_REWARD_DIAMONDS,
+  HOST_WEEKLY_TASK_TARGET_MINUTES,
   PARTY_GIFT_CATALOG,
   PARTY_RECHARGE_PACKS,
   PARTY_ROOM_TAG_OPTIONS,
   PARTY_WALLET_CONFIG,
   buildDynamicRechargePacks,
+  computeAgentTierFor15dDiamonds,
   computeDiamondToCoinConversion,
   computeGiftRevenueSplit,
   formatDiamondsInrValue,
@@ -50,8 +53,11 @@ import {
   getAgentCommissionPctForLevel,
   getPartyGiftById,
   getRechargePackById,
+  getRolling15dLabel,
   getWithdrawalScheduleStatus,
   normalizeAgentCodeOrIdInput,
+  pruneRolling15dStats,
+  sumRolling15dStats,
 } from "../src/lib/partyWalletCatalog.ts";
 import type {
   PartyAgencyHostRecord,
@@ -337,7 +343,7 @@ export function ensureOfficialPlatformAccount(db: StoredPortalDatabase): PartyUs
       googleUid: "",
       email: OFFICIAL_PLATFORM_ADMIN_EMAIL,
       name: "TEAM PARTY Official",
-      gender: "other",
+      gender: "male",
       dob: "1996-01-01",
       country: "India",
       dp: "avatar:champagne-crown",
@@ -748,6 +754,212 @@ export function getPartySlice(db: StoredPortalDatabase): PartyDatabaseSlice {
   return db.partyData;
 }
 
+function getPrevWeekStartDateKey(weekStartKey: string): string {
+  const startMs = Date.parse(`${weekStartKey}T00:00:00.000Z`);
+  if (Number.isNaN(startMs)) return weekStartKey;
+  return new Date(startMs - 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+function getWeekLabelForStartKey(weekStartKey: string): string {
+  const startMs = Date.parse(`${weekStartKey}T00:00:00.000Z`);
+  if (Number.isNaN(startMs)) return weekStartKey;
+  const endMs = startMs + 6 * 86_400_000;
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const s = new Date(startMs);
+  const e = new Date(endMs);
+  return `${s.getUTCDate()} ${months[s.getUTCMonth()]} – ${e.getUTCDate()} ${months[e.getUTCMonth()]}`;
+}
+
+/**
+ * Seeds rolling 15-day stats once from current-week data if empty, and prunes any keys older than 15 IST days.
+ */
+function syncUserRolling15dStats(
+  u: PartyUserProfile,
+  todayKey: string,
+  currentWeekKey: string
+): boolean {
+  const hasExistingMap =
+    u.rolling15dStats &&
+    typeof u.rolling15dStats === "object" &&
+    Object.keys(u.rolling15dStats).length > 0;
+  let changed = false;
+
+  if (!hasExistingMap) {
+    const seedDia =
+      u.weeklyHostDiamondsWeekKey === currentWeekKey
+        ? Math.max(0, Math.round(u.weeklyHostDiamonds || 0))
+        : 0;
+    const seedComm =
+      u.weeklyHostDiamondsWeekKey === currentWeekKey
+        ? Math.max(0, Math.round(u.weeklyHostAgentCommissionDiamonds || 0))
+        : 0;
+    const seedMins =
+      u.weeklyLiveWeekKey === currentWeekKey
+        ? Math.max(0, Math.round(u.weeklyLiveMinutes || 0))
+        : 0;
+    if (seedDia > 0 || seedComm > 0 || seedMins > 0) {
+      u.rolling15dStats = {
+        [todayKey]: seedMins > 0 ? { d: seedDia, c: seedComm, m: seedMins } : { d: seedDia, c: seedComm },
+      };
+      changed = true;
+    }
+  }
+
+  const pruned = pruneRolling15dStats(u.rolling15dStats, todayKey);
+  if (pruned.changed) {
+    u.rolling15dStats = pruned.stats;
+    changed = true;
+  } else if (u.rolling15dStats && Object.keys(pruned.stats).length > 0) {
+    u.rolling15dStats = pruned.stats;
+  }
+
+  return changed;
+}
+
+function addUserRolling15dStat(
+  u: PartyUserProfile,
+  todayKey: string,
+  delta: { d?: number; c?: number; m?: number }
+): void {
+  const pruned = pruneRolling15dStats(u.rolling15dStats, todayKey);
+  const next = pruned.stats;
+  const cur = next[todayKey] || { d: 0, c: 0, m: 0 };
+  const d = Math.max(0, Math.round((cur.d || 0) + (delta.d || 0)));
+  const c = Math.max(0, Math.round((cur.c || 0) + (delta.c || 0)));
+  const m = Math.max(0, Math.round((cur.m || 0) + (delta.m || 0)));
+  if (d > 0 || c > 0 || m > 0) {
+    next[todayKey] = m > 0 ? { d, c, m } : { d, c };
+  }
+  u.rolling15dStats = next;
+}
+
+/**
+ * Keeps ONLY Present Week + Last Week records (for Host Weekly Task & weekly tabs)
+ * and auto-prunes rolling 15-day agency daily buckets (NO monthly history!).
+ */
+function rolloverUserWeeklyRecords(
+  u: PartyUserProfile,
+  currentWeekKey: string,
+  prevWeekKey: string,
+  todayKey: string = getPartyDailyDateKey()
+): boolean {
+  let changed = false;
+
+  // One-time seed from current week before weekly counters potentially reset, then prune >15 days
+  if (syncUserRolling15dStats(u, todayKey, currentWeekKey)) {
+    changed = true;
+  }
+
+  // Auto-clear any lastWeek record older than the immediate previous week
+  if (u.lastWeekKey && u.lastWeekKey !== prevWeekKey) {
+    u.lastWeekKey = "";
+    u.lastWeekLiveMinutes = 0;
+    u.lastWeekHostDiamonds = 0;
+    u.lastWeekHostAgentCommissionDiamonds = 0;
+    changed = true;
+  }
+
+  // Rollover weekly live minutes
+  if (u.weeklyLiveWeekKey && u.weeklyLiveWeekKey !== currentWeekKey) {
+    if (u.weeklyLiveWeekKey === prevWeekKey) {
+      u.lastWeekKey = prevWeekKey;
+      u.lastWeekLiveMinutes = Math.max(0, Math.round(u.weeklyLiveMinutes || 0));
+    }
+    u.weeklyLiveMinutes = 0;
+    u.weeklyLiveWeekKey = currentWeekKey;
+    changed = true;
+  } else if (!u.weeklyLiveWeekKey) {
+    u.weeklyLiveWeekKey = currentWeekKey;
+  }
+
+  // Rollover weekly host diamonds & agent commission
+  if (u.weeklyHostDiamondsWeekKey && u.weeklyHostDiamondsWeekKey !== currentWeekKey) {
+    if (u.weeklyHostDiamondsWeekKey === prevWeekKey) {
+      u.lastWeekKey = prevWeekKey;
+      u.lastWeekHostDiamonds = Math.max(0, Math.round(u.weeklyHostDiamonds || 0));
+      u.lastWeekHostAgentCommissionDiamonds = Math.max(
+        0,
+        Math.round(u.weeklyHostAgentCommissionDiamonds || 0)
+      );
+    }
+    u.weeklyHostDiamonds = 0;
+    u.weeklyHostAgentCommissionDiamonds = 0;
+    u.weeklyHostDiamondsWeekKey = currentWeekKey;
+    changed = true;
+  } else if (!u.weeklyHostDiamondsWeekKey) {
+    u.weeklyHostDiamondsWeekKey = currentWeekKey;
+  }
+
+  // Auto-clear expired weekly task claim markers from older weeks
+  if (u.claimedWeeklyTaskWeekKey && u.claimedWeeklyTaskWeekKey !== currentWeekKey) {
+    u.claimedWeeklyTaskWeekKey = "";
+    changed = true;
+  }
+
+  if (changed) {
+    u.sheetSynced = false;
+  }
+  return changed;
+}
+
+/**
+ * Computes total rolling last 15 days host Diamonds under an Agent and syncs their commission tier live
+ * (4% fixed start -> 6% at 50K -> 8% at 150K -> 10% at 400K). Adjusts up OR down dynamically.
+ * Platform ALWAYS keeps 15%-21% profit.
+ */
+function syncAgentAutoUpgradeTier(
+  db: StoredPortalDatabase,
+  agent: PartyUserProfile,
+  todayKey: string = getPartyDailyDateKey()
+): {
+  upgraded: boolean;
+  prevLevel: number;
+  newLevel: number;
+  totalRolling15dDiamonds: number;
+  totalWeeklyDiamonds: number;
+} {
+  const prevLevel = Math.max(0, Math.round(agent.agentLevel || 0));
+  if (prevLevel < 1) {
+    return {
+      upgraded: false,
+      prevLevel,
+      newLevel: prevLevel,
+      totalRolling15dDiamonds: 0,
+      totalWeeklyDiamonds: 0,
+    };
+  }
+  const partyData = getPartySlice(db);
+  const agentPidLower = agent.partyId.toLowerCase();
+  let totalRolling15dDiamonds = 0;
+  for (const h of partyData.users) {
+    if (
+      h.connectedAgentPartyId &&
+      h.connectedAgentPartyId.toLowerCase() === agentPidLower
+    ) {
+      totalRolling15dDiamonds += sumRolling15dStats(h.rolling15dStats, todayKey).diamonds;
+    }
+  }
+  const computed = computeAgentTierFor15dDiamonds(totalRolling15dDiamonds);
+  const upgraded = computed.level > prevLevel;
+  const shouldSync =
+    computed.level !== prevLevel ||
+    Math.abs((agent.agentCommissionPct || 0) - computed.ratePct) > 0.0001;
+  if (shouldSync) {
+    agent.agentLevel = computed.level;
+    agent.agentCommissionPct = computed.ratePct;
+    agent.agentCode = agent.agentCode || generateAgentCodeFromPartyId(agent.partyId);
+    agent.updatedAtIso = new Date().toISOString();
+    agent.sheetSynced = false;
+  }
+  return {
+    upgraded,
+    prevLevel,
+    newLevel: computed.level,
+    totalRolling15dDiamonds,
+    totalWeeklyDiamonds: totalRolling15dDiamonds,
+  };
+}
+
 function pruneExpiredHostAndAgencyRecords(
   db: StoredPortalDatabase,
   nowMs = Date.now()
@@ -755,6 +967,7 @@ function pruneExpiredHostAndAgencyRecords(
   const partyData = getPartySlice(db);
   const todayKey = getPartyDailyDateKey(nowMs);
   const weekKey = getWeeklyLiveRecordMeta(nowMs).weekStartDateKey;
+  const prevWeekKey = getPrevWeekStartDateKey(weekKey);
   let changed = false;
 
   for (const u of partyData.users) {
@@ -774,17 +987,7 @@ function pruneExpiredHostAndAgencyRecords(
       u.sheetSynced = false;
       changed = true;
     }
-    if (u.weeklyLiveWeekKey && u.weeklyLiveWeekKey !== weekKey) {
-      u.weeklyLiveMinutes = 0;
-      u.weeklyLiveWeekKey = weekKey;
-      u.sheetSynced = false;
-      changed = true;
-    }
-    if (u.weeklyHostDiamondsWeekKey && u.weeklyHostDiamondsWeekKey !== weekKey) {
-      u.weeklyHostDiamonds = 0;
-      u.weeklyHostAgentCommissionDiamonds = 0;
-      u.weeklyHostDiamondsWeekKey = weekKey;
-      u.sheetSynced = false;
+    if (rolloverUserWeeklyRecords(u, weekKey, prevWeekKey, todayKey)) {
       changed = true;
     }
     if (
@@ -800,15 +1003,25 @@ function pruneExpiredHostAndAgencyRecords(
     }
   }
 
-  // Keep only recent 30 days / max 150 Coin Trade logs so history stays fast and clean
-  const cutoffMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+  // Re-sync auto-upgrade commission tiers live for all active agents based on rolling last 15 days host income
+  for (const u of partyData.users) {
+    if ((u.agentLevel || 0) >= 1) {
+      const res = syncAgentAutoUpgradeTier(db, u, todayKey);
+      if (res.upgraded || res.newLevel !== res.prevLevel) {
+        changed = true;
+      }
+    }
+  }
+
+  // Keep only recent 14 days / max 100 Coin Trade logs (no monthly clutter)
+  const cutoffMs = nowMs - 14 * 24 * 60 * 60 * 1000;
   const rawTrades = Array.isArray(partyData.coinTrades) ? partyData.coinTrades : [];
   const filteredTrades = rawTrades
     .filter((t) => {
       const ts = Date.parse(t.createdAtIso || "");
       return Number.isNaN(ts) || ts >= cutoffMs;
     })
-    .slice(0, 150);
+    .slice(0, 100);
   if (filteredTrades.length !== rawTrades.length) {
     partyData.coinTrades = filteredTrades;
     changed = true;
@@ -1668,6 +1881,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const topRes = resolvePrunedWeeklyTopGifters(db, user);
     const todayKey = getPartyDailyDateKey();
     const weekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+    const prevWeekKey = getPrevWeekStartDateKey(weekKey);
     let mutated = topRes.didClear;
 
     if (user.liveMinutesDateKey && user.liveMinutesDateKey !== todayKey) {
@@ -1675,15 +1889,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       user.liveMinutesDateKey = todayKey;
       mutated = true;
     }
-    if (user.weeklyLiveWeekKey && user.weeklyLiveWeekKey !== weekKey) {
-      user.weeklyLiveMinutes = 0;
-      user.weeklyLiveWeekKey = weekKey;
-      mutated = true;
-    }
-    if (user.weeklyHostDiamondsWeekKey && user.weeklyHostDiamondsWeekKey !== weekKey) {
-      user.weeklyHostDiamonds = 0;
-      user.weeklyHostAgentCommissionDiamonds = 0;
-      user.weeklyHostDiamondsWeekKey = weekKey;
+    if (rolloverUserWeeklyRecords(user, weekKey, prevWeekKey, todayKey)) {
       mutated = true;
     }
     if ((user.agentLevel || 0) >= 1 && !user.agentCode) {
@@ -1714,6 +1920,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       weeklyHostDiamonds: user.weeklyHostDiamondsWeekKey === weekKey ? Math.max(0, Math.round(user.weeklyHostDiamonds || 0)) : 0,
       weeklyHostAgentCommissionDiamonds:
         user.weeklyHostDiamondsWeekKey === weekKey ? Math.max(0, Math.round(user.weeklyHostAgentCommissionDiamonds || 0)) : 0,
+      rolling15dStats: pruneRolling15dStats(user.rolling15dStats, todayKey).stats,
       isOfficialAdmin: isOfficial,
       isPlatformAdmin: isPlatAdmin,
     };
@@ -4819,39 +5026,63 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
       // Track weekly host diamonds & commission (auto-clears Monday 12:00 AM IST)
       const activeHostWeekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+      const giftTodayKey = getPartyDailyDateKey();
+      const activePrevWeekKey = getPrevWeekStartDateKey(activeHostWeekKey);
+      syncUserRolling15dStats(rec, giftTodayKey, activeHostWeekKey);
       if (rec.weeklyHostDiamondsWeekKey !== activeHostWeekKey) {
-        rec.weeklyHostDiamondsWeekKey = activeHostWeekKey;
-        rec.weeklyHostDiamonds = 0;
-        rec.weeklyHostAgentCommissionDiamonds = 0;
+        rolloverUserWeeklyRecords(rec, activeHostWeekKey, activePrevWeekKey, giftTodayKey);
       }
       rec.weeklyHostDiamonds = Math.max(0, Math.round(rec.weeklyHostDiamonds || 0)) + split.hostDiamonds;
+      addUserRolling15dStat(rec, giftTodayKey, {
+        d: split.hostDiamonds,
+        c: split.agentCommissionCoins > 0 ? split.agentCommissionCoins : 0,
+      });
 
       // Agent Program commission payout when enabled by Admin
-      if (linkedAgent && split.agentCommissionCoins > 0) {
-        const agentWallet = ensureUserWalletFields(linkedAgent);
-        linkedAgent.withdrawalDiamonds = agentWallet.withdrawalDiamonds + split.agentCommissionCoins;
-        linkedAgent.agentEarningsDiamonds =
-          Math.max(0, Math.round(linkedAgent.agentEarningsDiamonds || 0)) +
-          split.agentCommissionCoins;
-        rec.weeklyHostAgentCommissionDiamonds =
-          Math.max(0, Math.round(rec.weeklyHostAgentCommissionDiamonds || 0)) +
-          split.agentCommissionCoins;
-        if (!primaryAgentPartyId) {
-          primaryAgentPartyId = linkedAgent.partyId;
+      if (linkedAgent) {
+        if (split.agentCommissionCoins > 0) {
+          const agentWallet = ensureUserWalletFields(linkedAgent);
+          linkedAgent.withdrawalDiamonds = agentWallet.withdrawalDiamonds + split.agentCommissionCoins;
+          linkedAgent.agentEarningsDiamonds =
+            Math.max(0, Math.round(linkedAgent.agentEarningsDiamonds || 0)) +
+            split.agentCommissionCoins;
+          rec.weeklyHostAgentCommissionDiamonds =
+            Math.max(0, Math.round(rec.weeklyHostAgentCommissionDiamonds || 0)) +
+            split.agentCommissionCoins;
+          if (!primaryAgentPartyId) {
+            primaryAgentPartyId = linkedAgent.partyId;
+          }
+          appendUserWalletTx(linkedAgent, {
+            currency: "diamonds",
+            type: "gift_received",
+            amount: split.agentCommissionCoins,
+            balanceAfter: linkedAgent.withdrawalDiamonds,
+            note: `Agent ${Math.round(split.agentCommissionPct * 100)}% Commission · ${rec.name}`,
+            counterpartyPartyId: rec.partyId,
+            counterpartyName: rec.name,
+            giftId: gift.id,
+          });
+          linkedAgent.updatedAtIso = nowIso;
+          linkedAgent.sheetSynced = false;
         }
-        appendUserWalletTx(linkedAgent, {
-          currency: "diamonds",
-          type: "gift_received",
-          amount: split.agentCommissionCoins,
-          balanceAfter: linkedAgent.withdrawalDiamonds,
-          note: `Agent ${Math.round(split.agentCommissionPct * 100)}% Commission · ${rec.name}`,
-          counterpartyPartyId: rec.partyId,
-          counterpartyName: rec.name,
-          giftId: gift.id,
-        });
-        linkedAgent.updatedAtIso = nowIso;
-        linkedAgent.sheetSynced = false;
-        emitWalletUpdateToUser(db, linkedAgent);
+        const autoRes = syncAgentAutoUpgradeTier(db, linkedAgent, giftTodayKey);
+        if (autoRes.upgraded) {
+          pushNotificationToUser(db, linkedAgent, {
+            type: "system",
+            fromPartyId: OFFICIAL_PLATFORM_ADMIN_ID,
+            fromName: "TEAM PARTY Agency",
+            fromDp: "avatar:champagne-crown",
+            fromLevel: 51,
+            message: `Congrats! Your Agency auto-upgraded to Lv.${autoRes.newLevel} (${Math.round(getAgentCommissionPctForLevel(autoRes.newLevel) * 100)}% commission) from ${autoRes.totalRolling15dDiamonds.toLocaleString("en-IN")} host Diamonds in the last 15 days!`,
+          });
+          sendToPartyUser(linkedAgent.partyId, {
+            type: "profile_updated",
+            profile: enrichProfileForClient(db, linkedAgent),
+          });
+        }
+        if (split.agentCommissionCoins > 0) {
+          emitWalletUpdateToUser(db, linkedAgent);
+        }
       }
 
       // Update Weekly Top 3 Supporters on recipient profile (auto-clears Monday 12:00 AM IST)
@@ -6085,12 +6316,27 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const currencyConfig = getPartyCurrencyConfig(db);
     const me = auth.user;
     const todayKey = getPartyDailyDateKey();
-    const weekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
+    const rolling15dLabel = getRolling15dLabel(todayKey);
+    const weekMeta = getWeeklyLiveRecordMeta();
+    const weekKey = weekMeta.weekStartDateKey;
+    const prevWeekKey = getPrevWeekStartDateKey(weekKey);
+    const prevWeekLabel = getWeekLabelForStartKey(prevWeekKey);
+
+    rolloverUserWeeklyRecords(me, weekKey, prevWeekKey, todayKey);
     const connectedAgentUser = me.connectedAgentPartyId
       ? partyData.users.find(
           (u) => u.partyId.toLowerCase() === me.connectedAgentPartyId!.toLowerCase()
         )
       : undefined;
+
+    // Sync agent commission tier live from linked hosts' rolling last 15 days Diamonds
+    if ((me.agentLevel || 0) >= 1) {
+      const up = syncAgentAutoUpgradeTier(db, me, todayKey);
+      if (up.upgraded || up.newLevel !== up.prevLevel) {
+        saveDatabase(db);
+      }
+    }
+
     const agentTier = Math.max(0, Math.min(4, Math.round(me.agentLevel || 0)));
     const isAgent = agentTier >= 1;
     const agentCode = isAgent ? me.agentCode || generateAgentCodeFromPartyId(me.partyId) : "";
@@ -6099,12 +6345,6 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       me.sheetSynced = false;
       saveDatabase(db);
     }
-    const agentCommissionPct =
-      agentTier > 0
-        ? me.agentCommissionPct && me.agentCommissionPct > 0
-          ? me.agentCommissionPct
-          : getAgentCommissionPctForLevel(agentTier)
-        : 0;
 
     // Only authorized Agents receive Agency Management roster & coin trade history
     const linkedHosts: PartyAgencyHostRecord[] = isAgent
@@ -6116,6 +6356,12 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           )
           .map((u) => {
             const liveRoom = findLiveRoomOfUser(u.partyId);
+            const wkMins =
+              u.weeklyLiveWeekKey === weekKey
+                ? Math.max(0, Math.round(u.weeklyLiveMinutes || 0))
+                : 0;
+            const lwValid = u.lastWeekKey === prevWeekKey;
+            const r15 = sumRolling15dStats(u.rolling15dStats, todayKey);
             return {
               partyId: u.partyId,
               name: u.name,
@@ -6126,10 +6372,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
                 u.liveMinutesDateKey === todayKey
                   ? Math.max(0, Math.round(u.todayLiveMinutes || 0))
                   : 0,
-              weeklyLiveMinutes:
-                u.weeklyLiveWeekKey === weekKey
-                  ? Math.max(0, Math.round(u.weeklyLiveMinutes || 0))
-                  : 0,
+              weeklyLiveMinutes: wkMins,
               weeklyDiamondsEarned:
                 u.weeklyHostDiamondsWeekKey === weekKey
                   ? Math.max(0, Math.round(u.weeklyHostDiamonds || 0))
@@ -6138,21 +6381,59 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
                 u.weeklyHostDiamondsWeekKey === weekKey
                   ? Math.max(0, Math.round(u.weeklyHostAgentCommissionDiamonds || 0))
                   : 0,
+              lastWeekLiveMinutes: lwValid
+                ? Math.max(0, Math.round(u.lastWeekLiveMinutes || 0))
+                : 0,
+              lastWeekDiamondsEarned: lwValid
+                ? Math.max(0, Math.round(u.lastWeekHostDiamonds || 0))
+                : 0,
+              lastWeekAgentCommissionDiamonds: lwValid
+                ? Math.max(0, Math.round(u.lastWeekHostAgentCommissionDiamonds || 0))
+                : 0,
+              rolling15dLiveMinutes: r15.liveMinutes,
+              rolling15dDiamondsEarned: r15.diamonds,
+              rolling15dAgentCommissionDiamonds: r15.commissionDiamonds,
+              weeklyTaskCompleted: wkMins >= HOST_WEEKLY_TASK_TARGET_MINUTES,
+              weeklyTaskClaimed: u.claimedWeeklyTaskWeekKey === weekKey,
               isOnline: Boolean(liveRoom) || hasActiveSocketForParty(u.partyId),
               isLiveNow: Boolean(liveRoom && liveRoom.hostPartyId === u.partyId),
             };
           })
           .sort(
             (a, b) =>
-              b.weeklyDiamondsEarned - a.weeklyDiamondsEarned ||
-              b.weeklyLiveMinutes - a.weeklyLiveMinutes
+              (b.rolling15dDiamondsEarned || 0) - (a.rolling15dDiamondsEarned || 0) ||
+              (b.rolling15dLiveMinutes || 0) - (a.rolling15dLiveMinutes || 0)
           )
       : [];
+
+    const rolling15dTotalDiamonds = linkedHosts.reduce(
+      (sum, h) => sum + (h.rolling15dDiamondsEarned || 0),
+      0
+    );
+    const rolling15dTotalMinutes = linkedHosts.reduce(
+      (sum, h) => sum + (h.rolling15dLiveMinutes || 0),
+      0
+    );
+    const autoUpgradeInfo = isAgent
+      ? computeAgentTierFor15dDiamonds(rolling15dTotalDiamonds)
+      : undefined;
+    const agentCommissionPct = autoUpgradeInfo
+      ? autoUpgradeInfo.ratePct
+      : agentTier > 0
+        ? getAgentCommissionPctForLevel(agentTier)
+        : 0;
+
+    // Host Weekly Task Center info (stays strictly WEEKLY Mon-Sun IST)
+    const myWeeklyMins =
+      me.weeklyLiveWeekKey === weekKey ? Math.max(0, Math.round(me.weeklyLiveMinutes || 0)) : 0;
+    const isTaskEligible = Boolean(me.connectedAgentPartyId);
+    const taskCompleted = myWeeklyMins >= HOST_WEEKLY_TASK_TARGET_MINUTES;
+    const taskClaimed = me.claimedWeeklyTaskWeekKey === weekKey;
 
     const agentCoinTrades: PartyCoinTradeRecord[] = isAgent
       ? (partyData.coinTrades || [])
           .filter((t) => t.agentPartyId.toLowerCase() === me.partyId.toLowerCase())
-          .slice(0, 40)
+          .slice(0, 30)
       : [];
 
     res.json({
@@ -6161,10 +6442,29 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       currencyConfig,
       profile: enrichProfileForClient(db, me),
       connectedAgent: connectedAgentUser ? buildPublicUserCard(connectedAgentUser, me, db) : null,
-      agentTier,
+      agentTier: autoUpgradeInfo ? autoUpgradeInfo.level : agentTier,
       agentCode: isAgent ? agentCode : undefined,
       agentCommissionPct,
       agentEarningsDiamonds: isAgent ? Math.max(0, Math.round(me.agentEarningsDiamonds || 0)) : 0,
+      presentWeekKey: weekKey,
+      presentWeekLabel: weekMeta.weekLabel,
+      lastWeekKey: prevWeekKey,
+      lastWeekLabel: prevWeekLabel,
+      rolling15dLabel,
+      rolling15dTotalDiamonds,
+      rolling15dTotalMinutes,
+      autoUpgradeInfo,
+      weeklyTaskInfo: {
+        eligible: isTaskEligible,
+        weekKey,
+        weekLabel: weekMeta.weekLabel,
+        targetMinutes: HOST_WEEKLY_TASK_TARGET_MINUTES,
+        rewardDiamonds: HOST_WEEKLY_TASK_REWARD_DIAMONDS,
+        progressMinutes: myWeeklyMins,
+        completed: taskCompleted,
+        claimed: taskClaimed,
+        canClaim: isTaskEligible && taskCompleted && !taskClaimed,
+      },
       linkedHosts,
       agentCoinTrades,
       diamondConversionConfig: {
@@ -6173,6 +6473,76 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         minDiamonds: PARTY_WALLET_CONFIG.minDiamondConvert,
         minAgentCoinSell: PARTY_WALLET_CONFIG.minAgentCoinSell,
       },
+    });
+  });
+
+  app.post("/api/party/agency/claim-weekly-task", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const user = auth.user;
+    if (!user.connectedAgentPartyId) {
+      res.status(403).json({
+        success: false,
+        message: "Join an Agency first to unlock the Host Weekly Task Center.",
+      });
+      return;
+    }
+    const weekMeta = getWeeklyLiveRecordMeta();
+    const weekKey = weekMeta.weekStartDateKey;
+    const prevWeekKey = getPrevWeekStartDateKey(weekKey);
+    rolloverUserWeeklyRecords(user, weekKey, prevWeekKey);
+
+    const mins =
+      user.weeklyLiveWeekKey === weekKey ? Math.max(0, Math.round(user.weeklyLiveMinutes || 0)) : 0;
+    if (mins < HOST_WEEKLY_TASK_TARGET_MINUTES) {
+      const remain = HOST_WEEKLY_TASK_TARGET_MINUTES - mins;
+      res.status(400).json({
+        success: false,
+        message: `Complete ${HOST_WEEKLY_TASK_TARGET_MINUTES / 60} hours live this week first (${remain} min remaining).`,
+      });
+      return;
+    }
+    if (user.claimedWeeklyTaskWeekKey === weekKey) {
+      res.status(400).json({
+        success: false,
+        message: "You have already claimed this week's 3,000 Royal Diamonds reward.",
+      });
+      return;
+    }
+
+    const wallet = ensureUserWalletFields(user);
+    const reward = HOST_WEEKLY_TASK_REWARD_DIAMONDS;
+    user.withdrawalDiamonds = wallet.withdrawalDiamonds + reward;
+    user.claimedWeeklyTaskWeekKey = weekKey;
+    appendUserWalletTx(user, {
+      currency: "diamonds",
+      type: "weekly_task_reward",
+      amount: reward,
+      balanceAfter: user.withdrawalDiamonds,
+      note: `Host Weekly Task Reward (8h live · ${weekMeta.weekLabel})`,
+    });
+    user.updatedAtIso = new Date().toISOString();
+    user.sheetSynced = false;
+    saveDatabase(db);
+
+    const enriched = enrichProfileForClient(db, user);
+    emitWalletUpdateToUser(db, user);
+    sendToPartyUser(user.partyId, { type: "profile_updated", profile: enriched });
+    schedulePartySheetPush(false);
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      rewardDiamonds: reward,
+      walletCoins: user.walletCoins,
+      withdrawalDiamonds: user.withdrawalDiamonds,
+      walletTransactions: user.walletTransactions || [],
+      profile: enriched,
+      message: `Claimed +${reward.toLocaleString("en-IN")} Royal Diamonds for completing 8 hours live this week!`,
     });
   });
 
@@ -7131,12 +7501,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: "Party user not found." });
       return;
     }
-    const nextLv = Math.max(0, Math.min(4, Math.round(Number(body.agentLevel ?? 1))));
+    const rawRequestedLv = Math.max(0, Math.min(4, Math.round(Number(body.agentLevel ?? 1))));
+    const prevLv = Math.max(0, Math.round(target.agentLevel || 0));
+    // Fixed 4% (Lv.1) start on every new agency creation! Higher tiers auto-upgrade live by rolling last 15 days host income.
+    const nextLv = rawRequestedLv === 0 ? 0 : prevLv < 1 ? 1 : rawRequestedLv;
     target.agentLevel = nextLv;
     target.agentCommissionPct = getAgentCommissionPctForLevel(nextLv);
     target.agentCode = nextLv >= 1 ? target.agentCode || generateAgentCodeFromPartyId(target.partyId) : "";
     target.updatedAtIso = nowIso;
     target.sheetSynced = false;
+    if (nextLv >= 1 && prevLv >= 1) {
+      syncAgentAutoUpgradeTier(ctx.db, target, getPartyDailyDateKey());
+    }
     saveDatabase(ctx.db);
     const enriched = enrichProfileForClient(ctx.db, target);
     sendToPartyUser(target.partyId, { type: "profile_updated", profile: enriched });
@@ -7148,7 +7524,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       message:
         nextLv === 0
           ? `Removed Agent status from ${target.name} (${target.partyId}).`
-          : `Set ${target.name} (${target.partyId}) to Agent Lv.${nextLv} (${Math.round(target.agentCommissionPct * 100)}%) · Code: ${target.agentCode}.`,
+          : prevLv < 1
+            ? `Created Agency for ${target.name} (${target.partyId}) at fixed 4% (Lv.1) · Code: ${target.agentCode}. Auto-upgrades by rolling last 15 days host income!`
+            : `Updated ${target.name} (${target.partyId}) to Agent Lv.${target.agentLevel} (${Math.round((target.agentCommissionPct || 0.04) * 100)}%) · Code: ${target.agentCode}.`,
     });
   });
 
@@ -9268,6 +9646,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       }
       host.todayLiveMinutes = Math.max(0, Math.round(host.todayLiveMinutes || 0)) + 1;
       host.weeklyLiveMinutes = Math.max(0, Math.round(host.weeklyLiveMinutes || 0)) + 1;
+      addUserRolling15dStat(host, todayKey, { m: 1 });
       host.sheetSynced = false;
       changed = true;
     }

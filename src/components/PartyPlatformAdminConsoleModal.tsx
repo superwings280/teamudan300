@@ -1240,11 +1240,16 @@ export function PartyPlatformAdminConsoleModal({
                 )}
               </div>
 
-              {/* Agent Manager (Set Tiers Lv.1-4 & Bind Host -> Agent) */}
+              {/* Agent Manager (Fixed 4% creation start + Rolling Last 15 Days Auto-Upgrade) */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-                <h4 className="text-sm font-extrabold text-slate-900">
-                  Agent Tiers &amp; Host-Agent Binding
-                </h4>
+                <div>
+                  <h4 className="text-sm font-extrabold text-slate-900">
+                    Agent Tiers &amp; Host-Agent Binding
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    New agencies start fixed at <strong>4% (Lv.1)</strong> and auto-upgrade live on rolling last 15 days host income: 50K Dia → 6% · 150K → 8% · 400K → 10% (Platform keeps 15%–21% net profit).
+                  </p>
+                </div>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <input
                     type="text"
@@ -1259,10 +1264,10 @@ export function PartyPlatformAdminConsoleModal({
                     className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
                   >
                     <option value="0">Remove Agent (0%)</option>
-                    <option value="1">Agent Lv.1 (4%)</option>
-                    <option value="2">Agent Lv.2 (6%)</option>
-                    <option value="3">Agent Lv.3 (8%)</option>
-                    <option value="4">Agent Lv.4 (10%)</option>
+                    <option value="1">Create Agency · Fixed 4% (Lv.1)</option>
+                    <option value="2">Lv.2 (6% · 50K+ / 15d)</option>
+                    <option value="3">Lv.3 (8% · 150K+ / 15d)</option>
+                    <option value="4">Lv.4 (10% · 400K+ / 15d)</option>
                   </select>
                   <button
                     type="button"

@@ -4,8 +4,10 @@ import {
   ArrowRight,
   Coins,
   Crown,
+  Flame,
   Gem,
   Gift,
+  Heart,
   Lock,
   Sparkles,
   Users,
@@ -26,7 +28,7 @@ import type {
 } from "../types/party";
 import { PartyAvatar } from "./PartyLevelBadge";
 
-/* ==================== BESPOKE VECTOR GIFT EMBLEM ICONS ==================== */
+/* ==================== BESPOKE COUPLE & EMOTION VECTOR ARTWORK ==================== */
 
 export function GiftEmblemArtwork({
   effectId,
@@ -38,282 +40,242 @@ export function GiftEmblemArtwork({
   const uid = useId().replace(/:/g, "");
 
   switch (effectId) {
-    case "lucky_clover":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <path d="M32 34 C32 45 28 54 22 58" stroke="#15803D" strokeWidth="4" strokeLinecap="round" fill="none" />
-          <circle cx="24" cy="22" r="10" fill="#10B981" />
-          <circle cx="40" cy="22" r="10" fill="#059669" />
-          <circle cx="24" cy="36" r="10" fill="#059669" />
-          <circle cx="40" cy="36" r="10" fill="#34D399" />
-          <circle cx="32" cy="29" r="5" fill="#FDE047" />
-        </svg>
-      );
-    case "heart_pop":
+    case "pout_sorry":
       return (
         <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-hp`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FB7185" />
-              <stop offset="100%" stopColor="#E11D48" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M32 54 C14 42 8 30 8 21 C8 13 14 8 21 8 C26 8 30 11 32 15 C34 11 38 8 43 8 C50 8 56 13 56 21 C56 30 50 42 32 54 Z"
-            fill={`url(#${uid}-hp)`}
-          />
-          <ellipse cx="21" cy="18" rx="4.5" ry="2.6" transform="rotate(-25 21 18)" fill="#FFE4E6" opacity="0.65" />
-        </svg>
-      );
-    case "rose_petals":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <defs>
-            <radialGradient id={`${uid}-rose`} cx="45%" cy="35%" r="65%">
-              <stop offset="0%" stopColor="#FB7185" />
-              <stop offset="60%" stopColor="#E11D48" />
-              <stop offset="100%" stopColor="#881337" />
+            <radialGradient id={`${uid}-pout`} cx="45%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="100%" stopColor="#F59E0B" />
             </radialGradient>
           </defs>
-          <path d="M32 34 L32 58" stroke="#15803D" strokeWidth="4" strokeLinecap="round" />
-          <path d="M32 46 Q45 41 47 49 Q37 53 32 46 Z" fill="#22C55E" />
-          <path d="M32 42 Q19 37 17 45 Q27 49 32 42 Z" fill="#16A34A" />
-          <circle cx="32" cy="24" r="15" fill={`url(#${uid}-rose)`} />
-          <path d="M22 22 C24 14 40 14 42 22 C43 29 36 35 32 35 C28 35 21 29 22 22 Z" fill="#F43F5E" />
-          <path d="M27 21 C28 17 36 17 37 21 C37 25 34 28 32 28 C30 28 27 25 27 21 Z" fill="#FFE4E6" opacity="0.45" />
+          <circle cx="32" cy="32" r="24" fill={`url(#${uid}-pout)`} />
+          <ellipse cx="18" cy="36" rx="5" ry="3" fill="#FB7185" opacity="0.65" />
+          <ellipse cx="46" cy="36" rx="5" ry="3" fill="#FB7185" opacity="0.65" />
+          <circle cx="23" cy="28" r="4" fill="#1E293B" />
+          <circle cx="24.5" cy="26.5" r="1.4" fill="#FFF" />
+          <circle cx="41" cy="28" r="4" fill="#1E293B" />
+          <circle cx="42.5" cy="26.5" r="1.4" fill="#FFF" />
+          <path d="M25 43 Q32 37 39 43" stroke="#78350F" strokeWidth="3.2" strokeLinecap="round" fill="none" />
+          <path d="M47 16 C44 12 39 14 40 19 C41 22 47 25 47 25 C47 25 53 22 54 19 C55 14 50 12 47 16 Z" fill="#F43F5E" />
         </svg>
       );
-    case "neon_mic":
+    case "couple_blush":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <circle cx="32" cy="34" r="23" fill="#FDE68A" />
+          <ellipse cx="17" cy="38" rx="6" ry="3.5" fill="#F43F5E" opacity="0.55" />
+          <ellipse cx="47" cy="38" rx="6" ry="3.5" fill="#F43F5E" opacity="0.55" />
+          <path d="M19 30 Q23 26 27 30" stroke="#78350F" strokeWidth="3" strokeLinecap="round" fill="none" />
+          <path d="M37 30 Q41 26 45 30" stroke="#78350F" strokeWidth="3" strokeLinecap="round" fill="none" />
+          <path d="M25 41 Q32 47 39 41" stroke="#B91C1C" strokeWidth="3" strokeLinecap="round" fill="none" />
+          <path d="M16 14 C13 10 9 12 10 16 C11 19 16 22 16 22 C16 22 21 19 22 16 C23 12 19 10 16 14 Z" fill="#FB7185" />
+          <path d="M48 11 C45 7 41 9 42 13 C43 16 48 19 48 19 C48 19 53 16 54 13 C55 9 51 7 48 11 Z" fill="#E11D48" />
+        </svg>
+      );
+    case "sad_rain":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M18 36 C11 36 8 30 12 24 C14 15 26 12 33 17 C40 12 52 16 52 26 C57 29 54 36 47 36 Z" fill="#475569" />
+          <path d="M22 41 L18 52" stroke="#38BDF8" strokeWidth="3.5" strokeLinecap="round" />
+          <path d="M33 43 L29 56" stroke="#7DD3FC" strokeWidth="3.5" strokeLinecap="round" />
+          <path d="M44 41 L40 52" stroke="#38BDF8" strokeWidth="3.5" strokeLinecap="round" />
+          <circle cx="24" cy="27" r="2.2" fill="#E2E8F0" />
+          <circle cx="40" cy="27" r="2.2" fill="#E2E8F0" />
+        </svg>
+      );
+    case "broken_heart":
       return (
         <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-mic`} x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={`${uid}-bh`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="100%" stopColor="#881337" />
+            </linearGradient>
+          </defs>
+          <path d="M29 54 C14 43 7 31 8 21 C9 12 16 8 23 9 C27 10 30 13 31 16 L26 26 L33 34 L27 44 Z" fill={`url(#${uid}-bh)`} />
+          <path d="M34 55 L32 45 L39 34 L32 26 L37 15 C39 11 43 9 47 9 C54 10 58 16 57 25 C55 35 48 45 34 55 Z" fill="#9F1239" />
+        </svg>
+      );
+    case "tears_pillow":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <circle cx="32" cy="30" r="22" fill="#BFDBFE" />
+          <path d="M20 26 Q25 22 28 27" stroke="#1E3A8A" strokeWidth="3" strokeLinecap="round" fill="none" />
+          <path d="M36 27 Q39 22 44 26" stroke="#1E3A8A" strokeWidth="3" strokeLinecap="round" fill="none" />
+          <path d="M23 30 C21 38 19 46 21 53 C23 58 27 56 26 50 Z" fill="#0EA5E9" />
+          <path d="M41 30 C43 38 45 46 43 53 C41 58 37 56 38 50 Z" fill="#38BDF8" />
+          <path d="M25 40 Q32 34 39 40" stroke="#1E3A8A" strokeWidth="3" strokeLinecap="round" fill="none" />
+        </svg>
+      );
+    case "angry_storm":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-ang`} cx="50%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FCA5A5" />
+              <stop offset="55%" stopColor="#EF4444" />
+              <stop offset="100%" stopColor="#7F1D1D" />
+            </radialGradient>
+          </defs>
+          <circle cx="32" cy="34" r="22" fill={`url(#${uid}-ang)`} />
+          <path d="M18 24 L29 29" stroke="#1F2937" strokeWidth="3.8" strokeLinecap="round" />
+          <path d="M46 24 L35 29" stroke="#1F2937" strokeWidth="3.8" strokeLinecap="round" />
+          <circle cx="24" cy="32" r="3" fill="#FEF08A" />
+          <circle cx="40" cy="32" r="3" fill="#FEF08A" />
+          <path d="M22 45 Q32 38 42 45" stroke="#1F2937" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          <polygon points="34,4 24,18 31,18 28,27 40,14 33,14" fill="#FDE047" />
+        </svg>
+      );
+    case "jealous_fire":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-jf`} x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#DC2626" />
+              <stop offset="55%" stopColor="#F97316" />
+              <stop offset="100%" stopColor="#FDE047" />
+            </linearGradient>
+          </defs>
+          <path d="M32 6 C46 20 54 30 50 44 C47 54 40 58 32 58 C20 58 12 49 14 36 C16 26 23 20 26 14 C27 21 30 22 32 6 Z" fill={`url(#${uid}-jf)`} />
+          <path d="M32 28 C38 35 42 42 39 49 C36 54 28 54 25 48 C22 42 27 35 32 28 Z" fill="#FEF08A" />
+        </svg>
+      );
+    case "heartbeat_pair":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M32 54 C14 42 8 30 8 21 C8 13 14 8 21 8 C26 8 30 11 32 15 C34 11 38 8 43 8 C50 8 56 13 56 21 C56 30 50 42 32 54 Z" fill="#E11D48" />
+          <path d="M12 31 H22 L26 22 L31 40 L36 26 L40 31 H52" stroke="#FEF08A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
+    case "flying_lips":
+    case "sweet_kiss":
+      return (
+        <svg viewBox="0 0 72 64" className={className} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-lip`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="50%" stopColor="#E11D48" />
+              <stop offset="100%" stopColor="#9F1239" />
+            </linearGradient>
+          </defs>
+          <path d="M8 32 C16 18 28 16 36 24 C44 16 56 18 64 32 C54 46 44 50 36 47 C28 50 18 46 8 32 Z" fill={`url(#${uid}-lip)`} />
+          <path d="M12 32 C24 30 48 30 60 32 C48 36 24 36 12 32 Z" fill="#4C0519" opacity="0.65" />
+          <ellipse cx="26" cy="24" rx="5" ry="2" fill="#FFE4E6" opacity="0.6" />
+          <path d="M56 12 C53 8 49 10 50 14 C51 17 56 20 56 20 C56 20 61 17 62 14 C63 10 59 8 56 12 Z" fill="#FDE047" />
+        </svg>
+      );
+    case "warm_hug":
+      return (
+        <svg viewBox="0 0 72 64" className={className} aria-hidden="true">
+          <circle cx="36" cy="34" r="24" fill="#FBCFE8" />
+          <circle cx="26" cy="26" r="10" fill="#FDE68A" />
+          <circle cx="46" cy="28" r="10" fill="#FED7AA" />
+          <path d="M14 48 C18 35 28 36 36 42 C44 36 54 35 58 48 Z" fill="#EC4899" />
+          <path d="M36 11 C32 6 27 9 28 14 C29 18 36 22 36 22 C36 22 43 18 44 14 C45 9 40 6 36 11 Z" fill="#E11D48" />
+        </svg>
+      );
+    case "forehead_kiss":
+      return (
+        <svg viewBox="0 0 72 64" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-fk`} cx="50%" cy="40%" r="60%">
+              <stop offset="0%" stopColor="#F9A8D4" />
+              <stop offset="100%" stopColor="#9D174D" />
+            </radialGradient>
+          </defs>
+          <circle cx="36" cy="32" r="26" fill={`url(#${uid}-fk)`} />
+          <circle cx="28" cy="32" r="11" fill="#FDE68A" />
+          <circle cx="44" cy="34" r="10" fill="#FEF3C7" />
+          <path d="M36 14 C32 9 27 12 28 17 C29 21 36 25 36 25 C36 25 43 21 44 17 C45 12 40 9 36 14 Z" fill="#FDE047" />
+        </svg>
+      );
+    case "rose_shower":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M32 34 V58" stroke="#15803D" strokeWidth="4" strokeLinecap="round" />
+          <path d="M32 46 Q46 40 48 48 Q38 54 32 46 Z" fill="#22C55E" />
+          <circle cx="32" cy="24" r="15" fill="#E11D48" />
+          <path d="M22 22 C25 13 39 13 42 22 C43 30 36 35 32 35 C28 35 21 30 22 22 Z" fill="#FB7185" />
+          <path d="M14 14 Q20 18 14 22 Q8 18 14 14 Z" fill="#F43F5E" />
+          <path d="M52 16 Q58 20 52 24 Q46 20 52 16 Z" fill="#FB7185" />
+        </svg>
+      );
+    case "love_letter":
+      return (
+        <svg viewBox="0 0 68 64" className={className} aria-hidden="true">
+          <rect x="8" y="18" width="52" height="36" rx="6" fill="#FFE4E6" stroke="#E11D48" strokeWidth="2.5" />
+          <path d="M10 20 L34 40 L58 20" stroke="#F43F5E" strokeWidth="2.5" fill="none" />
+          <path d="M34 33 C30 28 24 31 26 37 C27 41 34 45 34 45 C34 45 41 41 42 37 C44 31 38 28 34 33 Z" fill="#E11D48" />
+        </svg>
+      );
+    case "promise_ring":
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <circle cx="32" cy="39" r="16" fill="none" stroke="#FDE047" strokeWidth="5.5" />
+          <polygon points="32,8 21,21 32,27 43,21" fill="#38BDF8" stroke="#E0F2FE" strokeWidth="1.5" />
+          <polygon points="32,8 27,21 32,27 37,21" fill="#BAE6FD" />
+        </svg>
+      );
+    case "candle_dinner":
+      return (
+        <svg viewBox="0 0 68 64" className={className} aria-hidden="true">
+          <rect x="12" y="46" width="44" height="6" rx="3" fill="#B45309" />
+          <rect x="29" y="24" width="10" height="22" rx="2" fill="#FEF3C7" />
+          <path d="M34 8 C40 16 40 22 34 24 C28 22 28 16 34 8 Z" fill="#F59E0B" />
+          <path d="M34 13 C37 17 37 21 34 22 C31 21 31 17 34 13 Z" fill="#FEF08A" />
+          <circle cx="16" cy="32" r="5" fill="#F43F5E" opacity="0.85" />
+          <circle cx="52" cy="32" r="5" fill="#F43F5E" opacity="0.85" />
+        </svg>
+      );
+    case "couple_swing":
+      return (
+        <svg viewBox="0 0 72 64" className={className} aria-hidden="true">
+          <circle cx="36" cy="30" r="24" fill="#3B0764" />
+          <path d="M40 14 A14 14 0 1 0 46 38 A11 11 0 1 1 40 14 Z" fill="#FDE047" />
+          <line x1="25" y1="18" x2="25" y2="48" stroke="#E9D5FF" strokeWidth="2" />
+          <line x1="47" y1="18" x2="47" y2="48" stroke="#E9D5FF" strokeWidth="2" />
+          <rect x="21" y="46" width="30" height="4" rx="2" fill="#F59E0B" />
+          <circle cx="31" cy="38" r="5" fill="#F472B6" />
+          <circle cx="41" cy="38" r="5" fill="#38BDF8" />
+        </svg>
+      );
+    case "honeymoon_yacht":
+      return (
+        <svg viewBox="0 0 92 64" className={className} aria-hidden="true">
+          <circle cx="46" cy="24" r="14" fill="#FB7185" opacity="0.85" />
+          <path d="M12 40 L76 40 L68 50 L20 50 Z" fill="#F8FAFC" stroke="#0EA5E9" strokeWidth="2" />
+          <polygon points="28,40 42,20 62,20 66,40" fill="#E0F2FE" />
+          <rect x="14" y="43" width="56" height="3" rx="1.5" fill="#0284C7" />
+          <path d="M6 54 Q26 48 46 54 T86 54" stroke="#38BDF8" strokeWidth="3.5" fill="none" />
+        </svg>
+      );
+    case "proposal_fireworks":
+      return (
+        <svg viewBox="0 0 76 64" className={className} aria-hidden="true">
+          <circle cx="38" cy="28" r="22" fill="#1E1B4B" />
+          <path d="M38 40 C26 32 21 24 22 18 C23 13 28 11 32 13 C35 14 37 17 38 19 C39 17 41 14 44 13 C48 11 53 13 54 18 C55 24 50 32 38 40 Z" fill="#F43F5E" />
+          <circle cx="16" cy="18" r="3" fill="#FDE047" />
+          <circle cx="62" cy="16" r="3.5" fill="#38BDF8" />
+          <circle cx="14" cy="42" r="2.8" fill="#FB7185" />
+          <circle cx="60" cy="44" r="3" fill="#FDE047" />
+        </svg>
+      );
+    case "royal_wedding_palace":
+      return (
+        <svg viewBox="0 0 84 64" className={className} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-pal`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#FEF08A" />
               <stop offset="100%" stopColor="#D97706" />
             </linearGradient>
           </defs>
-          <rect x="22" y="8" width="20" height="28" rx="10" fill={`url(#${uid}-mic)`} />
-          <path d="M16 28 A16 16 0 0 0 48 28" stroke="#334155" strokeWidth="4" fill="none" strokeLinecap="round" />
-          <path d="M32 44 V56 M23 56 H41" stroke="#334155" strokeWidth="4" strokeLinecap="round" />
-          <line x1="25" y1="16" x2="39" y2="16" stroke="#92400E" strokeWidth="2" />
-          <line x1="25" y1="22" x2="39" y2="22" stroke="#92400E" strokeWidth="2" />
-        </svg>
-      );
-    case "champagne_toast":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <path d="M18 14 L28 14 L26 32 L16 30 Z" fill="#FDE047" stroke="#D97706" strokeWidth="2" />
-          <path d="M36 14 L46 14 L48 30 L38 32 Z" fill="#FEF08A" stroke="#D97706" strokeWidth="2" />
-          <path d="M21 31 L18 52 M13 52 H24" stroke="#94A3B8" strokeWidth="3" strokeLinecap="round" />
-          <path d="M43 31 L46 52 M40 52 H51" stroke="#94A3B8" strokeWidth="3" strokeLinecap="round" />
-          <circle cx="32" cy="10" r="3" fill="#FBBF24" />
-          <circle cx="27" cy="7" r="2" fill="#FDE047" />
-          <circle cx="37" cy="8" r="2" fill="#FDE047" />
-        </svg>
-      );
-    case "crystal_perfume":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-perf`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#C4B5FD" />
-              <stop offset="55%" stopColor="#8B5CF6" />
-              <stop offset="100%" stopColor="#5B21B6" />
-            </linearGradient>
-          </defs>
-          <rect x="25" y="10" width="14" height="8" rx="3" fill="#FDE047" />
-          <rect x="28" y="18" width="8" height="4" fill="#CBD5E1" />
-          <polygon points="18,24 46,24 52,44 32,56 12,44" fill={`url(#${uid}-perf)`} />
-          <polygon points="22,27 32,27 29,50 17,42" fill="#EDE9FE" opacity="0.45" />
-          <circle cx="48" cy="18" r="3" fill="#FDE047" />
-        </svg>
-      );
-    case "velvet_teddy":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <circle cx="19" cy="17" r="7" fill="#D97706" />
-          <circle cx="45" cy="17" r="7" fill="#D97706" />
-          <circle cx="32" cy="26" r="14" fill="#F59E0B" />
-          <ellipse cx="32" cy="46" rx="14" ry="11" fill="#D97706" />
-          <ellipse cx="32" cy="30" rx="6" ry="4.5" fill="#FEF3C7" />
-          <circle cx="27" cy="23" r="2.2" fill="#1E293B" />
-          <circle cx="37" cy="23" r="2.2" fill="#1E293B" />
-          <path d="M32 51 C26 47 23 42 26 39 C29 37 32 40 32 41 C32 40 35 37 38 39 C41 42 38 47 32 51 Z" fill="#E11D48" />
-        </svg>
-      );
-    case "firework_burst":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <circle cx="32" cy="28" r="6" fill="#FDE047" />
-          <path d="M32 6 V17 M32 39 V52 M10 28 H21 M43 28 H54 M16 12 L24 20 M40 36 L48 44 M48 12 L40 20 M24 36 L16 44" stroke="#F97316" strokeWidth="3.5" strokeLinecap="round" />
-          <circle cx="32" cy="6" r="3" fill="#FB7185" />
-          <circle cx="16" cy="12" r="3" fill="#38BDF8" />
-          <circle cx="48" cy="12" r="3" fill="#FDE047" />
-          <circle cx="10" cy="28" r="3" fill="#34D399" />
-          <circle cx="54" cy="28" r="3" fill="#FB7185" />
-        </svg>
-      );
-    case "solitaire_ring":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-ring`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#F8FAFC" />
-              <stop offset="50%" stopColor="#94A3B8" />
-              <stop offset="100%" stopColor="#475569" />
-            </linearGradient>
-          </defs>
-          <circle cx="32" cy="39" r="16" fill="none" stroke={`url(#${uid}-ring)`} strokeWidth="6" />
-          <polygon points="32,8 43,17 32,28 21,17" fill="#38BDF8" />
-          <polygon points="32,8 43,17 32,19" fill="#BAE6FD" />
-          <polygon points="32,28 43,17 32,19" fill="#0284C7" />
-          <path d="M50 12 L52 17 L57 19 L52 21 L50 26 L48 21 L43 19 L48 17 Z" fill="#FDE047" />
-        </svg>
-      );
-    case "royal_scepter":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <line x1="16" y1="52" x2="42" y2="24" stroke="#B45309" strokeWidth="6" strokeLinecap="round" />
-          <line x1="16" y1="52" x2="42" y2="24" stroke="#FDE047" strokeWidth="2.5" strokeLinecap="round" />
-          <circle cx="46" cy="18" r="10" fill="#F59E0B" stroke="#FEF08A" strokeWidth="2" />
-          <polygon points="46,11 51,18 46,25 41,18" fill="#E11D48" />
-        </svg>
-      );
-    case "empress_crown":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-crn`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FEF08A" />
-              <stop offset="50%" stopColor="#F59E0B" />
-              <stop offset="100%" stopColor="#B45309" />
-            </linearGradient>
-          </defs>
-          <path d="M10 46 L14 20 L25 32 L32 14 L39 32 L50 20 L54 46 Z" fill={`url(#${uid}-crn)`} />
-          <rect x="10" y="46" width="44" height="7" rx="3" fill="#92400E" />
-          <circle cx="32" cy="13" r="4" fill="#F43F5E" />
-          <circle cx="14" cy="19" r="3" fill="#38BDF8" />
-          <circle cx="50" cy="19" r="3" fill="#38BDF8" />
-          <circle cx="32" cy="36" r="4" fill="#E11D48" />
-        </svg>
-      );
-    case "diamond_chandelier":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <line x1="32" y1="6" x2="32" y2="20" stroke="#F59E0B" strokeWidth="3" />
-          <path d="M14 28 Q32 18 50 28" stroke="#FDE047" strokeWidth="3" fill="none" />
-          <polygon points="32,20 39,30 32,42 25,30" fill="#38BDF8" />
-          <polygon points="16,28 21,36 16,45 11,36" fill="#7DD3FC" />
-          <polygon points="48,28 53,36 48,45 43,36" fill="#7DD3FC" />
-          <circle cx="32" cy="52" r="4" fill="#BAE6FD" />
-        </svg>
-      );
-    case "golden_supercar":
-      return (
-        <svg viewBox="0 0 96 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-car`} x1="0" y1="0" x2="1" y2="0.4">
-              <stop offset="0%" stopColor="#FDE047" />
-              <stop offset="50%" stopColor="#F97316" />
-              <stop offset="100%" stopColor="#EA580C" />
-            </linearGradient>
-          </defs>
-          <path d="M8 42 L16 28 L34 22 L58 22 L76 30 L88 35 L88 44 L8 44 Z" fill={`url(#${uid}-car)`} />
-          <polygon points="34,24 55,24 67,31 28,31" fill="#0F172A" />
-          <circle cx="25" cy="45" r="9" fill="#1E293B" />
-          <circle cx="25" cy="45" r="4.5" fill="#FDE047" />
-          <circle cx="71" cy="45" r="9" fill="#1E293B" />
-          <circle cx="71" cy="45" r="4.5" fill="#FDE047" />
-          <ellipse cx="86" cy="36" rx="4" ry="2.2" fill="#FEF9C3" />
-        </svg>
-      );
-    case "luxury_yacht":
-      return (
-        <svg viewBox="0 0 96 64" className={className} aria-hidden="true">
-          <path d="M12 42 L84 42 L74 52 L20 52 Z" fill="#0284C7" />
-          <path d="M22 42 L32 28 L66 28 L76 42 Z" fill="#F8FAFC" />
-          <rect x="38" y="20" width="20" height="8" rx="2" fill="#38BDF8" />
-          <path d="M6 55 Q24 50 42 55 T78 55 T92 55" stroke="#7DD3FC" strokeWidth="2.5" fill="none" />
-        </svg>
-      );
-    case "private_jet":
-      return (
-        <svg viewBox="0 0 96 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-jet`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="60%" stopColor="#E2E8F0" />
-              <stop offset="100%" stopColor="#F59E0B" />
-            </linearGradient>
-          </defs>
-          <path d="M12 36 L68 24 C78 22 86 26 86 30 C86 34 77 38 66 40 L16 44 Z" fill={`url(#${uid}-jet)`} />
-          <polygon points="36,30 56,12 61,13 48,30" fill="#F59E0B" />
-          <polygon points="36,39 58,54 63,52 49,38" fill="#D97706" />
-          <polygon points="14,35 20,18 28,18 22,35" fill="#0F766E" />
-          <ellipse cx="72" cy="29" rx="7" ry="2.5" fill="#0F172A" />
-        </svg>
-      );
-    case "royal_throne":
-      return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-          <rect x="18" y="12" width="28" height="32" rx="6" fill="#E11D48" stroke="#F59E0B" strokeWidth="3" />
-          <rect x="14" y="34" width="36" height="12" rx="3" fill="#F59E0B" />
-          <rect x="16" y="46" width="6" height="10" fill="#B45309" />
-          <rect x="42" y="46" width="6" height="10" fill="#B45309" />
-          <polygon points="24,12 28,4 32,9 36,4 40,12" fill="#FDE047" />
-        </svg>
-      );
-    case "imperial_phoenix":
-      return (
-        <svg viewBox="0 0 96 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-phx`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#FEF08A" />
-              <stop offset="50%" stopColor="#F97316" />
-              <stop offset="100%" stopColor="#DC2626" />
-            </linearGradient>
-          </defs>
-          <path d="M48 34 C34 20 12 10 6 22 C16 28 24 34 36 42 Z" fill={`url(#${uid}-phx)`} />
-          <path d="M48 34 C62 20 84 10 90 22 C80 28 72 34 60 42 Z" fill={`url(#${uid}-phx)`} />
-          <path d="M48 16 C53 24 53 38 48 56 C43 38 43 24 48 16 Z" fill="#FDE047" />
-          <circle cx="48" cy="18" r="5" fill="#FEF08A" />
-        </svg>
-      );
-    case "cosmic_dragon":
-      return (
-        <svg viewBox="0 0 96 64" className={className} aria-hidden="true">
-          <path d="M12 46 C22 18 46 12 68 24 C78 30 84 22 86 16 C78 34 66 44 46 42 C34 40 24 50 12 46 Z" fill="#9333EA" />
-          <path d="M22 36 C32 22 50 18 68 28" stroke="#FDE047" strokeWidth="3" fill="none" />
-          <circle cx="72" cy="22" r="4" fill="#FDE047" />
-          <polygon points="75,25 90,22 82,31" fill="#F97316" />
-        </svg>
-      );
-    case "galaxy_castle":
-      return (
-        <svg viewBox="0 0 80 64" className={className} aria-hidden="true">
-          <defs>
-            <linearGradient id={`${uid}-cas`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#DDD6FE" />
-              <stop offset="100%" stopColor="#6D28D9" />
-            </linearGradient>
-          </defs>
-          <rect x="20" y="30" width="40" height="26" rx="2" fill={`url(#${uid}-cas)`} />
-          <rect x="13" y="24" width="11" height="32" fill="#7C3AED" />
-          <rect x="56" y="24" width="11" height="32" fill="#7C3AED" />
-          <rect x="33" y="16" width="14" height="40" fill="#8B5CF6" />
-          <polygon points="18.5,12 11,24 26,24" fill="#F59E0B" />
-          <polygon points="61.5,12 54,24 69,24" fill="#F59E0B" />
-          <polygon points="40,4 30,17 50,17" fill="#FDE047" />
-          <path d="M35 56 V44 A5 5 0 0 1 45 44 V56 Z" fill="#1E1B4B" />
-        </svg>
-      );
-    case "sovereign_universe":
-      return (
-        <svg viewBox="0 0 80 64" className={className} aria-hidden="true">
-          <ellipse cx="40" cy="34" rx="32" ry="11" transform="rotate(-14 40 34)" fill="none" stroke="#FDE047" strokeWidth="3.5" />
-          <circle cx="40" cy="32" r="15" fill="#F59E0B" />
-          <circle cx="40" cy="32" r="10" fill="#7C3AED" />
-          <path d="M31 28 L35 20 L40 25 L45 20 L49 28 Z" fill="#FEF08A" />
+          <rect x="20" y="30" width="44" height="26" rx="3" fill={`url(#${uid}-pal)`} />
+          <rect x="12" y="22" width="12" height="34" rx="2" fill="#F59E0B" />
+          <rect x="60" y="22" width="12" height="34" rx="2" fill="#F59E0B" />
+          <path d="M30 30 Q42 8 54 30 Z" fill="#FDE047" />
+          <path d="M34 56 V42 A8 8 0 0 1 50 42 V56 Z" fill="#7F1D1D" />
+          <path d="M42 12 C39 8 35 10 36 14 C37 17 42 20 42 20 C42 20 47 17 48 14 C49 10 45 8 42 12 Z" fill="#E11D48" />
         </svg>
       );
   }
@@ -323,9 +285,9 @@ export function GiftEmblemArtwork({
 
 const GIFT_CATEGORY_TABS: { id: "all" | PartyGiftCategory; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "classic", label: "Classic" },
-  { id: "romance", label: "Romance" },
-  { id: "luxury", label: "Luxury" },
+  { id: "affection", label: "Kiss & Hug" },
+  { id: "romantic", label: "Romantic" },
+  { id: "mood", label: "Mood" },
   { id: "royal", label: "Royal" },
 ];
 
@@ -464,7 +426,6 @@ export function PartyGiftDrawerModal({
         onProfileUpdated?.(res.profile);
       }
       onGiftSentLocal?.(res.giftEvent);
-      // Keep drawer compact & ready for combo taps unless user closes it
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Could not send gift.");
     } finally {
@@ -486,9 +447,9 @@ export function PartyGiftDrawerModal({
         exit={{ y: 52, opacity: 0 }}
         transition={{ duration: 0.2 }}
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[50dvh] max-h-[450px] min-h-[320px] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border-t border-x border-stone-200 bg-white text-stone-900 shadow-[0_-16px_45px_rgba(0,0,0,0.38)]"
+        className="flex h-[52dvh] max-h-[470px] min-h-[340px] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border-t border-x border-stone-200 bg-white text-stone-900 shadow-[0_-16px_45px_rgba(0,0,0,0.38)]"
       >
-        {/* Compact Sticky Top Bar + Recipient Strip */}
+        {/* Top Bar + Recipients + Categories */}
         <div className="shrink-0 border-b border-stone-100 bg-white px-3 pt-2.5 pb-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
@@ -497,16 +458,16 @@ export function PartyGiftDrawerModal({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-xs font-extrabold text-stone-950">Send Gift</h3>
+                  <h3 className="text-xs font-extrabold text-stone-950">Couple &amp; Mood Gifts</h3>
                   <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-extrabold text-[#E11D48]">
-                    75% Host Share
+                    10–15s FX
                   </span>
                 </div>
                 <p className="truncate text-[10px] text-stone-500">
                   {canUseGifting
                     ? isAdminTrial
-                      ? "Admin Trial · Wealth XP +1/Coin"
-                      : "Wealth XP +1/Coin · Sticky Screen FX"
+                      ? "Combo plays once with ×N badge · 75% Host"
+                      : "Realistic couple FX · Combo plays once"
                     : "Coming Soon · Admin Trial Only"}
                 </p>
               </div>
@@ -536,7 +497,6 @@ export function PartyGiftDrawerModal({
             </div>
           </div>
 
-          {/* Recipient Selector (includes Host & Self) */}
           <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
               type="button"
@@ -577,14 +537,13 @@ export function PartyGiftDrawerModal({
             })}
           </div>
 
-          {/* Category Tabs */}
           <div className="mt-1.5 flex items-center gap-1 overflow-x-auto">
             {GIFT_CATEGORY_TABS.map((tabItem) => (
               <button
                 key={tabItem.id}
                 type="button"
                 onClick={() => setCategoryFilter(tabItem.id)}
-                className={`h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-extrabold transition-colors ${
+                className={`h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-extrabold whitespace-nowrap transition-colors ${
                   categoryFilter === tabItem.id
                     ? "bg-stone-950 text-white"
                     : "bg-stone-100 text-stone-600 hover:bg-stone-200"
@@ -596,7 +555,7 @@ export function PartyGiftDrawerModal({
           </div>
         </div>
 
-        {/* Scrollable Compact Mini-Tile Gift Grid */}
+        {/* Scrollable Gift Grid */}
         <div className="min-h-0 flex-1 overflow-y-auto bg-[#FAFAFA] p-2.5">
           {!canUseGifting && (
             <div className="mb-2 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900">
@@ -629,6 +588,9 @@ export function PartyGiftDrawerModal({
                     <Coins className="h-2.5 w-2.5 text-amber-500" />
                     <span>{gift.coins.toLocaleString("en-IN")}</span>
                   </p>
+                  <p className="text-[8px] font-bold text-stone-400">
+                    {Math.round(gift.durationMs / 1000)}s FX
+                  </p>
                 </button>
               );
             })}
@@ -659,7 +621,7 @@ export function PartyGiftDrawerModal({
               type="button"
               disabled={!canUseGifting || !canAfford || sending}
               onClick={() => void handleSend()}
-              className={`flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition-colors sm:max-w-[230px] ${
+              className={`flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition-colors sm:max-w-[235px] ${
                 !canUseGifting
                   ? "cursor-not-allowed bg-stone-200 text-stone-500"
                   : !canAfford
@@ -685,7 +647,7 @@ export function PartyGiftDrawerModal({
   );
 }
 
-/* ==================== STICKY ON-SCREEN LIVE GIFT BANNER ==================== */
+/* ==================== COMPACT LOWER-STAGE GIFT TICKER (NEVER COVERS HOST DP) ==================== */
 
 export function PartyStickyGiftBanner({
   events,
@@ -700,11 +662,12 @@ export function PartyStickyGiftBanner({
 
   useEffect(() => {
     if (!latest || !onClearRef.current) return;
+    // Clean short auto-dismiss so it never lingers stuck on screen
     const t = window.setTimeout(() => {
       onClearRef.current?.(latest.eventId);
-    }, 20_000);
+    }, 6_000);
     return () => window.clearTimeout(t);
-  }, [latest?.eventId]);
+  }, [latest?.eventId, latest?.quantity]);
 
   if (!latest) return null;
 
@@ -712,17 +675,17 @@ export function PartyStickyGiftBanner({
     <AnimatePresence mode="popLayout">
       <motion.div
         key={latest.eventId}
-        initial={{ opacity: 0, x: -24, scale: 0.94 }}
+        initial={{ opacity: 0, x: -20, scale: 0.94 }}
         animate={{ opacity: 1, x: 0, scale: 1 }}
-        exit={{ opacity: 0, x: 24, scale: 0.94 }}
-        className="pointer-events-none mx-auto mb-1 flex w-fit max-w-[94vw] items-center gap-2 rounded-2xl border border-[#FDE047]/55 bg-gradient-to-r from-[#2D0A18]/92 via-[#6D132B]/90 to-[#1F0A14]/92 px-2.5 py-1.5 text-white shadow-lg backdrop-blur-md"
+        exit={{ opacity: 0, x: 20, scale: 0.94 }}
+        className="pointer-events-none flex w-fit max-w-[92vw] items-center gap-2 rounded-2xl border border-[#FDE047]/50 bg-gradient-to-r from-[#260915]/92 via-[#5A1127]/90 to-[#1A0810]/92 px-2.5 py-1.5 text-white shadow-lg backdrop-blur-md"
       >
         <PartyAvatar dp={latest.senderDp} name={latest.senderName} level={latest.senderLevel} size="xs" />
         <div className="min-w-0 leading-tight">
           <div className="flex items-center gap-1 text-[10px] font-extrabold">
-            <span className="max-w-[78px] truncate text-[#FDE047]">{latest.senderName}</span>
+            <span className="max-w-[74px] truncate text-[#FDE047]">{latest.senderName}</span>
             <ArrowRight className="h-2.5 w-2.5 shrink-0 text-amber-200" />
-            <span className="max-w-[78px] truncate text-rose-200">{latest.recipientName}</span>
+            <span className="max-w-[74px] truncate text-rose-200">{latest.recipientName}</span>
           </div>
           <p className="font-mono-tabular flex items-center gap-1 text-[9px] font-bold text-amber-100/90">
             <span className="truncate">{latest.giftName}</span>
@@ -734,40 +697,75 @@ export function PartyStickyGiftBanner({
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-black/30">
           <GiftEmblemArtwork effectId={latest.effectId} className="h-6 w-6" />
         </div>
-        <span className="font-mono-tabular rounded-xl bg-[#E11D48] px-2 py-0.5 text-xs font-black text-white shadow-xs">
+        <motion.span
+          key={`qty-${latest.quantity}`}
+          initial={{ scale: 1.35 }}
+          animate={{ scale: 1 }}
+          className="font-mono-tabular rounded-xl bg-[#E11D48] px-2 py-0.5 text-xs font-black text-white shadow-xs"
+        >
           ×{latest.quantity}
-        </span>
+        </motion.span>
       </motion.div>
     </AnimatePresence>
   );
 }
 
-/* ==================== 5-TIER VALUE-SCALED CINEMATIC GIFT OVERLAY ==================== */
+/* ==================== 10–15s REALISTIC COUPLE & EMOTION CINEMA OVERLAY ==================== */
 
 function resolveGiftEffectTier(totalCoins: number): 1 | 2 | 3 | 4 | 5 {
   const c = Math.max(0, Number(totalCoins || 0));
-  if (c >= 20000) return 5; // Mythic Sovereign Premiere
-  if (c >= 5000) return 4; // Royal Cinema Flyby / Drive
-  if (c >= 500) return 3; // Luxury Spotlight Gala
-  if (c >= 100) return 2; // Spark Celebration Shower
-  return 1; // Starter Soft Pop
+  if (c >= 19999) return 5;
+  if (c >= 4999) return 4;
+  if (c >= 599) return 3;
+  if (c >= 149) return 2;
+  return 1;
 }
 
-const PARTICLE_SEEDS = Array.from({ length: 34 }, (_, idx) => ({
+type EmotionScene = "angry" | "sad" | "kiss" | "hug" | "romantic" | "royal";
+
+function resolveEmotionScene(effectId: PartyGiftEffectId): EmotionScene {
+  switch (effectId) {
+    case "angry_storm":
+    case "jealous_fire":
+      return "angry";
+    case "sad_rain":
+    case "broken_heart":
+    case "tears_pillow":
+    case "pout_sorry":
+      return "sad";
+    case "flying_lips":
+    case "sweet_kiss":
+    case "forehead_kiss":
+      return "kiss";
+    case "warm_hug":
+    case "couple_blush":
+    case "heartbeat_pair":
+      return "hug";
+    case "honeymoon_yacht":
+    case "proposal_fireworks":
+    case "royal_wedding_palace":
+      return "royal";
+    default:
+      return "romantic";
+  }
+}
+
+const PARTICLE_SEEDS = Array.from({ length: 36 }, (_, idx) => ({
   id: idx,
-  leftPct: ((idx * 37 + 11) % 92) + 4,
-  delay: (idx % 7) * 0.12,
-  driftX: ((idx % 5) - 2) * 38,
-  scale: 0.65 + (idx % 5) * 0.2,
-  rotate: ((idx % 7) - 3) * 50,
+  leftPct: ((idx * 37 + 9) % 92) + 4,
+  delay: (idx % 9) * 0.45,
+  driftX: ((idx % 5) - 2) * 34,
+  scale: 0.72 + (idx % 4) * 0.22,
+  rotate: ((idx % 7) - 3) * 38,
+  speed: 2.8 + (idx % 5) * 0.55,
 }));
 
 const FIREWORK_ORIGINS = [
-  { left: "22%", top: "24%", delay: 0.15, color: "#FDE047" },
-  { left: "78%", top: "20%", delay: 0.45, color: "#FB7185" },
-  { left: "50%", top: "18%", delay: 0.85, color: "#38BDF8" },
-  { left: "30%", top: "48%", delay: 1.25, color: "#C084FC" },
-  { left: "72%", top: "45%", delay: 1.6, color: "#F59E0B" },
+  { left: "20%", top: "24%", delay: 0.4, color: "#FDE047" },
+  { left: "80%", top: "20%", delay: 1.1, color: "#FB7185" },
+  { left: "50%", top: "17%", delay: 1.9, color: "#38BDF8" },
+  { left: "26%", top: "48%", delay: 2.6, color: "#C084FC" },
+  { left: "74%", top: "46%", delay: 3.3, color: "#F59E0B" },
 ];
 
 export function PartyFullScreenGiftOverlay({
@@ -783,32 +781,58 @@ export function PartyFullScreenGiftOverlay({
   const onConsumeHeadRef = useRef(onConsumeHead);
   onConsumeHeadRef.current = onConsumeHead;
 
+  // Effect runs ONLY when activeEvent.eventId changes -> Combo updates (quantity++) NEVER restart the animation!
   useEffect(() => {
     if (!activeEvent) return;
-    playGiftTierSound(activeEvent.totalCoins, muted);
+    playGiftTierSound(activeEvent.totalCoins, muted, activeEvent.effectId);
     const tier = resolveGiftEffectTier(activeEvent.totalCoins);
-    const defaultMs = tier === 5 ? 6500 : tier === 4 ? 5200 : tier === 3 ? 3900 : tier === 2 ? 2900 : 2100;
-    const duration = Math.max(1900, Math.min(7200, activeEvent.durationMs || defaultMs));
+    const defaultMs =
+      tier === 5 ? 14800 : tier === 4 ? 13600 : tier === 3 ? 12500 : tier === 2 ? 11200 : 10000;
+    const duration = Math.max(10000, Math.min(15500, activeEvent.durationMs || defaultMs));
     const timer = window.setTimeout(() => {
       onConsumeHeadRef.current(activeEvent.eventId);
     }, duration);
     return () => window.clearTimeout(timer);
-  }, [activeEvent?.eventId, activeEvent?.durationMs, activeEvent?.totalCoins, muted]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEvent?.eventId]);
 
   const effectTier = activeEvent ? resolveGiftEffectTier(activeEvent.totalCoins) : 1;
-  const particleCount = effectTier === 5 ? 34 : effectTier === 4 ? 26 : effectTier === 3 ? 18 : effectTier === 2 ? 12 : 6;
+  const scene = activeEvent ? resolveEmotionScene(activeEvent.effectId) : "romantic";
+  const particleCount = effectTier === 5 ? 36 : effectTier === 4 ? 30 : effectTier === 3 ? 24 : effectTier === 2 ? 18 : 14;
   const visibleParticles = PARTICLE_SEEDS.slice(0, particleCount);
+  const durationSec = activeEvent ? Math.max(10, Math.min(15, (activeEvent.durationMs || 11000) / 1000)) : 11;
 
-  const isRisingEffect =
-    effectTier >= 5 ||
-    activeEvent?.effectId === "imperial_phoenix" ||
-    activeEvent?.effectId === "galaxy_castle" ||
-    activeEvent?.effectId === "cosmic_dragon" ||
-    activeEvent?.effectId === "sovereign_universe" ||
-    activeEvent?.effectId === "firework_burst";
+  const moodTag =
+    scene === "angry"
+      ? activeEvent?.effectId === "jealous_fire"
+        ? "JEALOUS FLAME STORM"
+        : "ANGRY THUNDER RAGE"
+      : scene === "sad"
+        ? activeEvent?.effectId === "broken_heart"
+          ? "BROKEN HEART RAIN"
+          : activeEvent?.effectId === "pout_sorry"
+            ? "SORRY POUT MOMENT"
+            : "EMOTIONAL TEAR RAIN"
+        : scene === "kiss"
+          ? "COUPLE KISS PREMIERE"
+          : scene === "hug"
+            ? "WARM COUPLE EMBRACE"
+            : scene === "royal"
+              ? "ROYAL COUPLE PREMIERE"
+              : "ROMANTIC COUPLE FX";
 
-  const isVehicleHorizontal =
-    activeEvent?.effectId === "golden_supercar" || activeEvent?.effectId === "luxury_yacht";
+  const backdropStyle =
+    scene === "angry"
+      ? "radial-gradient(circle at 50% 42%, rgba(239,68,68,0.52) 0%, rgba(69,10,10,0.82) 55%, rgba(10,6,8,0.92) 100%)"
+      : scene === "sad"
+        ? "radial-gradient(circle at 50% 35%, rgba(56,189,248,0.34) 0%, rgba(15,23,42,0.82) 60%, rgba(7,12,24,0.93) 100%)"
+        : scene === "kiss"
+          ? "radial-gradient(circle at 50% 44%, rgba(244,63,94,0.55) 0%, rgba(88,12,38,0.78) 58%, rgba(18,4,12,0.9) 100%)"
+          : scene === "hug"
+            ? "radial-gradient(circle at 50% 45%, rgba(236,72,153,0.48) 0%, rgba(80,14,48,0.74) 60%, rgba(16,6,18,0.88) 100%)"
+            : scene === "royal"
+              ? `radial-gradient(circle at 50% 42%, ${activeEvent?.accentHex || "#F59E0B"}70 0%, rgba(36,10,48,0.84) 54%, rgba(7,5,14,0.95) 100%)`
+              : `radial-gradient(circle at 50% 45%, ${activeEvent?.accentHex || "#E11D48"}48 0%, rgba(34,10,24,0.72) 62%, rgba(10,5,12,0.86) 100%)`;
 
   return (
     <AnimatePresence mode="wait">
@@ -818,128 +842,170 @@ export function PartyFullScreenGiftOverlay({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: 0.45 }}
           className="pointer-events-none fixed inset-0 z-[220] overflow-hidden"
         >
-          {/* Tier-Scaled Atmospheric Lighting Wash */}
-          {effectTier >= 2 && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{
-                opacity:
-                  effectTier === 5
-                    ? [0, 0.96, 0.9, 0]
-                    : effectTier === 4
-                      ? [0, 0.88, 0.8, 0]
-                      : effectTier === 3
-                        ? [0, 0.65, 0.55, 0]
-                        : [0, 0.35, 0.25, 0],
-              }}
-              transition={{
-                duration: (activeEvent.durationMs || 3800) / 1000,
-                times: [0, 0.14, 0.82, 1],
-              }}
-              className="absolute inset-0"
-              style={{
-                background:
-                  effectTier === 5
-                    ? `radial-gradient(circle at 50% 42%, ${activeEvent.accentHex}75 0%, rgba(30, 10, 48, 0.82) 52%, rgba(7, 5, 14, 0.94) 100%)`
-                    : effectTier === 4
-                      ? `radial-gradient(circle at 50% 48%, ${activeEvent.accentHex}60 0%, rgba(16, 10, 24, 0.74) 60%, rgba(8, 6, 14, 0.88) 100%)`
-                      : effectTier === 3
-                        ? `radial-gradient(circle at 50% 45%, ${activeEvent.accentHex}45 0%, rgba(15, 10, 26, 0.42) 68%, transparent 100%)`
-                        : `radial-gradient(circle at 50% 50%, ${activeEvent.accentHex}2A 0%, transparent 62%)`,
-              }}
-            />
+          {/* Full-screen Emotion Atmospheric Wash */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0, 0.94, 0.9, 0.85, 0] }}
+            transition={{ duration: durationSec, times: [0, 0.08, 0.5, 0.9, 1] }}
+            className="absolute inset-0"
+            style={{ background: backdropStyle }}
+          />
+
+          {/* ANGRY SCENE: Lightning flashes & jagged bolt */}
+          {scene === "angry" && (
+            <>
+              <motion.div
+                animate={{ opacity: [0, 0, 0.65, 0, 0.8, 0, 0, 0.5, 0] }}
+                transition={{ duration: 3.4, repeat: Infinity, ease: "easeOut" }}
+                className="absolute inset-0 bg-red-100/40 mix-blend-screen"
+              />
+              <svg
+                viewBox="0 0 100 100"
+                className="pointer-events-none absolute top-0 left-1/4 h-[68vh] w-36 opacity-80"
+                aria-hidden="true"
+              >
+                <motion.path
+                  d="M55 0 L38 30 L52 34 L30 74 L46 76 L26 100"
+                  stroke="#FEF08A"
+                  strokeWidth="3.2"
+                  fill="none"
+                  strokeLinecap="round"
+                  animate={{ opacity: [0, 1, 0, 0, 0.9, 0] }}
+                  transition={{ duration: 2.6, repeat: Infinity, repeatDelay: 0.8 }}
+                />
+              </svg>
+              <svg
+                viewBox="0 0 100 100"
+                className="pointer-events-none absolute top-0 right-1/5 h-[62vh] w-32 opacity-75"
+                aria-hidden="true"
+              >
+                <motion.path
+                  d="M45 0 L62 28 L47 34 L68 72 L52 75 L72 100"
+                  stroke="#FCA5A5"
+                  strokeWidth="2.8"
+                  fill="none"
+                  strokeLinecap="round"
+                  animate={{ opacity: [0, 0, 0.95, 0, 0.75, 0] }}
+                  transition={{ duration: 3.1, repeat: Infinity, repeatDelay: 0.6 }}
+                />
+              </svg>
+            </>
           )}
 
-          {/* Tier 3-5 Rotating Volumetric Light Rays */}
-          {effectTier >= 3 && (
+          {/* SAD SCENE: Slanted falling rain streaks */}
+          {scene === "sad" &&
+            PARTICLE_SEEDS.slice(0, 26).map((p) => (
+              <motion.div
+                key={`rain-${p.id}`}
+                initial={{ y: "-12vh", x: `${p.leftPct}vw`, opacity: 0 }}
+                animate={{ y: "108vh", x: `${p.leftPct - 8}vw`, opacity: [0, 0.7, 0.65, 0] }}
+                transition={{
+                  duration: 1.15 + (p.id % 4) * 0.22,
+                  delay: (p.id % 10) * 0.14,
+                  repeat: Infinity,
+                  ease: "linear",
+                }}
+                className="absolute top-0 left-0 h-14 w-[2px] rounded-full bg-gradient-to-b from-transparent via-sky-200/80 to-sky-400"
+                style={{ transform: "rotate(12deg)" }}
+              />
+            ))}
+
+          {/* ROYAL / ROMANTIC HIGH-TIER: Rotating volumetric rays */}
+          {(scene === "royal" || effectTier >= 3) && scene !== "sad" && (
             <motion.div
               initial={{ rotate: 0, opacity: 0 }}
-              animate={{ rotate: effectTier === 5 ? 180 : 90, opacity: [0, effectTier === 5 ? 0.55 : 0.32, 0] }}
-              transition={{ duration: (activeEvent.durationMs || 4200) / 1000, ease: "linear" }}
-              className="absolute left-1/2 top-1/2 h-[140vmax] w-[140vmax] -translate-x-1/2 -translate-y-1/2"
+              animate={{ rotate: 180, opacity: [0, scene === "royal" ? 0.55 : 0.3, 0] }}
+              transition={{ duration: durationSec, ease: "linear" }}
+              className="absolute left-1/2 top-1/2 h-[150vmax] w-[150vmax] -translate-x-1/2 -translate-y-1/2"
               style={{
-                background: `conic-gradient(from 0deg, transparent 0deg 22deg, ${activeEvent.accentHex}38 30deg, transparent 42deg 82deg, #FDE04730 92deg, transparent 106deg 160deg, ${activeEvent.accentHex}30 172deg, transparent 190deg 260deg, #FDE04735 272deg, transparent 288deg 360deg)`,
+                background: `conic-gradient(from 0deg, transparent 0deg 22deg, ${activeEvent.accentHex}38 30deg, transparent 42deg 82deg, #FDE04735 92deg, transparent 106deg 160deg, ${activeEvent.accentHex}30 172deg, transparent 190deg 260deg, #FDE04730 272deg, transparent 288deg 360deg)`,
               }}
             />
           )}
 
-          {/* Tier 3-5 Expanding Shockwave Rings */}
-          {effectTier >= 3 &&
-            Array.from({ length: effectTier === 5 ? 3 : effectTier === 4 ? 2 : 1 }).map((_, idx) => (
+          {/* Expanding Couple Pulse Rings */}
+          {scene !== "sad" &&
+            Array.from({ length: effectTier >= 4 ? 3 : 2 }).map((_, idx) => (
               <motion.div
                 key={`ring-${idx}`}
-                initial={{ scale: 0.25, opacity: 0.85 }}
-                animate={{ scale: [0.25, effectTier === 5 ? 2.6 : 2.0], opacity: [0.85, 0] }}
+                initial={{ scale: 0.25, opacity: 0.8 }}
+                animate={{ scale: [0.25, effectTier >= 4 ? 2.5 : 1.9], opacity: [0.8, 0] }}
                 transition={{
-                  duration: effectTier === 5 ? 1.8 : 1.45,
-                  delay: idx * 0.42,
+                  duration: 2.2,
+                  delay: idx * 0.75,
                   repeat: Infinity,
                   ease: "easeOut",
                 }}
                 className="absolute left-1/2 top-1/2 h-52 w-52 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-                style={{
-                  borderColor: idx % 2 === 0 ? "#FDE047CC" : `${activeEvent.accentHex}CC`,
-                }}
+                style={{ borderColor: idx % 2 === 0 ? "#FDE047B0" : `${activeEvent.accentHex}C0` }}
               />
             ))}
 
-          {/* Tier 5 Mythic Multi-Burst Fireworks */}
-          {effectTier === 5 &&
+          {/* Royal Couple Fireworks */}
+          {(scene === "royal" || effectTier === 5) &&
             FIREWORK_ORIGINS.map((fw, idx) => (
               <motion.div
                 key={`fw-${idx}`}
                 initial={{ scale: 0, opacity: 0 }}
-                animate={{ scale: [0, 2.2, 2.6], opacity: [0, 1, 0] }}
+                animate={{ scale: [0, 2.3, 2.7], opacity: [0, 1, 0] }}
                 transition={{
-                  duration: 1.4,
+                  duration: 1.9,
                   delay: fw.delay,
-                  repeat: 2,
-                  repeatDelay: 0.7,
+                  repeat: Infinity,
+                  repeatDelay: 1.6,
                   ease: "easeOut",
                 }}
                 className="absolute h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full"
                 style={{
                   left: fw.left,
                   top: fw.top,
-                  boxShadow: `0 0 0 3px ${fw.color}88, 0 0 36px ${fw.color}CC, inset 0 0 24px ${fw.color}66`,
+                  boxShadow: `0 0 0 3px ${fw.color}88, 0 0 40px ${fw.color}CC, inset 0 0 24px ${fw.color}66`,
                 }}
               />
             ))}
 
-          {/* Value-Scaled Particle Field */}
+          {/* Continuous Looping Emotion Particles (10-15s full span) */}
           {visibleParticles.map((p) => (
             <motion.div
               key={p.id}
               initial={{
-                y: isRisingEffect ? "104vh" : effectTier === 1 ? "42vh" : "-8vh",
-                x: effectTier === 1 ? "50vw" : `${p.leftPct}vw`,
+                y: scene === "sad" || scene === "romantic" ? "-10vh" : "104vh",
+                x: `${p.leftPct}vw`,
                 opacity: 0,
                 rotate: 0,
-                scale: p.scale * (effectTier >= 4 ? 1.25 : 0.9),
+                scale: p.scale,
               }}
               animate={{
-                y: isRisingEffect
-                  ? "-14vh"
-                  : effectTier === 1
-                    ? `${30 + (p.id % 3) * 8}vh`
-                    : "105vh",
-                x:
-                  effectTier === 1
-                    ? `${36 + p.id * 6}vw`
-                    : `calc(${p.leftPct}vw + ${p.driftX}px)`,
-                opacity: [0, 1, 1, 0],
+                y: scene === "sad" || scene === "romantic" ? "106vh" : "-12vh",
+                x: `calc(${p.leftPct}vw + ${p.driftX}px)`,
+                opacity: [0, 1, 0.95, 0],
                 rotate: p.rotate,
               }}
               transition={{
-                duration: effectTier === 1 ? 1.5 : 2.3 + (p.id % 4) * 0.42,
-                delay: effectTier === 1 ? p.id * 0.05 : p.delay,
+                duration: p.speed,
+                delay: p.delay,
+                repeat: Infinity,
                 ease: "easeInOut",
               }}
               className="absolute top-0 left-0"
             >
-              {activeEvent.effectId === "rose_petals" || activeEvent.effectId === "heart_pop" ? (
+              {scene === "kiss" ? (
+                <span className="text-2xl drop-shadow-[0_4px_10px_rgba(244,63,94,0.85)]">💋</span>
+              ) : scene === "sad" ? (
+                <span className="text-xl drop-shadow-[0_2px_8px_rgba(56,189,248,0.8)]">💧</span>
+              ) : scene === "angry" ? (
+                <Flame
+                  className="h-5 w-5 drop-shadow-[0_0_8px_rgba(239,68,68,0.9)]"
+                  style={{ color: p.id % 2 === 0 ? "#FDE047" : "#EF4444" }}
+                />
+              ) : scene === "hug" ? (
+                <Heart
+                  className="h-5 w-5 fill-rose-400 text-rose-300 drop-shadow-[0_0_10px_rgba(244,63,94,0.8)]"
+                />
+              ) : scene === "romantic" ? (
                 <div
                   className="h-4 w-3 shadow-sm"
                   style={{
@@ -949,177 +1015,131 @@ export function PartyFullScreenGiftOverlay({
                 />
               ) : (
                 <Sparkles
-                  className={effectTier >= 4 ? "h-5 w-5 drop-shadow-md" : "h-3.5 w-3.5 drop-shadow"}
-                  style={{
-                    color: p.id % 2 === 0 ? "#FDE047" : activeEvent.accentHex,
-                  }}
+                  className="h-5 w-5 drop-shadow-md"
+                  style={{ color: p.id % 2 === 0 ? "#FDE047" : activeEvent.accentHex }}
                 />
               )}
             </motion.div>
           ))}
 
-          {/* Center-Stage Hero Motion Choreography scaled strictly by Coin Value */}
+          {/* Center-Stage Hero Couple Showcase */}
           <div className="absolute inset-0 flex flex-col items-center justify-center px-4">
-            {effectTier === 1 ? (
-              <motion.div
-                initial={{ scale: 0.4, y: 26, opacity: 0 }}
-                animate={{ scale: [0.4, 1.15, 1], y: [26, -8, -14], opacity: [0, 1, 0] }}
-                transition={{ duration: 1.9, times: [0, 0.4, 1], ease: "easeOut" }}
-                className="relative flex flex-col items-center"
-              >
-                <GiftEmblemArtwork effectId={activeEvent.effectId} className="h-24 w-24 drop-shadow-xl" />
-              </motion.div>
-            ) : isVehicleHorizontal ? (
-              <motion.div
-                initial={{ x: "-95vw", scale: 0.72, opacity: 0 }}
-                animate={{
-                  x: ["-95vw", "-4vw", "4vw", "98vw"],
-                  scale: [0.72, 1.48, 1.48, 0.85],
-                  opacity: [0, 1, 1, 0],
-                }}
-                transition={{ duration: 4.5, times: [0, 0.34, 0.72, 1], ease: "easeInOut" }}
-                className="relative flex flex-col items-center"
-              >
-                <div className="h-4 w-80 rounded-full bg-amber-400/45 blur-xl" />
-                <GiftEmblemArtwork effectId={activeEvent.effectId} className="h-48 w-72 drop-shadow-2xl" />
-              </motion.div>
-            ) : activeEvent.effectId === "private_jet" ? (
-              <motion.div
-                initial={{ x: "-92vw", y: "30vh", rotate: -14, scale: 0.65, opacity: 0 }}
-                animate={{
-                  x: ["-92vw", "0vw", "6vw", "96vw"],
-                  y: ["30vh", "-4vh", "-6vh", "-38vh"],
-                  scale: [0.65, 1.55, 1.5, 0.8],
-                  opacity: [0, 1, 1, 0],
-                }}
-                transition={{ duration: 4.9, times: [0, 0.38, 0.7, 1], ease: "easeInOut" }}
-                className="relative flex flex-col items-center"
-              >
-                <GiftEmblemArtwork effectId="private_jet" className="h-48 w-72 drop-shadow-2xl" />
-              </motion.div>
-            ) : effectTier === 5 ? (
-              <motion.div
-                initial={{ y: "38vh", scale: 0.35, opacity: 0 }}
-                animate={{
-                  y: ["38vh", "-4vh", "-2vh", "-8vh"],
-                  scale: [0.35, 1.65, 1.45, 1.52],
-                  opacity: [0, 1, 1, 0],
-                }}
-                transition={{ duration: 5.8, times: [0, 0.32, 0.76, 1], ease: "easeOut" }}
-                className="relative flex flex-col items-center"
-              >
-                <div className="absolute inset-0 rounded-full bg-amber-400/45 blur-3xl" />
-                <GiftEmblemArtwork effectId={activeEvent.effectId} className="relative h-60 w-80 drop-shadow-[0_24px_55px_rgba(0,0,0,0.75)]" />
-              </motion.div>
-            ) : (
-              <motion.div
-                initial={{ scale: 0.38, y: 36, opacity: 0, rotate: effectTier >= 3 ? -10 : 0 }}
-                animate={{
-                  scale:
-                    effectTier === 4
-                      ? [0.38, 1.42, 1.24, 1.3]
-                      : effectTier === 3
-                        ? [0.38, 1.26, 1.12, 1.16]
-                        : [0.42, 1.12, 1.0],
-                  y: [36, -12, 0, -6],
-                  opacity: [0, 1, 1, 0.92],
-                  rotate: effectTier >= 3 ? [-10, 4, 0, 0] : [0, 0, 0, 0],
-                }}
-                transition={{
-                  duration: Math.min(4.2, (activeEvent.durationMs || 3200) / 1000),
-                  ease: "easeOut",
-                }}
-                className="relative flex flex-col items-center"
-              >
-                {effectTier >= 3 && (
-                  <div
-                    className="absolute inset-0 rounded-full blur-3xl"
-                    style={{ backgroundColor: `${activeEvent.accentHex}60` }}
-                  />
-                )}
-                <GiftEmblemArtwork
-                  effectId={activeEvent.effectId}
-                  className={
-                    effectTier === 4
-                      ? "relative h-48 w-52 drop-shadow-[0_20px_44px_rgba(0,0,0,0.68)] sm:h-56 sm:w-60"
-                      : effectTier === 3
-                        ? "relative h-40 w-44 drop-shadow-[0_16px_36px_rgba(0,0,0,0.58)] sm:h-44 sm:w-48"
-                        : "relative h-32 w-32 drop-shadow-2xl"
-                  }
-                />
-              </motion.div>
-            )}
-
-            {/* Sender → Recipient Celebration Banner (Compact on Tier 1-2, Royal Framed on Tier 4-5) */}
             <motion.div
-              initial={{ y: 24, scale: 0.9, opacity: 0 }}
+              animate={
+                scene === "angry"
+                  ? { x: [0, -6, 6, -5, 5, 0], scale: [0.95, 1.08, 1.02] }
+                  : scene === "sad"
+                    ? { y: [0, 8, 0], opacity: [0.95, 0.85, 0.95] }
+                    : { y: [0, -10, 0], scale: [0.98, 1.06, 0.98] }
+              }
+              transition={{
+                duration: scene === "angry" ? 0.65 : 2.6,
+                repeat: Infinity,
+                ease: "easeInOut",
+              }}
+              className="relative flex flex-col items-center"
+            >
+              <div
+                className="absolute inset-0 rounded-full blur-3xl"
+                style={{ backgroundColor: `${activeEvent.accentHex}70` }}
+              />
+              <GiftEmblemArtwork
+                effectId={activeEvent.effectId}
+                className={
+                  effectTier === 5
+                    ? "relative h-52 w-64 drop-shadow-[0_24px_55px_rgba(0,0,0,0.75)] sm:h-60 sm:w-72"
+                    : effectTier >= 3
+                      ? "relative h-44 w-52 drop-shadow-[0_20px_46px_rgba(0,0,0,0.68)]"
+                      : "relative h-36 w-40 drop-shadow-[0_16px_38px_rgba(0,0,0,0.6)]"
+                }
+              />
+            </motion.div>
+
+            {/* Couple Portrait Medallion (Sender + Recipient together!) */}
+            <motion.div
+              initial={{ y: 20, scale: 0.9, opacity: 0 }}
               animate={{ y: 0, scale: 1, opacity: 1 }}
-              exit={{ y: -14, opacity: 0 }}
-              transition={{ delay: 0.12, duration: 0.32 }}
-              className={`mt-4 flex max-w-[92vw] items-center gap-2.5 rounded-3xl px-3.5 py-2 text-white shadow-2xl backdrop-blur-md ${
-                effectTier === 5
+              className={`mt-4 flex max-w-[94vw] items-center gap-3 rounded-3xl px-4 py-2.5 text-white shadow-2xl backdrop-blur-md ${
+                effectTier >= 4
                   ? "border-2 border-amber-300/80 bg-gradient-to-r from-[#28093B]/92 via-[#5E1148]/92 to-[#28093B]/92"
-                  : effectTier === 4
-                    ? "border border-amber-300/60 bg-stone-950/88"
-                    : "border border-white/20 bg-stone-950/76"
+                  : scene === "angry"
+                    ? "border border-red-400/70 bg-red-950/88"
+                    : scene === "sad"
+                      ? "border border-sky-300/50 bg-slate-950/85"
+                      : "border border-rose-300/50 bg-stone-950/82"
               }`}
             >
-              <PartyAvatar
-                dp={activeEvent.senderDp}
-                name={activeEvent.senderName}
-                level={activeEvent.senderLevel}
-                size={effectTier >= 4 ? "sm" : "xs"}
-              />
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
-                  <span className="max-w-[110px] truncate text-amber-300">
-                    {activeEvent.senderName}
-                  </span>
-                  <span className="text-white/70">sent</span>
-                  <span className="text-white">{activeEvent.giftName}</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-amber-300" />
-                  <span className="max-w-[120px] truncate text-rose-300">
-                    {activeEvent.recipientName}
-                  </span>
+              <div className="flex shrink-0 items-center">
+                <div className="rounded-full ring-2 ring-amber-300">
+                  <PartyAvatar dp={activeEvent.senderDp} name={activeEvent.senderName} size="sm" />
                 </div>
-                <p className="font-mono-tabular mt-0.5 text-[10px] font-bold text-amber-200/90">
-                  +{activeEvent.diamondsCredited.toLocaleString("en-IN")}{" "}
+                <motion.span
+                  animate={{ scale: [1, 1.28, 1] }}
+                  transition={{ duration: 1.1, repeat: Infinity }}
+                  className="-mx-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-stone-950 text-xs shadow-lg"
+                >
+                  {scene === "angry"
+                    ? "⚡"
+                    : scene === "sad"
+                      ? "💔"
+                      : scene === "kiss"
+                        ? "💋"
+                        : scene === "hug"
+                          ? "🤗"
+                          : "💞"}
+                </motion.span>
+                <div className="rounded-full ring-2 ring-rose-300">
+                  <PartyAvatar dp={activeEvent.recipientDp} name={activeEvent.recipientName} size="sm" />
+                </div>
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1 text-xs font-extrabold">
+                  <span className="max-w-[96px] truncate text-amber-300">{activeEvent.senderName}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0 text-white/60" />
+                  <span className="max-w-[96px] truncate text-rose-300">{activeEvent.recipientName}</span>
+                </div>
+                <p className="font-mono-tabular mt-0.5 text-[10px] font-bold text-amber-100/90">
+                  {activeEvent.giftName} · +{activeEvent.diamondsCredited.toLocaleString("en-IN")}{" "}
                   {PARTY_WALLET_CONFIG.diamondShortName}
                 </p>
               </div>
-              {effectTier >= 3 && (
-                <PartyAvatar
-                  dp={activeEvent.recipientDp}
-                  name={activeEvent.recipientName}
-                  size="xs"
-                />
-              )}
+
+              {/* Dynamic Combo Counter Badge (updates live WITHOUT restarting animation) */}
               <motion.div
-                initial={{ scale: 0.5 }}
-                animate={{ scale: [0.5, 1.25, 1] }}
-                transition={{ duration: 0.42 }}
-                className={`font-mono-tabular ml-0.5 rounded-2xl px-2.5 py-1 text-sm font-black text-white shadow-lg ${
-                  effectTier === 5 ? "bg-amber-500 text-stone-950" : "bg-[#E11D48]"
+                key={`combo-${activeEvent.quantity}`}
+                initial={{ scale: 0.65 }}
+                animate={{ scale: [0.65, 1.32, 1] }}
+                transition={{ duration: 0.35 }}
+                className={`font-mono-tabular rounded-2xl px-3 py-1 text-sm font-black shadow-lg ${
+                  effectTier === 5 ? "bg-amber-400 text-stone-950" : "bg-[#E11D48] text-white"
                 }`}
               >
                 ×{activeEvent.quantity}
               </motion.div>
             </motion.div>
 
-            {effectTier >= 4 && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                className={`mt-2 inline-flex items-center gap-1.5 rounded-xl px-3 py-1 text-[11px] font-extrabold backdrop-blur-xs ${
-                  effectTier === 5
-                    ? "border border-amber-300/60 bg-amber-400/25 text-amber-100"
-                    : "bg-amber-400/20 text-amber-200"
-                }`}
-              >
+            {/* Scene & Duration Ribbon */}
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black tracking-wider uppercase backdrop-blur-xs ${
+                scene === "angry"
+                  ? "border border-red-400/50 bg-red-600/30 text-red-100"
+                  : scene === "sad"
+                    ? "border border-sky-300/40 bg-sky-500/20 text-sky-100"
+                    : effectTier >= 4
+                      ? "border border-amber-300/60 bg-amber-400/25 text-amber-100"
+                      : "border border-rose-300/40 bg-rose-500/20 text-rose-100"
+              }`}
+            >
+              {effectTier >= 4 ? (
                 <Crown className="h-3.5 w-3.5 text-amber-300" />
-                <span>{effectTier === 5 ? "MYTHIC FULL-SCREEN PREMIERE" : "ROYAL CINEMA GIFT"}</span>
-              </motion.div>
-            )}
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              <span>{moodTag}</span>
+            </motion.div>
           </div>
         </motion.div>
       )}

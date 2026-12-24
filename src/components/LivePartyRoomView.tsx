@@ -890,6 +890,34 @@ export function LivePartyRoomView({
     setStickyGiftEvents((prev) => prev.filter((g) => g.eventId !== eventId));
   }, []);
 
+  // Combo dedup: sending the same gift to the same recipient rapidly plays the animation ONCE with updated ×N badge
+  const mergeGiftIntoQueue = useCallback(
+    (prev: PartyGiftSendEvent[], incoming: PartyGiftSendEvent): PartyGiftSendEvent[] => {
+      if (prev.some((g) => g.eventId === incoming.eventId)) return prev;
+      const matchIdx = prev.findIndex(
+        (g) =>
+          g.giftId === incoming.giftId &&
+          g.senderPartyId.toLowerCase() === incoming.senderPartyId.toLowerCase() &&
+          g.recipientPartyId.toLowerCase() === incoming.recipientPartyId.toLowerCase() &&
+          g.targetMode === incoming.targetMode
+      );
+      if (matchIdx >= 0) {
+        const existing = prev[matchIdx];
+        const updated: PartyGiftSendEvent = {
+          ...existing,
+          quantity: existing.quantity + incoming.quantity,
+          totalCoins: existing.totalCoins + incoming.totalCoins,
+          diamondsCredited: existing.diamondsCredited + incoming.diamondsCredited,
+        };
+        const next = [...prev];
+        next[matchIdx] = updated;
+        return next;
+      }
+      return [...prev.slice(-14), incoming];
+    },
+    []
+  );
+
   const syncProfileForm = useCallback((p: PartyUserProfile) => {
     setEditName(p.name || "");
     setEditGender(p.gender || "male");
@@ -2280,16 +2308,8 @@ export function LivePartyRoomView({
         if (type === "gift_sent") {
           const giftEvent = msg.giftEvent as PartyGiftSendEvent | undefined;
           if (giftEvent?.eventId) {
-            setGiftQueue((prev) =>
-              prev.some((g) => g.eventId === giftEvent.eventId)
-                ? prev
-                : [...prev.slice(-14), giftEvent]
-            );
-            setStickyGiftEvents((prev) =>
-              prev.some((g) => g.eventId === giftEvent.eventId)
-                ? prev
-                : [...prev.slice(-5), giftEvent]
-            );
+            setGiftQueue((prev) => mergeGiftIntoQueue(prev, giftEvent));
+            setStickyGiftEvents((prev) => mergeGiftIntoQueue(prev.slice(-5), giftEvent));
           }
           return;
         }
@@ -4991,13 +5011,7 @@ export function LivePartyRoomView({
                 )}
               </AnimatePresence>
 
-              {/* Sticky On-Screen Live Gift Banner */}
-              {!isSplitView && stickyGiftEvents.length > 0 && (
-                <PartyStickyGiftBanner
-                  events={stickyGiftEvents}
-                  onClearExpired={handleClearStickyGift}
-                />
-              )}
+              {/* Sticky gift banner moved to bottom lower-stage area so it never covers Host DP */}
 
               {/* LIVE HOST VS TEAM PK BATTLE SCOREBOARD */}
               {!isSplitView &&
@@ -7738,7 +7752,15 @@ export function LivePartyRoomView({
                                   </span>
                                   <PartyLevelBadge xp={profile.xp} size="xs" />
                                   {myAge !== null && (
-                                    <span className="font-mono-tabular rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-[#E11D48]">
+                                    <span
+                                      className={`font-mono-tabular inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                        profile.gender === "female"
+                                          ? "border-rose-200 bg-rose-50 text-rose-600"
+                                          : profile.gender === "male"
+                                            ? "border-sky-200 bg-sky-50 text-sky-600"
+                                            : "border-purple-200 bg-purple-50 text-purple-600"
+                                      }`}
+                                    >
                                       {profile.gender === "female"
                                         ? "♀"
                                         : profile.gender === "male"
@@ -9343,6 +9365,22 @@ export function LivePartyRoomView({
             setInspectedSeat(null);
           };
 
+          const drawerHasHeroPhoto =
+            Boolean(inspectedUser.dp) &&
+            (inspectedUser.dp.startsWith("https://") ||
+              inspectedUser.dp.startsWith("data:image/"));
+          const drawerPresetSpec =
+            SLOT_PRESET_AVATARS.find((item) => item.id === inspectedUser.dp) ||
+            SLOT_PRESET_AVATARS[0];
+          const drawerInitials = (inspectedUser.name || "U")
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() || "")
+            .join("");
+          const drawerPresence = formatOnlinePresenceLabel(inspectedUser);
+          const drawerIsHostingLive = Boolean(inspectedUser.liveRoomId);
+
           return (
             <motion.div
               key="inspected-user-card-modal"
@@ -9350,7 +9388,7 @@ export function LivePartyRoomView({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={closeInspectedCard}
-              className="fixed inset-0 z-[170] flex items-end justify-center bg-black/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+              className="fixed inset-0 z-[170] flex items-end justify-center bg-black/65 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
             >
               <motion.div
                 initial={{ y: 40, opacity: 0 }}
@@ -9361,10 +9399,10 @@ export function LivePartyRoomView({
                   e.stopPropagation();
                   if (showProfileMoreMenu) setShowProfileMoreMenu(false);
                 }}
-                className="relative w-full max-w-md rounded-t-[28px] bg-white px-4 pt-[78px] pb-[max(1rem,env(safe-area-inset-bottom))] text-stone-900 shadow-[0_-10px_40px_rgba(0,0,0,0.32)] sm:rounded-[28px] sm:pb-4"
+                className="relative flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] bg-[#FFFDF9] text-stone-900 shadow-[0_-12px_45px_rgba(0,0,0,0.42)] sm:rounded-[28px]"
               >
-                {/* Centered Crisp Clickable Overlapping Avatar -> Opens Full Profile View */}
-                <div className="absolute -top-12 left-1/2 z-20 -translate-x-1/2">
+                {/* TOP HALF: Half-Screen Full-Bleed DP Hero (Unclipped, tap to open Full Profile) */}
+                <div className="relative h-[42dvh] min-h-[250px] max-h-[340px] w-full shrink-0 overflow-hidden bg-[#1D0F16]">
                   <button
                     type="button"
                     onClick={() => {
@@ -9374,50 +9412,91 @@ export function LivePartyRoomView({
                     }}
                     title="Tap DP to view full profile"
                     aria-label={`Open full profile for ${inspectedUser.name}`}
-                    className="group relative block rounded-full bg-white p-2 shadow-[0_10px_28px_rgba(0,0,0,0.28)] transition-transform active:scale-95"
+                    className="block h-full w-full text-left"
                   >
-                    <PartyAvatar
-                      dp={inspectedUser.dp}
-                      name={inspectedUser.name}
-                      level={lv.level}
-                      frameId={inspectedUser.equippedFrameId}
-                      showFrame
-                      size="xl"
-                    />
-                    <span className="absolute right-0.5 bottom-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-stone-900 text-white shadow-sm transition-transform group-hover:scale-110">
-                      <Search className="h-3 w-3" />
-                    </span>
+                    {drawerHasHeroPhoto ? (
+                      <img
+                        key={inspectedUser.dp}
+                        src={inspectedUser.dp}
+                        alt={inspectedUser.name}
+                        referrerPolicy="no-referrer"
+                        decoding="async"
+                        className="h-full w-full object-cover object-[50%_22%]"
+                      />
+                    ) : (
+                      <div
+                        className="relative flex h-full w-full items-center justify-center"
+                        style={{
+                          background: `linear-gradient(145deg, ${drawerPresetSpec.bgFrom}, ${drawerPresetSpec.bgTo})`,
+                        }}
+                      >
+                        <div
+                          className="flex h-28 w-28 items-center justify-center rounded-full border-4 shadow-[0_14px_40px_rgba(0,0,0,0.42)]"
+                          style={{
+                            borderColor: drawerPresetSpec.ring,
+                            background: `linear-gradient(135deg, ${drawerPresetSpec.bgFrom}, ${drawerPresetSpec.bgTo})`,
+                            color: drawerPresetSpec.accent,
+                          }}
+                        >
+                          <span className="font-display text-4xl font-black tracking-tight">
+                            {drawerInitials || "TU"}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </button>
-                </div>
 
-                {/* Top-Left Alert/Report & Live Pill */}
-                <div className="absolute top-3.5 left-4 z-20 flex items-center gap-1.5">
-                  {!isOwnProfileCard && profile && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = {
-                          partyId: inspectedUser.partyId,
-                          name: inspectedUser.name,
-                          dp: inspectedUser.dp,
-                        };
-                        closeInspectedCard();
-                        openReportAccountModal(target);
-                      }}
-                      title="Report Account"
-                      aria-label="Report Account"
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-100 text-stone-500 transition-colors hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Flag className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {inspectedUser.liveRoomId && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#FF1744] to-[#E11D48] px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_2px_10px_rgba(225,29,72,0.45)]">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                      <span>LIVE</span>
-                    </span>
-                  )}
-                </div>
+                  {/* Top/Bottom subtle scrims */}
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/55 to-transparent" />
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/50 to-transparent" />
+
+                  {/* Top-Left Report & Clean Status (LIVE ONLY when hosting, else Online / Offline · X ago) */}
+                  <div className="absolute top-3.5 left-3.5 z-20 flex items-center gap-1.5">
+                    {!isOwnProfileCard && profile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = {
+                            partyId: inspectedUser.partyId,
+                            name: inspectedUser.name,
+                            dp: inspectedUser.dp,
+                          };
+                          closeInspectedCard();
+                          openReportAccountModal(target);
+                        }}
+                        title="Report Account"
+                        aria-label="Report Account"
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-md transition-colors hover:bg-rose-600"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {drawerIsHostingLive ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#FF1744] to-[#E11D48] px-3 py-1 text-[10px] font-black tracking-wide text-white shadow-[0_3px_14px_rgba(225,29,72,0.55)] ring-1 ring-white/40">
+                        <span className="inline-flex h-2 items-end gap-[2px]">
+                          <span className="h-2 w-[2px] animate-pulse rounded-full bg-white" />
+                          <span className="h-1.5 w-[2px] animate-bounce rounded-full bg-white" />
+                          <span className="h-2 w-[2px] animate-pulse rounded-full bg-white" />
+                        </span>
+                        <span>LIVE</span>
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-extrabold backdrop-blur-md ${
+                          drawerPresence.isOnline
+                            ? "bg-emerald-950/65 text-emerald-100 ring-1 ring-emerald-400/70"
+                            : "bg-black/45 text-stone-100 ring-1 ring-white/25"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            drawerPresence.isOnline ? "animate-pulse bg-emerald-400" : "bg-stone-300"
+                          }`}
+                        />
+                        <span>{drawerPresence.combinedText}</span>
+                      </span>
+                    )}
+                  </div>
 
                 {/* Top-Right 3-Dot Menu (...) + Close */}
                 <div className="absolute top-3.5 right-4 z-30 flex items-center gap-1.5">
@@ -9748,15 +9827,18 @@ export function LivePartyRoomView({
                     type="button"
                     onClick={closeInspectedCard}
                     aria-label="Close profile"
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-100 text-stone-500 transition-colors hover:bg-stone-200 hover:text-stone-800"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-md transition-colors hover:bg-black/60"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
+                </div>
 
-                {/* Centered Identity Block */}
+                {/* BOTTOM HALF: Scrollable Profile Details Sheet */}
+                <div className="relative z-10 -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-[26px] bg-[#FFFDF9] px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.16)] sm:pb-4">
+                {/* Identity Block */}
                 <div className="text-center">
-                  <div className="flex flex-wrap items-center justify-center gap-1.5 px-8">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 px-4">
                     <h3 className="font-display max-w-[210px] truncate text-lg font-extrabold text-stone-900">
                       {inspectedUser.name}
                     </h3>
@@ -9818,29 +9900,6 @@ export function LivePartyRoomView({
                       <Copy className="h-2.5 w-2.5" />
                     </button>
                   </div>
-
-                  {/* Simplified Online / Offline Relative Presence */}
-                  {(() => {
-                    const presence = formatOnlinePresenceLabel(inspectedUser);
-                    return (
-                      <div className="mt-1.5 flex items-center justify-center gap-1.5 text-[11px] font-semibold">
-                        <span
-                          className={`inline-block h-2 w-2 rounded-full ${
-                            presence.isOnline
-                              ? "animate-pulse bg-emerald-500"
-                              : "bg-stone-400"
-                          }`}
-                        />
-                        <span
-                          className={
-                            presence.isOnline ? "text-emerald-700" : "text-stone-600"
-                          }
-                        >
-                          {presence.combinedText}
-                        </span>
-                      </div>
-                    );
-                  })()}
 
                   {inspectedUser.bio && (
                     <p className="mt-2 line-clamp-2 px-3 text-xs font-medium text-stone-500">
@@ -9977,28 +10036,36 @@ export function LivePartyRoomView({
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-[11px] font-extrabold text-stone-800">
-                            {lv.tierTitle}
+                            Top Contributors
                           </span>
-                          <span className="font-mono-tabular shrink-0 text-[10px] font-bold text-stone-500">
-                            Lv.{lv.level}
-                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
                         </div>
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
-                          <div
-                            className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
-                            style={{ width: `${lv.progressPercent}%` }}
-                          />
-                        </div>
-                        <div className="mt-1.5 flex items-center justify-between gap-1 text-[9px] font-semibold text-stone-500">
+                        <div className="mt-1.5 flex items-center justify-between gap-2">
                           {quickTop3.length > 0 ? (
-                            <span className="inline-flex items-center gap-1 truncate font-bold text-amber-700">
-                              <Trophy className="h-2.5 w-2.5 shrink-0 text-amber-500" />
-                              <span className="truncate">Top #1: {quickTop3[0].name}</span>
-                            </span>
+                            <div className="flex -space-x-2">
+                              {quickTop3.map((sup, sIdx) => (
+                                <div
+                                  key={sup.partyId}
+                                  className={`rounded-full ring-2 ${
+                                    sIdx === 0
+                                      ? "ring-amber-400"
+                                      : sIdx === 1
+                                        ? "ring-slate-300"
+                                        : "ring-orange-300"
+                                  }`}
+                                >
+                                  <PartyAvatar dp={sup.dp} name={sup.name} size="xs" />
+                                </div>
+                              ))}
+                            </div>
                           ) : (
-                            <span>Contributors: View</span>
+                            <span className="text-[10px] font-semibold text-stone-400">
+                              No gifters yet
+                            </span>
                           )}
-                          <ChevronRight className="h-3 w-3 shrink-0 text-stone-400" />
+                          <span className="font-mono-tabular text-[9px] font-bold text-amber-700">
+                            {quickAllGifters.length > 0 ? `${quickAllGifters.length} total` : "View"}
+                          </span>
                         </div>
                       </button>
                     );
@@ -10306,6 +10373,7 @@ export function LivePartyRoomView({
                     </div>
                   )
                 )}
+                </div>
               </motion.div>
             </motion.div>
           );
@@ -14302,16 +14370,8 @@ export function LivePartyRoomView({
             onProfileUpdated={(updated) => setProfile(updated)}
             onGiftSentLocal={(giftEvent) => {
               void logGiftEventToFirestore(giftEvent).catch(() => {});
-              setGiftQueue((prev) =>
-                prev.some((g) => g.eventId === giftEvent.eventId)
-                  ? prev
-                  : [...prev.slice(-14), giftEvent]
-              );
-              setStickyGiftEvents((prev) =>
-                prev.some((g) => g.eventId === giftEvent.eventId)
-                  ? prev
-                  : [...prev.slice(-5), giftEvent]
-              );
+              setGiftQueue((prev) => mergeGiftIntoQueue(prev, giftEvent));
+              setStickyGiftEvents((prev) => mergeGiftIntoQueue(prev.slice(-5), giftEvent));
             }}
             onToast={onToast}
             onClose={() => setShowGiftDrawer(false)}
@@ -14319,7 +14379,17 @@ export function LivePartyRoomView({
         )}
       </AnimatePresence>
 
-      {/* FULL-SCREEN ANIMATED GIFT STAGE OVERLAY */}
+      {/* LOWER-STAGE COMPACT GIFT TICKER (NEVER COVERS HOST DP) */}
+      {activeRoom && !isSplitView && stickyGiftEvents.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[76px] z-30 flex justify-center px-3">
+          <PartyStickyGiftBanner
+            events={stickyGiftEvents}
+            onClearExpired={handleClearStickyGift}
+          />
+        </div>
+      )}
+
+      {/* FULL-SCREEN ANIMATED COUPLE & EMOTION GIFT OVERLAY */}
       <PartyFullScreenGiftOverlay
         queue={giftQueue}
         muted={speakerMutedAll}

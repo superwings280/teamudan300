@@ -1189,6 +1189,38 @@ export interface PartyAgencyOverviewResponse {
   agentCode?: string;
   agentCommissionPct: number;
   agentEarningsDiamonds: number;
+  presentWeekKey?: string;
+  presentWeekLabel?: string;
+  lastWeekKey?: string;
+  lastWeekLabel?: string;
+  rolling15dLabel?: string;
+  rolling15dTotalDiamonds?: number;
+  rolling15dTotalMinutes?: number;
+  autoUpgradeInfo?: {
+    level: 1 | 2 | 3 | 4;
+    tierName: string;
+    ratePct: number;
+    platformNetProfitPct: number;
+    rolling15dDiamonds?: number;
+    weeklyDiamonds: number;
+    nextLevel: 2 | 3 | 4 | null;
+    nextTierName: string | null;
+    nextLevelPct: number | null;
+    nextLevelMinDiamonds: number | null;
+    remainingDiamonds: number;
+    progressPct: number;
+  };
+  weeklyTaskInfo?: {
+    eligible: boolean;
+    weekKey: string;
+    weekLabel: string;
+    targetMinutes: number;
+    rewardDiamonds: number;
+    progressMinutes: number;
+    completed: boolean;
+    claimed: boolean;
+    canClaim: boolean;
+  };
   linkedHosts: PartyAgencyHostRecord[];
   agentCoinTrades?: import("../types/party").PartyCoinTradeRecord[];
   diamondConversionConfig?: {
@@ -1197,6 +1229,18 @@ export interface PartyAgencyOverviewResponse {
     minDiamonds: number;
     minAgentCoinSell: number;
   };
+}
+
+export async function claimWeeklyHostTask(token?: string): Promise<{
+  success: boolean;
+  rewardDiamonds: number;
+  walletCoins: number;
+  withdrawalDiamonds: number;
+  walletTransactions: import("../types/party").PartyWalletTransaction[];
+  profile: PartyUserProfile;
+  message: string;
+}> {
+  return partyRequest("/api/party/agency/claim-weekly-task", { method: "POST" }, token);
 }
 
 export async function fetchPartyAgency(token?: string): Promise<PartyAgencyOverviewResponse> {
