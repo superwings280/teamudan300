@@ -3035,15 +3035,49 @@ function applyPulledSheetState(
         existing.privacyAccepted = true;
         userChanged = true;
       }
-      // Restore notifications ONLY on initial startup hydration and never resurrect notifications the user cleared/dismissed
+      // Never resurrect cleared/dismissed notifications from Sheet backups; propagate newer clear markers
+      const localClearedTs = Date.parse(String(existing.notificationsClearedAtIso || "").trim());
+      if (
+        backupClearedAtIso &&
+        !Number.isNaN(backupClearedTs) &&
+        (Number.isNaN(localClearedTs) || backupClearedTs > localClearedTs)
+      ) {
+        existing.notificationsClearedAtIso = backupClearedAtIso;
+        userChanged = true;
+      }
+      if (backupDismissedIds.length > 0) {
+        const mergedDismissed = Array.from(
+          new Set([...(existing.dismissedNotificationIds || []), ...backupDismissedIds])
+        ).slice(0, 80);
+        if (mergedDismissed.length !== (existing.dismissedNotificationIds || []).length) {
+          existing.dismissedNotificationIds = mergedDismissed;
+          userChanged = true;
+        }
+      }
+      const effectiveClearedTs = Date.parse(String(existing.notificationsClearedAtIso || "").trim());
+      const effectiveDismissedSet = new Set(existing.dismissedNotificationIds || []);
+      if (Array.isArray(existing.notifications) && existing.notifications.length > 0) {
+        const prunedExisting = existing.notifications.filter((n) => {
+          if (!n?.id || effectiveDismissedSet.has(n.id)) return false;
+          if (!Number.isNaN(effectiveClearedTs) && effectiveClearedTs > 0) {
+            const nTs = Date.parse(String(n.createdAtIso || "").trim());
+            if (!Number.isNaN(nTs) && nTs <= effectiveClearedTs) return false;
+          }
+          return true;
+        });
+        if (prunedExisting.length !== existing.notifications.length) {
+          existing.notifications = prunedExisting;
+          userChanged = true;
+        }
+      }
+      // Restore notifications ONLY on initial startup hydration and never resurrect cleared/dismissed ones
       if (
         isInitialSheetHydration &&
         !existing.notificationsClearedAtIso &&
         (!existing.notifications || existing.notifications.length === 0) &&
         backupNotifications.length > 0
       ) {
-        const localDismissed = new Set(existing.dismissedNotificationIds || []);
-        const filteredBackup = backupNotifications.filter((n) => !localDismissed.has(n.id));
+        const filteredBackup = backupNotifications.filter((n) => !effectiveDismissedSet.has(n.id));
         if (filteredBackup.length > 0) {
           existing.notifications = filteredBackup;
           userChanged = true;

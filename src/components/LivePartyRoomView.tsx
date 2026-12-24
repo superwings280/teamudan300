@@ -180,6 +180,7 @@ import type {
   PartySystemMessage,
   PartyUserProfile,
   PartyWalletTransaction,
+  PartyWeeklyTopSupporter,
 } from "../types/party";
 import type { LanguageCode } from "../types/portal";
 import {
@@ -673,12 +674,79 @@ export function LivePartyRoomView({
   const [inspectedUser, setInspectedUser] = useState<PartyPublicUserCard | null>(null);
   const [inspectedSeat, setInspectedSeat] = useState<PartySeatState | null>(null);
   const [fullProfileUser, setFullProfileUser] = useState<PartyPublicUserCard | null>(null);
+  const [fullProfileImgError, setFullProfileImgError] = useState(false);
+  const [profileContributorsModal, setProfileContributorsModal] = useState<{
+    partyId: string;
+    name: string;
+    supporters: PartyWeeklyTopSupporter[];
+  } | null>(null);
   const [showProfileMoreMenu, setShowProfileMoreMenu] = useState(false);
   const dismissedNotifIdsRef = useRef<Set<string>>(new Set());
   const clearedNotifsBeforeMsRef = useRef<number>(0);
+  const persistNotifClearState = useCallback((partyId?: string) => {
+    if (!partyId) return;
+    try {
+      localStorage.setItem(
+        `UDAN_NOTIF_CLEAR_MS_${partyId}`,
+        String(clearedNotifsBeforeMsRef.current || 0)
+      );
+      localStorage.setItem(
+        `UDAN_NOTIF_DISMISSED_${partyId}`,
+        JSON.stringify(Array.from(dismissedNotifIdsRef.current).slice(0, 80))
+      );
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+  const hydrateNotifClearState = useCallback((prof?: PartyUserProfile | null) => {
+    if (!prof?.partyId) return;
+    let nextClearMs = clearedNotifsBeforeMsRef.current || 0;
+    const serverClearedTs = Date.parse(String(prof.notificationsClearedAtIso || "").trim());
+    if (!Number.isNaN(serverClearedTs) && serverClearedTs > nextClearMs) {
+      nextClearMs = serverClearedTs;
+    }
+    const mergedDismissed = new Set<string>(dismissedNotifIdsRef.current);
+    if (Array.isArray(prof.dismissedNotificationIds)) {
+      for (const id of prof.dismissedNotificationIds) {
+        if (id) mergedDismissed.add(String(id));
+      }
+    }
+    try {
+      const savedMs = Number(localStorage.getItem(`UDAN_NOTIF_CLEAR_MS_${prof.partyId}`) || "0");
+      if (Number.isFinite(savedMs) && savedMs > nextClearMs) {
+        nextClearMs = savedMs;
+      }
+      const savedIdsRaw = localStorage.getItem(`UDAN_NOTIF_DISMISSED_${prof.partyId}`);
+      if (savedIdsRaw) {
+        const parsed = JSON.parse(savedIdsRaw);
+        if (Array.isArray(parsed)) {
+          for (const id of parsed) {
+            if (id) mergedDismissed.add(String(id));
+          }
+        }
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    clearedNotifsBeforeMsRef.current = nextClearMs;
+    dismissedNotifIdsRef.current = mergedDismissed;
+  }, []);
+  const filterClientNotifications = useCallback((list: PartyNotification[]) => {
+    return (Array.isArray(list) ? list : []).filter((n) => {
+      if (!n?.id || dismissedNotifIdsRef.current.has(n.id)) return false;
+      if (clearedNotifsBeforeMsRef.current > 0) {
+        const t = Date.parse(n.createdAtIso || "");
+        if (!Number.isNaN(t) && t <= clearedNotifsBeforeMsRef.current) return false;
+      }
+      return true;
+    });
+  }, []);
   useEffect(() => {
     setShowProfileMoreMenu(false);
   }, [inspectedUser?.partyId]);
+  useEffect(() => {
+    setFullProfileImgError(false);
+  }, [fullProfileUser?.dp]);
   const [connectionsModal, setConnectionsModal] = useState<{
     targetPartyId: string;
     targetName: string;
@@ -1308,14 +1376,7 @@ export function LivePartyRoomView({
           systemMessages: [] as PartySystemMessage[],
         })),
       ]);
-      const filteredNotifs = (notifRes.notifications || []).filter((n) => {
-        if (dismissedNotifIdsRef.current.has(n.id)) return false;
-        if (clearedNotifsBeforeMsRef.current > 0) {
-          const t = Date.parse(n.createdAtIso || "");
-          if (!Number.isNaN(t) && t <= clearedNotifsBeforeMsRef.current) return false;
-        }
-        return true;
-      });
+      const filteredNotifs = filterClientNotifications(notifRes.notifications || []);
       setNotifications(filteredNotifs);
       setUnreadNotifCount(filteredNotifs.filter((n) => !n.read).length);
       if (Array.isArray(sysRes.systemMessages)) {
@@ -1324,7 +1385,7 @@ export function LivePartyRoomView({
     } catch {
       // Ignore transient notification fetch error
     }
-  }, []);
+  }, [filterClientNotifications]);
 
   const refreshDmThreads = useCallback(async () => {
     if (!tokenRef.current) return;
@@ -1411,6 +1472,7 @@ export function LivePartyRoomView({
         if (!res.profile.profileCompleted && !isTimeRestrictionActive(res.profile.bannedUntilIso)) {
           setShowProfileModal(true);
         }
+        hydrateNotifClearState(res.profile);
         void syncPartyProfileAndFollowsFromFirestore(res.profile);
         void refreshNotifications();
         void refreshDmThreads();
@@ -1922,7 +1984,7 @@ export function LivePartyRoomView({
 
         if (type === "notification") {
           const notif = msg.notification as PartyNotification | undefined;
-          if (notif) {
+          if (notif && filterClientNotifications([notif]).length > 0) {
             setNotifications((prev) => [
               notif,
               ...prev.filter((item) => item.id !== notif.id).slice(0, 39),
@@ -2067,10 +2129,12 @@ export function LivePartyRoomView({
           );
           setDmThreads((prev) =>
             prev.map((t) => {
-              if (
+              const matchesId = idsSet.has(t.lastMessage.id);
+              const matchesConv =
+                conversationId &&
                 t.conversationId === conversationId &&
-                t.lastMessage.toPartyId.toLowerCase() === readerPartyId
-              ) {
+                t.lastMessage.toPartyId.toLowerCase() === readerPartyId;
+              if (matchesId || matchesConv) {
                 return { ...t, lastMessage: { ...t.lastMessage, read: true } };
               }
               return t;
@@ -2637,9 +2701,11 @@ export function LivePartyRoomView({
       if (Array.isArray(res.systemMessages)) {
         setSystemMessages(res.systemMessages);
       }
+      hydrateNotifClearState(res.profile);
       if (Array.isArray(res.profile.notifications)) {
-        setNotifications(res.profile.notifications);
-        setUnreadNotifCount(res.profile.notifications.filter((n) => !n.read).length);
+        const filteredNotifs = filterClientNotifications(res.profile.notifications);
+        setNotifications(filteredNotifs);
+        setUnreadNotifCount(filteredNotifs.filter((n) => !n.read).length);
       }
       syncProfileForm(res.profile);
       void syncPartyProfileAndFollowsFromFirestore(res.profile, true);
@@ -3047,8 +3113,9 @@ export function LivePartyRoomView({
       if (tokenRef.current) {
         void markPartyNotificationsRead(targetId, tokenRef.current)
           .then((r) => {
-            setNotifications(r.notifications || []);
-            setUnreadNotifCount(r.unreadCount || 0);
+            const filtered = filterClientNotifications(r.notifications || []);
+            setNotifications(filtered);
+            setUnreadNotifCount(filtered.filter((n) => !n.read).length);
           })
           .catch(() => {});
       }
@@ -3096,8 +3163,9 @@ export function LivePartyRoomView({
     if (unreadNotifCount > 0 && tokenRef.current) {
       try {
         const res = await markPartyNotificationsRead(undefined, tokenRef.current);
-        setNotifications(res.notifications || []);
-        setUnreadNotifCount(res.unreadCount || 0);
+        const filtered = filterClientNotifications(res.notifications || []);
+        setNotifications(filtered);
+        setUnreadNotifCount(filtered.filter((n) => !n.read).length);
       } catch {
         // Ignore read receipt error
       }
@@ -3726,40 +3794,51 @@ export function LivePartyRoomView({
     [activeRoom, amIHost, sendWsMessage]
   );
 
-  const handleClearNotifications = useCallback(async (notificationId?: string) => {
-    if (notificationId) {
-      dismissedNotifIdsRef.current.add(notificationId);
-      setNotifications((prev) => {
-        const next = prev.filter((item) => item.id !== notificationId);
-        setUnreadNotifCount(next.filter((n) => !n.read).length);
-        return next;
-      });
-    } else {
-      clearedNotifsBeforeMsRef.current = Date.now();
-      setNotifications([]);
-      setUnreadNotifCount(0);
-    }
-    try {
-      const res = await clearPartyNotifications(notificationId, tokenRef.current || undefined);
-      const next = (res.notifications || []).filter((n) => {
-        if (dismissedNotifIdsRef.current.has(n.id)) return false;
-        if (clearedNotifsBeforeMsRef.current > 0) {
-          const t = Date.parse(n.createdAtIso || "");
-          if (!Number.isNaN(t) && t <= clearedNotifsBeforeMsRef.current) return false;
+  const handleClearNotifications = useCallback(
+    async (notificationId?: string) => {
+      const currentPid = profile?.partyId;
+      if (notificationId) {
+        dismissedNotifIdsRef.current.add(notificationId);
+        persistNotifClearState(currentPid);
+        setNotifications((prev) => {
+          const next = prev.filter((item) => item.id !== notificationId);
+          setUnreadNotifCount(next.filter((n) => !n.read).length);
+          return next;
+        });
+      } else {
+        let maxTs = Date.now();
+        for (const item of notifications) {
+          const t = Date.parse(item.createdAtIso || "");
+          if (!Number.isNaN(t) && t > maxTs) maxTs = t;
         }
-        return true;
-      });
-      setNotifications(next);
-      setUnreadNotifCount(next.filter((n) => !n.read).length);
-      if (!notificationId) {
-        onToastRef.current("All notifications cleared.");
+        clearedNotifsBeforeMsRef.current = Math.max(clearedNotifsBeforeMsRef.current, maxTs + 1);
+        persistNotifClearState(currentPid);
+        setNotifications([]);
+        setUnreadNotifCount(0);
       }
-    } catch (err) {
-      onToastRef.current(
-        err instanceof Error ? err.message : "Could not clear notifications"
-      );
-    }
-  }, []);
+      try {
+        const res = await clearPartyNotifications(notificationId, tokenRef.current || undefined);
+        if (res.clearedAtIso) {
+          const srvMs = Date.parse(res.clearedAtIso);
+          if (!Number.isNaN(srvMs) && srvMs > clearedNotifsBeforeMsRef.current) {
+            clearedNotifsBeforeMsRef.current = srvMs;
+          }
+        }
+        persistNotifClearState(currentPid);
+        const next = filterClientNotifications(res.notifications || []);
+        setNotifications(next);
+        setUnreadNotifCount(next.filter((n) => !n.read).length);
+        if (!notificationId) {
+          onToastRef.current("All notifications cleared.");
+        }
+      } catch (err) {
+        onToastRef.current(
+          err instanceof Error ? err.message : "Could not clear notifications"
+        );
+      }
+    },
+    [filterClientNotifications, notifications, persistNotifClearState, profile?.partyId]
+  );
 
   const handleOpenPmInbox = useCallback(async () => {
     setShowPmModal(true);
@@ -6345,9 +6424,23 @@ export function LivePartyRoomView({
                       liveMinutesTotal: 0,
                       weeklyTopGifters: pruneWeeklyTopGifters(
                         profile.weeklyTopGifters,
-                        profile.weeklyTopGiftersWeekKey
+                        profile.weeklyTopGiftersWeekKey,
+                        Date.now(),
+                        50
                       ),
                       weeklyTopGiftersWeekKey: profile.weeklyTopGiftersWeekKey,
+                      liveRoomId:
+                        activeRoom && activeRoom.hostPartyId === profile.partyId
+                          ? activeRoom.roomId
+                          : null,
+                      liveRoomTitle:
+                        activeRoom && activeRoom.hostPartyId === profile.partyId
+                          ? activeRoom.title
+                          : null,
+                      liveRoomLocked:
+                        activeRoom && activeRoom.hostPartyId === profile.partyId
+                          ? Boolean(activeRoom.isLocked)
+                          : false,
                       sharesCount: profile.sharesCount,
                       isBanned,
                       isGlobalCommentMuted: isTimeRestrictionActive(
@@ -7494,9 +7587,18 @@ export function LivePartyRoomView({
                               </div>
                               <div className="mt-0.5 flex items-center justify-between gap-2">
                                 <p className="flex min-w-0 items-center gap-1 truncate text-xs text-stone-500">
-                                  {isMine && (
-                                    <CheckCheck className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-                                  )}
+                                  {isMine &&
+                                    (thread.lastMessage.read ? (
+                                      <CheckCheck
+                                        className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                                        aria-label="Seen"
+                                      />
+                                    ) : (
+                                      <Check
+                                        className="h-3.5 w-3.5 shrink-0 text-stone-400"
+                                        aria-label="Sent"
+                                      />
+                                    ))}
                                   <span className="truncate">{thread.lastMessage.text}</span>
                                 </p>
                                 {thread.unreadCount > 0 && (
@@ -7516,54 +7618,80 @@ export function LivePartyRoomView({
                 /* SECTION 4: ME / PROFILE SECTION (CLEAN POPPO LAYOUT WITH EXISTING FEATURES ONLY) */
                 <div className="space-y-3 pb-10">
                   {(() => {
-                    const openMyCard = () =>
-                      void handleInspectUser(profile.partyId, {
-                        partyId: profile.partyId,
-                        name: profile.name,
-                        dp: profile.dp,
-                        gender: profile.gender,
-                        dob: profile.dob,
-                        age: myAge,
-                        country: profile.country,
-                        bio: profile.bio,
-                        xp: profile.xp,
-                        level: myLevelMeta.level,
-                        equippedFrameId: profile.equippedFrameId,
-                        equippedEntryBadgeId: profile.equippedEntryBadgeId,
-                        equippedChatBubbleId: profile.equippedChatBubbleId,
-                        watchMinutesTotal: 0,
-                        liveMinutesTotal: 0,
-                        sharesCount: profile.sharesCount,
-                        isBanned,
-                        isGlobalCommentMuted: isTimeRestrictionActive(
-                          profile.globalCommentMutedUntilIso
-                        ),
-                        isOfficialAdmin: amIOfficialAdmin,
-                        isPlatformAdmin: amIPlatformAdmin,
-                        officialTitle:
-                          profile.officialTitle ||
-                          (amIOfficialAdmin
-                            ? "Official Platform Founder · Built-In Admin Powers (501001)"
-                            : amIPlatformAdmin
-                              ? "Authorized Platform Admin"
-                              : undefined),
-                        followersCount: profile.followers?.length || 0,
-                        followingCount: profile.following?.length || 0,
-                        friendsCount: myFriendsCount,
-                        isOnline: true,
-                        lastOnlineAtIso: profile.lastOnlineAtIso,
-                        lastOfflineAtIso: profile.lastOfflineAtIso,
-                        weeklyTopGifters: pruneWeeklyTopGifters(
-                          profile.weeklyTopGifters,
-                          profile.weeklyTopGiftersWeekKey
-                        ),
-                        weeklyTopGiftersWeekKey: profile.weeklyTopGiftersWeekKey,
-                      });
+                    const buildMyFullProfileCard = (): PartyPublicUserCard => ({
+                      partyId: profile.partyId,
+                      name: profile.name,
+                      dp: profile.dp,
+                      gender: profile.gender,
+                      dob: profile.dob,
+                      age: myAge,
+                      country: profile.country,
+                      bio: profile.bio,
+                      xp: profile.xp,
+                      level: myLevelMeta.level,
+                      equippedFrameId: profile.equippedFrameId,
+                      equippedEntryBadgeId: profile.equippedEntryBadgeId,
+                      equippedChatBubbleId: profile.equippedChatBubbleId,
+                      watchMinutesTotal: 0,
+                      liveMinutesTotal: 0,
+                      sharesCount: profile.sharesCount,
+                      isBanned,
+                      isGlobalCommentMuted: isTimeRestrictionActive(
+                        profile.globalCommentMutedUntilIso
+                      ),
+                      isOfficialAdmin: amIOfficialAdmin,
+                      isPlatformAdmin: amIPlatformAdmin,
+                      officialTitle:
+                        profile.officialTitle ||
+                        (amIOfficialAdmin
+                          ? "Official Platform Founder · Built-In Admin Powers (501001)"
+                          : amIPlatformAdmin
+                            ? "Authorized Platform Admin"
+                            : undefined),
+                      followersCount: profile.followers?.length || 0,
+                      followingCount: profile.following?.length || 0,
+                      friendsCount: myFriendsCount,
+                      isOnline: true,
+                      lastOnlineAtIso: profile.lastOnlineAtIso,
+                      lastOfflineAtIso: profile.lastOfflineAtIso,
+                      liveRoomId:
+                        activeRoom && activeRoom.hostPartyId === profile.partyId
+                          ? activeRoom.roomId
+                          : null,
+                      liveRoomTitle:
+                        activeRoom && activeRoom.hostPartyId === profile.partyId
+                          ? activeRoom.title
+                          : null,
+                      liveRoomLocked:
+                        activeRoom && activeRoom.hostPartyId === profile.partyId
+                          ? Boolean(activeRoom.isLocked)
+                          : false,
+                      weeklyTopGifters: pruneWeeklyTopGifters(
+                        profile.weeklyTopGifters,
+                        profile.weeklyTopGiftersWeekKey,
+                        Date.now(),
+                        50
+                      ),
+                      weeklyTopGiftersWeekKey: profile.weeklyTopGiftersWeekKey,
+                    });
 
-                    const myWeeklyTop3 = pruneWeeklyTopGifters(
-                      profile.weeklyTopGifters,
-                      profile.weeklyTopGiftersWeekKey
-                    );
+                    const openMyCard = () =>
+                      void handleInspectUser(profile.partyId, buildMyFullProfileCard());
+
+                    const openMyFullProfile = () => {
+                      setFullProfileUser(buildMyFullProfileCard());
+                      void fetchPartyUserCard(profile.partyId)
+                        .then((fresh) => {
+                          if (fresh?.user) {
+                            setFullProfileUser((prev) =>
+                              prev && prev.partyId === fresh.user.partyId
+                                ? { ...prev, ...fresh.user }
+                                : prev
+                            );
+                          }
+                        })
+                        .catch(() => {});
+                    };
 
                     return (
                       <>
@@ -7638,8 +7766,8 @@ export function LivePartyRoomView({
 
                             <button
                               type="button"
-                              onClick={() => setShowProfileModal(true)}
-                              aria-label="Edit profile"
+                              onClick={openMyFullProfile}
+                              aria-label="Open full profile"
                               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-100 hover:text-stone-700"
                             >
                               <ChevronRight className="h-5 w-5" />
@@ -7719,10 +7847,7 @@ export function LivePartyRoomView({
                                 <Wallet className="h-4 w-4" />
                               </div>
                               <div>
-                                <p className="text-xs font-extrabold text-stone-950">My Wallet</p>
-                                <p className="text-[10px] font-medium text-stone-500">
-                                  {PARTY_WALLET_CONFIG.coinName} &amp; {PARTY_WALLET_CONFIG.diamondName}
-                                </p>
+                                <p className="text-xs font-extrabold text-stone-950">Wallet</p>
                               </div>
                             </div>
                             <span
@@ -7784,77 +7909,6 @@ export function LivePartyRoomView({
                               </p>
                             </button>
                           </div>
-                        </div>
-
-                        {/* Weekly Top 3 Supporters (Monday–Sunday · Auto-clears Monday 12:00 AM IST) */}
-                        <div className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                                <Trophy className="h-4 w-4" />
-                              </span>
-                              <div>
-                                <p className="text-xs font-extrabold text-stone-950">
-                                  Weekly Top 3 Supporters
-                                </p>
-                                <p className="text-[10px] font-medium text-stone-500">
-                                  Mon–Sun IST · Auto-clears Monday 12:00 AM
-                                </p>
-                              </div>
-                            </div>
-                            <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
-                              Top 3
-                            </span>
-                          </div>
-                          {myWeeklyTop3.length === 0 ? (
-                            <p className="mt-2.5 text-xs text-stone-500">
-                              No gifts received this week yet. Top 3 gifters appear here every week.
-                            </p>
-                          ) : (
-                            <div className="mt-3 space-y-2">
-                              {myWeeklyTop3.map((sup, idx) => (
-                                <button
-                                  key={sup.partyId}
-                                  type="button"
-                                  onClick={() => void handleInspectUser(sup.partyId)}
-                                  className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-stone-100 bg-stone-50/80 px-3 py-2 text-left transition-colors hover:bg-amber-50/50"
-                                >
-                                  <div className="flex min-w-0 items-center gap-2.5">
-                                    <span
-                                      className={`font-mono-tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-black ${
-                                        idx === 0
-                                          ? "bg-amber-400 text-stone-950"
-                                          : idx === 1
-                                            ? "bg-stone-300 text-stone-900"
-                                            : "bg-amber-700/80 text-white"
-                                      }`}
-                                    >
-                                      #{idx + 1}
-                                    </span>
-                                    <PartyAvatar
-                                      dp={sup.dp}
-                                      name={sup.name}
-                                      level={sup.level}
-                                      frameId={sup.equippedFrameId}
-                                      size="sm"
-                                    />
-                                    <div className="min-w-0">
-                                      <p className="truncate text-xs font-extrabold text-stone-900">
-                                        {sup.name}
-                                      </p>
-                                      <p className="font-mono-tabular text-[10px] font-medium text-stone-500">
-                                        ID: {sup.partyId} · {sup.giftsCount} gift{sup.giftsCount === 1 ? "" : "s"}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <span className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-100/80 px-2 py-1 text-xs font-black text-amber-900">
-                                    <Coins className="h-3 w-3 text-amber-600" />
-                                    {sup.coins.toLocaleString("en-IN")}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
                         </div>
 
                         {/* Poppo-Style 4-Column Feature Grid (Real Features Only) */}
@@ -9358,8 +9412,8 @@ export function LivePartyRoomView({
                     </button>
                   )}
                   {inspectedUser.liveRoomId && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                    <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#FF1744] to-[#E11D48] px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_2px_10px_rgba(225,29,72,0.45)]">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
                       <span>LIVE</span>
                     </span>
                   )}
@@ -9765,7 +9819,7 @@ export function LivePartyRoomView({
                     </button>
                   </div>
 
-                  {/* Live Online / Offline Presence & Exact Time */}
+                  {/* Simplified Online / Offline Relative Presence */}
                   {(() => {
                     const presence = formatOnlinePresenceLabel(inspectedUser);
                     return (
@@ -9782,11 +9836,7 @@ export function LivePartyRoomView({
                             presence.isOnline ? "text-emerald-700" : "text-stone-600"
                           }
                         >
-                          {presence.statusText}
-                        </span>
-                        <span className="text-stone-300">·</span>
-                        <span className="font-mono-tabular text-[10px] font-medium text-stone-500">
-                          {presence.detailText}
+                          {presence.combinedText}
                         </span>
                       </div>
                     );
@@ -9902,14 +9952,29 @@ export function LivePartyRoomView({
                     </div>
                   </div>
 
-                  {/* Card 2: Wealth Rank & Weekly Top 3 Preview */}
+                  {/* Card 2: Wealth Rank & Weekly Top Contributors Preview */}
                   {(() => {
-                    const quickTop3 = pruneWeeklyTopGifters(
+                    const quickAllGifters = pruneWeeklyTopGifters(
                       inspectedUser.weeklyTopGifters,
-                      inspectedUser.weeklyTopGiftersWeekKey
+                      inspectedUser.weeklyTopGiftersWeekKey,
+                      Date.now(),
+                      50
                     );
+                    const quickTop3 = quickAllGifters.slice(0, 3);
                     return (
-                      <div className="rounded-2xl bg-[#F6F5FA] px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId = inspectedUser.partyId;
+                          const targetName = inspectedUser.name;
+                          setProfileContributorsModal({
+                            partyId: targetId,
+                            name: targetName,
+                            supporters: quickAllGifters,
+                          });
+                        }}
+                        className="rounded-2xl bg-[#F6F5FA] px-3 py-2.5 text-left transition-colors hover:bg-amber-50/70"
+                      >
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-[11px] font-extrabold text-stone-800">
                             {lv.tierTitle}
@@ -9931,11 +9996,11 @@ export function LivePartyRoomView({
                               <span className="truncate">Top #1: {quickTop3[0].name}</span>
                             </span>
                           ) : (
-                            <span>Weekly Top 3: Open</span>
+                            <span>Contributors: View</span>
                           )}
-                          <span className="shrink-0">{lv.progressPercent}%</span>
+                          <ChevronRight className="h-3 w-3 shrink-0 text-stone-400" />
                         </div>
-                      </div>
+                      </button>
                     );
                   })()}
                 </div>
@@ -10167,10 +10232,10 @@ export function LivePartyRoomView({
                             closeInspectedCard();
                             handleJoinRoom(rid, locked, title);
                           }}
-                          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-500"
+                          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#FF1744] to-[#E11D48] px-3.5 text-xs font-extrabold text-white shadow-[0_4px_14px_rgba(225,29,72,0.4)] hover:brightness-105"
                         >
-                          <Radio className="h-3.5 w-3.5" />
-                          <span>Join Room</span>
+                          <Radio className="h-3.5 w-3.5 animate-pulse" />
+                          <span>Join Live</span>
                         </button>
                       )}
 
@@ -10248,7 +10313,7 @@ export function LivePartyRoomView({
       </AnimatePresence>
 
       {/* ================================================================= */}
-      {/* MODAL 4B: FULL-VIEW USER PROFILE PAGE (ON TAPPING USER DP)         */}
+      {/* MODAL 4B: FULL-VIEW USER PROFILE PAGE (HALF-SCREEN HERO DP)       */}
       {/* ================================================================= */}
       <AnimatePresence>
         {fullProfileUser && (() => {
@@ -10271,20 +10336,28 @@ export function LivePartyRoomView({
                 ? "♂"
                 : "✦";
           const presence = formatOnlinePresenceLabel(fullProfileUser);
-          const fullWeeklyTop3 = pruneWeeklyTopGifters(
+          const isActivelyHostingLive = Boolean(fullProfileUser.liveRoomId);
+          const allContributors = pruneWeeklyTopGifters(
             fullProfileUser.weeklyTopGifters,
-            fullProfileUser.weeklyTopGiftersWeekKey
+            fullProfileUser.weeklyTopGiftersWeekKey,
+            Date.now(),
+            50
           );
-          const onlineStamp = fullProfileUser.lastOnlineAtIso
-            ? formatSmartMessageTime(fullProfileUser.lastOnlineAtIso, {
-                includeTimeForPast: true,
-              })
-            : "—";
-          const offlineStamp = fullProfileUser.lastOfflineAtIso
-            ? formatSmartMessageTime(fullProfileUser.lastOfflineAtIso, {
-                includeTimeForPast: true,
-              })
-            : "—";
+          const top3Contributors = allContributors.slice(0, 3);
+          const hasHeroPhoto =
+            !fullProfileImgError &&
+            Boolean(fullProfileUser.dp) &&
+            (fullProfileUser.dp.startsWith("https://") ||
+              fullProfileUser.dp.startsWith("data:image/"));
+          const presetSpec =
+            SLOT_PRESET_AVATARS.find((item) => item.id === fullProfileUser.dp) ||
+            SLOT_PRESET_AVATARS[0];
+          const heroInitials = (fullProfileUser.name || "U")
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() || "")
+            .join("");
 
           return (
             <motion.div
@@ -10295,292 +10368,367 @@ export function LivePartyRoomView({
               transition={{ duration: 0.22 }}
               className="fixed inset-0 z-[180] flex h-[100dvh] w-screen flex-col bg-[#FFFDF9] text-stone-900"
             >
-              {/* Sticky Royal Top Header */}
-              <div
-                className={`relative shrink-0 bg-gradient-to-r ${palette.bannerGradient} px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-16 text-white shadow-md`}
-              >
-                <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setFullProfileUser(null)}
-                    aria-label="Back from full profile"
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-black/25 text-white backdrop-blur-xs hover:bg-black/40"
-                  >
-                    <ArrowLeft className="h-5 w-5" />
-                  </button>
-
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
-                        presence.isOnline
-                          ? "bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-300/60"
-                          : "bg-black/30 text-stone-200 ring-1 ring-white/20"
-                      }`}
+              {/* Single Scroll Container: Half-Screen Hero DP + Full Details Below (Zero Clipping) */}
+              <div className="relative flex-1 overflow-y-auto bg-[#FFFDF9]">
+                {/* TOP HALF: Full-Bleed Half-Screen Hero DP */}
+                <div className="relative h-[46dvh] min-h-[300px] max-h-[460px] w-full overflow-hidden bg-[#1D0F16]">
+                  {hasHeroPhoto ? (
+                    <img
+                      key={fullProfileUser.dp}
+                      src={fullProfileUser.dp}
+                      alt={fullProfileUser.name}
+                      referrerPolicy="no-referrer"
+                      decoding="async"
+                      onError={() => setFullProfileImgError(true)}
+                      className="h-full w-full object-cover object-[50%_22%]"
+                    />
+                  ) : (
+                    <div
+                      className="relative flex h-full w-full items-center justify-center"
+                      style={{
+                        background: `linear-gradient(145deg, ${presetSpec.bgFrom}, ${presetSpec.bgTo})`,
+                      }}
                     >
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          presence.isOnline
-                            ? "animate-pulse bg-emerald-400"
-                            : "bg-stone-300"
-                        }`}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 opacity-35"
+                        style={{
+                          background: `radial-gradient(circle at 50% 44%, ${presetSpec.ring}, transparent 62%)`,
+                        }}
                       />
-                      <span>{presence.statusText}</span>
-                    </span>
-                    {!isOwnFullProfile && profile && (
+                      <div className="relative flex flex-col items-center">
+                        <div
+                          className="flex h-36 w-36 items-center justify-center rounded-full border-4 shadow-[0_18px_48px_rgba(0,0,0,0.42)]"
+                          style={{
+                            borderColor: presetSpec.ring,
+                            background: `linear-gradient(135deg, ${presetSpec.bgFrom}, ${presetSpec.bgTo})`,
+                            color: presetSpec.accent,
+                          }}
+                        >
+                          <span className="font-display text-5xl font-black tracking-tight">
+                            {heroInitials || "TU"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Top Scrim for Floating Header Controls */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 via-black/25 to-transparent"
+                  />
+                  {/* Bottom Scrim Blending Smoothly Into Details Sheet */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/55 via-black/15 to-transparent"
+                  />
+
+                  {/* Floating Top Bar */}
+                  <div className="absolute inset-x-0 top-0 z-20 px-4 pt-[max(0.9rem,env(safe-area-inset-top))]">
+                    <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
                       <button
                         type="button"
-                        onClick={() => {
-                          const target = {
-                            partyId: fullProfileUser.partyId,
-                            name: fullProfileUser.name,
-                            dp: fullProfileUser.dp,
-                          };
-                          setFullProfileUser(null);
-                          openReportAccountModal(target);
-                        }}
-                        aria-label="Report account"
-                        className="flex h-10 w-10 items-center justify-center rounded-full bg-black/25 text-white hover:bg-rose-600/80"
+                        onClick={() => setFullProfileUser(null)}
+                        aria-label="Back from full profile"
+                        className="flex h-10 w-10 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55"
                       >
-                        <Flag className="h-4 w-4" />
+                        <ArrowLeft className="h-5 w-5" />
                       </button>
-                    )}
+
+                      <div className="flex items-center gap-2">
+                        {isActivelyHostingLive ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#FF1744] to-[#F43F5E] px-3 py-1 text-[11px] font-black tracking-wider text-white shadow-[0_4px_16px_rgba(255,23,68,0.55)] ring-1 ring-white/40">
+                            <span className="inline-flex h-2.5 items-end gap-[2px]">
+                              <span className="h-2.5 w-[2px] animate-pulse rounded-full bg-white" />
+                              <span className="h-1.5 w-[2px] animate-bounce rounded-full bg-white" />
+                              <span className="h-2 w-[2px] animate-pulse rounded-full bg-white" />
+                            </span>
+                            <span>LIVE</span>
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold backdrop-blur-md ${
+                              presence.isOnline
+                                ? "bg-emerald-950/60 text-emerald-100 ring-1 ring-emerald-400/70"
+                                : "bg-black/45 text-stone-100 ring-1 ring-white/25"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                presence.isOnline
+                                  ? "animate-pulse bg-emerald-400"
+                                  : "bg-stone-300"
+                              }`}
+                            />
+                            <span>{presence.combinedText}</span>
+                          </span>
+                        )}
+
+                        {!isOwnFullProfile && profile && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = {
+                                partyId: fullProfileUser.partyId,
+                                name: fullProfileUser.name,
+                                dp: fullProfileUser.dp,
+                              };
+                              setFullProfileUser(null);
+                              openReportAccountModal(target);
+                            }}
+                            aria-label="Report account"
+                            className="flex h-10 w-10 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md hover:bg-rose-600/85"
+                          >
+                            <Flag className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Scrollable Full Profile Body */}
-              <div className="relative flex-1 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-                <div className="mx-auto max-w-2xl">
-                  {/* Large Centered Full-View Circular DP */}
-                  <div className="-mt-16 flex flex-col items-center text-center">
-                    <div className="rounded-full bg-[#FFFDF9] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
-                      <PartyAvatar
-                        dp={fullProfileUser.dp}
-                        name={fullProfileUser.name}
-                        level={lv.level}
-                        frameId={fullProfileUser.equippedFrameId}
-                        showFrame
-                        size="2xl"
-                      />
+                {/* BOTTOM HALF: Details Sheet */}
+                <div className="relative z-10 -mt-6 rounded-t-[28px] bg-[#FFFDF9] px-4 pt-5 pb-6 shadow-[0_-10px_28px_rgba(0,0,0,0.16)]">
+                  <div className="mx-auto max-w-2xl">
+                    {/* Identity Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="font-display text-2xl font-extrabold text-stone-950">
+                            {fullProfileUser.name}
+                          </h2>
+                          <span
+                            className="text-xl leading-none"
+                            title={fullProfileUser.country}
+                          >
+                            {getCountryMeta(fullProfileUser.country).flag}
+                          </span>
+                          {isOfficial && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-[#2C101D] px-2 py-0.5 text-[10px] font-black text-[#FDE047]">
+                              <Crown className="h-3 w-3" />
+                              <span>OFFICIAL</span>
+                            </span>
+                          )}
+                          {!isOfficial && isAdmin && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-700 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              <ShieldCheck className="h-3 w-3" />
+                              <span>ADMIN</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <PartyLevelBadge xp={safeXp} size="sm" />
+                          <span
+                            className={`font-mono-tabular inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${
+                              fullProfileUser.gender === "female"
+                                ? "border-rose-200 bg-rose-50 text-rose-600"
+                                : fullProfileUser.gender === "male"
+                                  ? "border-sky-200 bg-sky-50 text-sky-600"
+                                  : "border-purple-200 bg-purple-50 text-purple-600"
+                            }`}
+                          >
+                            {genderGlyph}
+                            {fullProfileUser.age !== null ? ` ${fullProfileUser.age}` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard
+                                .writeText(fullProfileUser.partyId)
+                                .catch(() => {});
+                              onToast(`Copied ID ${fullProfileUser.partyId}`);
+                            }}
+                            className="font-mono-tabular inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-700 hover:bg-stone-200"
+                          >
+                            <span>ID: {fullProfileUser.partyId}</span>
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                      <h2 className="font-display text-2xl font-extrabold text-stone-950">
-                        {fullProfileUser.name}
-                      </h2>
-                      <span className="text-xl leading-none" title={fullProfileUser.country}>
-                        {getCountryMeta(fullProfileUser.country).flag}
-                      </span>
-                      {isOfficial && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[#2C101D] px-2 py-0.5 text-[10px] font-black text-[#FDE047]">
-                          <Crown className="h-3 w-3" />
-                          <span>OFFICIAL</span>
-                        </span>
-                      )}
-                      {!isOfficial && isAdmin && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-indigo-700 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          <ShieldCheck className="h-3 w-3" />
-                          <span>ADMIN</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-                      <PartyLevelBadge xp={safeXp} size="sm" />
-                      <span
-                        className={`font-mono-tabular inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${
-                          fullProfileUser.gender === "female"
-                            ? "border-rose-200 bg-rose-50 text-rose-600"
-                            : fullProfileUser.gender === "male"
-                              ? "border-sky-200 bg-sky-50 text-sky-600"
-                              : "border-purple-200 bg-purple-50 text-purple-600"
-                        }`}
-                      >
-                        {genderGlyph}
-                        {fullProfileUser.age !== null ? ` ${fullProfileUser.age}` : ""}
-                      </span>
+                    {/* Attractive LIVE NOW Option — Shown ONLY when user is actively hosting LIVE */}
+                    {isActivelyHostingLive && (
                       <button
                         type="button"
+                        disabled={Boolean(fullProfileUser.isBlacklistedByMe)}
                         onClick={() => {
-                          void navigator.clipboard
-                            .writeText(fullProfileUser.partyId)
-                            .catch(() => {});
-                          onToast(`Copied ID ${fullProfileUser.partyId}`);
+                          if (activeRoom && activeRoom.roomId === fullProfileUser.liveRoomId) {
+                            setFullProfileUser(null);
+                            return;
+                          }
+                          const rid = fullProfileUser.liveRoomId!;
+                          const locked = Boolean(fullProfileUser.liveRoomLocked);
+                          const title =
+                            fullProfileUser.liveRoomTitle ||
+                            `${fullProfileUser.name}'s Room`;
+                          setFullProfileUser(null);
+                          handleJoinRoom(rid, locked, title);
                         }}
-                        className="font-mono-tabular inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-700 hover:bg-stone-200"
+                        className="group relative mt-4 flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl bg-gradient-to-r from-[#FF1744] via-[#E11D48] to-[#9F1239] p-3.5 text-left text-white shadow-[0_10px_24px_-6px_rgba(225,29,72,0.62)] transition-transform active:scale-[0.99] disabled:opacity-60"
                       >
-                        <span>ID: {fullProfileUser.partyId}</span>
-                        <Copy className="h-3 w-3" />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-10 -right-10 h-28 w-28 rounded-full bg-amber-300/25 blur-2xl"
+                        />
+                        <div className="relative flex min-w-0 items-center gap-3">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/20 ring-1 ring-white/40 backdrop-blur-xs">
+                            <Radio className="h-5 w-5 animate-pulse text-white" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-white px-1.5 py-0.5 text-[9px] font-black tracking-wider text-[#E11D48]">
+                                LIVE NOW
+                              </span>
+                              <span className="text-[11px] font-bold text-rose-100">
+                                {isOwnFullProfile ? "You are Live" : "Hosting a Room"}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-sm font-extrabold text-white">
+                              {fullProfileUser.liveRoomTitle ||
+                                `${fullProfileUser.name}'s Live Room`}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="relative shrink-0 rounded-full bg-white px-3.5 py-1.5 text-xs font-black text-[#E11D48] shadow-sm transition-transform group-hover:scale-105">
+                          {activeRoom && activeRoom.roomId === fullProfileUser.liveRoomId
+                            ? "In Room"
+                            : "Join Live"}
+                        </span>
                       </button>
-                    </div>
+                    )}
 
+                    {/* Bio */}
                     {fullProfileUser.bio && (
-                      <p className="mt-3 max-w-md rounded-2xl border border-stone-200/80 bg-white px-4 py-2.5 text-xs leading-relaxed font-medium text-stone-600 shadow-xs">
+                      <p className="mt-3.5 rounded-2xl border border-stone-200/80 bg-white px-4 py-2.5 text-xs leading-relaxed font-medium text-stone-600 shadow-xs">
                         {fullProfileUser.bio}
                       </p>
                     )}
-                  </div>
 
-                  {/* Presence & Activity Timestamps Card */}
-                  <div className="mt-4 grid grid-cols-2 gap-2.5">
-                    <div className="rounded-2xl border border-stone-200/80 bg-white p-3.5 shadow-xs">
-                      <p className="text-[10px] font-extrabold tracking-wide text-stone-400 uppercase">
-                        Live Status
-                      </p>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <span
-                          className={`h-2.5 w-2.5 rounded-full ${
-                            presence.isOnline ? "bg-emerald-500" : "bg-stone-400"
-                          }`}
-                        />
-                        <span
-                          className={`text-sm font-extrabold ${
-                            presence.isOnline ? "text-emerald-700" : "text-stone-700"
-                          }`}
-                        >
-                          {presence.statusText}
-                        </span>
-                      </div>
-                      <p className="font-mono-tabular mt-1 text-[11px] font-medium text-stone-500">
-                        {presence.detailText}
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl border border-stone-200/80 bg-white p-3.5 shadow-xs">
-                      <p className="text-[10px] font-extrabold tracking-wide text-stone-400 uppercase">
-                        Online / Offline Log
-                      </p>
-                      <p className="font-mono-tabular mt-1 truncate text-[11px] font-semibold text-emerald-700">
-                        On: {onlineStamp}
-                      </p>
-                      <p className="font-mono-tabular mt-0.5 truncate text-[11px] font-semibold text-stone-500">
-                        Off: {offlineStamp}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Social Metrics Card */}
-                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl border border-stone-200/80 bg-white p-3.5 text-center shadow-xs">
-                    <div>
-                      <p className="font-mono-tabular text-lg font-extrabold text-stone-950">
-                        {(fullProfileUser.friendsCount ?? 0).toLocaleString("en-IN")}
-                      </p>
-                      <p className="text-[11px] font-semibold text-stone-500">Friends</p>
-                    </div>
-                    <div>
-                      <p className="font-mono-tabular text-lg font-extrabold text-stone-950">
-                        {(fullProfileUser.followersCount ?? 0).toLocaleString("en-IN")}
-                      </p>
-                      <p className="text-[11px] font-semibold text-stone-500">Fans</p>
-                    </div>
-                    <div>
-                      <p className="font-mono-tabular text-lg font-extrabold text-stone-950">
-                        {(fullProfileUser.followingCount ?? 0).toLocaleString("en-IN")}
-                      </p>
-                      <p className="text-[11px] font-semibold text-stone-500">Following</p>
-                    </div>
-                  </div>
-
-                  {/* Wealth Level & Weekly Top 3 Supporters */}
-                  <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    {/* Social Metrics Card */}
+                    <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-2xl border border-stone-200/80 bg-white p-3.5 text-center shadow-xs">
                       <div>
-                        <p className="text-xs font-extrabold text-stone-900">
-                          Wealth Lv.{lv.level} · {lv.tierTitle}
+                        <p className="font-mono-tabular text-lg font-extrabold text-stone-950">
+                          {(fullProfileUser.friendsCount ?? 0).toLocaleString("en-IN")}
                         </p>
-                        <p className="font-mono-tabular mt-0.5 text-[11px] font-semibold text-stone-500">
-                          {safeXp.toLocaleString("en-IN")} /{" "}
-                          {lv.nextLevelXp.toLocaleString("en-IN")} Wealth XP
-                        </p>
+                        <p className="text-[11px] font-semibold text-stone-500">Friends</p>
                       </div>
-                      <div className="text-right">
-                        <p className="font-mono-tabular text-sm font-extrabold text-[#E11D48]">
-                          {lv.progressPercent}%
+                      <div>
+                        <p className="font-mono-tabular text-lg font-extrabold text-stone-950">
+                          {(fullProfileUser.followersCount ?? 0).toLocaleString("en-IN")}
                         </p>
-                        <p className="text-[10px] font-semibold text-stone-500">
-                          To Lv.{lv.level + 1}
+                        <p className="text-[11px] font-semibold text-stone-500">Fans</p>
+                      </div>
+                      <div>
+                        <p className="font-mono-tabular text-lg font-extrabold text-stone-950">
+                          {(fullProfileUser.followingCount ?? 0).toLocaleString("en-IN")}
                         </p>
+                        <p className="text-[11px] font-semibold text-stone-500">Following</p>
                       </div>
                     </div>
-                    <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-stone-200">
-                      <div
-                        className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
-                        style={{ width: `${lv.progressPercent}%` }}
-                      />
-                    </div>
-                  </div>
 
-                  <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                          <Trophy className="h-4 w-4" />
+                    {/* Top Contributors Card — Top 3 DPs Visible Outside, Tap Opens Full Gifters Page */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProfileContributorsModal({
+                          partyId: fullProfileUser.partyId,
+                          name: fullProfileUser.name,
+                          supporters: allContributors,
+                        })
+                      }
+                      className="mt-3 flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-white to-orange-50/70 p-3.5 text-left shadow-xs transition-all hover:border-amber-300 hover:shadow-sm active:scale-[0.99]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-sm">
+                          <Trophy className="h-5 w-5" />
                         </span>
-                        <div>
+                        <div className="min-w-0">
                           <p className="text-xs font-extrabold text-stone-900">
-                            Weekly Top 3 Supporters
+                            Top Contributors
                           </p>
-                          <p className="text-[10px] text-stone-500">
-                            Mon–Sun IST · Auto-clears Monday 12:00 AM
+                          <p className="truncate text-[10px] font-semibold text-stone-500">
+                            {allContributors.length > 0
+                              ? `${allContributors.length} gifter${allContributors.length === 1 ? "" : "s"} · Tap to view all`
+                              : "No gifts this week yet"}
                           </p>
                         </div>
                       </div>
-                      <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-                        Top 3
-                      </span>
-                    </div>
-                    {fullWeeklyTop3.length === 0 ? (
-                      <p className="mt-2.5 text-xs text-stone-500">
-                        No gifts received this week yet.
-                      </p>
-                    ) : (
-                      <div className="mt-3 space-y-2">
-                        {fullWeeklyTop3.map((sup, idx) => (
-                          <button
-                            key={sup.partyId}
-                            type="button"
-                            onClick={() => {
-                              setFullProfileUser(null);
-                              void handleInspectUser(sup.partyId);
-                            }}
-                            className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-stone-100 bg-stone-50 px-3 py-2 text-left transition-colors hover:bg-amber-50/60"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <span
-                                className={`font-mono-tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-black ${
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        {top3Contributors.length > 0 ? (
+                          <div className="flex items-center -space-x-2.5">
+                            {top3Contributors.map((sup, idx) => (
+                              <div
+                                key={sup.partyId}
+                                className={`relative rounded-full p-[2px] shadow-sm ${
                                   idx === 0
-                                    ? "bg-amber-400 text-stone-950"
+                                    ? "z-30 bg-gradient-to-br from-amber-300 to-amber-500"
                                     : idx === 1
-                                      ? "bg-stone-300 text-stone-900"
-                                      : "bg-amber-700/80 text-white"
+                                      ? "z-20 bg-gradient-to-br from-slate-200 to-slate-400"
+                                      : "z-10 bg-gradient-to-br from-orange-300 to-amber-700"
                                 }`}
+                                title={`#${idx + 1} ${sup.name}`}
                               >
-                                #{idx + 1}
-                              </span>
-                              <PartyAvatar
-                                dp={sup.dp}
-                                name={sup.name}
-                                level={sup.level}
-                                frameId={sup.equippedFrameId}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-extrabold text-stone-900">
-                                  {sup.name}
-                                </p>
-                                <p className="font-mono-tabular text-[10px] text-stone-500">
-                                  ID: {sup.partyId} · {sup.giftsCount} gift{sup.giftsCount === 1 ? "" : "s"}
-                                </p>
+                                <PartyAvatar
+                                  dp={sup.dp}
+                                  name={sup.name}
+                                  level={sup.level}
+                                  size="sm"
+                                />
+                                <span
+                                  className={`font-mono-tabular absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1 text-[8px] leading-[12px] font-black shadow-xs ${
+                                    idx === 0
+                                      ? "bg-amber-400 text-stone-950"
+                                      : idx === 1
+                                        ? "bg-slate-200 text-slate-900"
+                                        : "bg-amber-700 text-white"
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
                               </div>
-                            </div>
-                            <span className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-100/80 px-2 py-1 text-xs font-black text-amber-900">
-                              <Coins className="h-3 w-3 text-amber-600" />
-                              {sup.coins.toLocaleString("en-IN")}
-                            </span>
-                          </button>
-                        ))}
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="rounded-lg bg-amber-100/70 px-2 py-1 text-[10px] font-bold text-amber-800">
+                            Open
+                          </span>
+                        )}
+                        <ChevronRight className="h-4 w-4 text-amber-700" />
                       </div>
-                    )}
+                    </button>
+
+                    {/* Wealth Level Bar */}
+                    <div className="mt-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-extrabold text-stone-900">
+                            Wealth Lv.{lv.level} · {lv.tierTitle}
+                          </p>
+                          <p className="font-mono-tabular mt-0.5 text-[11px] font-semibold text-stone-500">
+                            {safeXp.toLocaleString("en-IN")} /{" "}
+                            {lv.nextLevelXp.toLocaleString("en-IN")} Wealth XP
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-mono-tabular text-sm font-extrabold text-[#E11D48]">
+                            {lv.progressPercent}%
+                          </p>
+                          <p className="text-[10px] font-semibold text-stone-500">
+                            To Lv.{lv.level + 1}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-stone-200">
+                        <div
+                          className={`h-full rounded-full bg-gradient-to-r ${palette.xpBarGradient}`}
+                          style={{ width: `${lv.progressPercent}%` }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -10602,27 +10750,6 @@ export function LivePartyRoomView({
                         <Mail className="h-4 w-4 text-sky-600" />
                         <span>PM</span>
                       </button>
-
-                      {!activeRoom &&
-                        fullProfileUser.liveRoomId &&
-                        !fullProfileUser.isBlacklistedByMe && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const rid = fullProfileUser.liveRoomId!;
-                              const locked = Boolean(fullProfileUser.liveRoomLocked);
-                              const title =
-                                fullProfileUser.liveRoomTitle ||
-                                `${fullProfileUser.name}'s Room`;
-                              setFullProfileUser(null);
-                              handleJoinRoom(rid, locked, title);
-                            }}
-                            className="flex h-11 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-5 text-xs font-extrabold text-white hover:bg-emerald-500"
-                          >
-                            <Radio className="h-4 w-4" />
-                            <span>Join Live</span>
-                          </button>
-                        )}
 
                       <button
                         type="button"
@@ -10690,6 +10817,232 @@ export function LivePartyRoomView({
                         </button>
                       </>
                     )
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
+
+      {/* ================================================================= */}
+      {/* MODAL 4C: DEDICATED FULL-SCREEN TOP CONTRIBUTORS (ALL GIFTERS)    */}
+      {/* ================================================================= */}
+      <AnimatePresence>
+        {profileContributorsModal && (() => {
+          const list = profileContributorsModal.supporters;
+          const top1 = list[0];
+          const top2 = list[1];
+          const top3 = list[2];
+          const openContributor = (partyId: string) => {
+            setProfileContributorsModal(null);
+            setFullProfileUser(null);
+            void handleInspectUser(partyId);
+          };
+
+          return (
+            <motion.div
+              key="profile-contributors-full-page"
+              initial={{ opacity: 0, x: 28 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 28 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 z-[190] flex h-[100dvh] w-screen flex-col bg-[#FFFDF9] text-stone-900"
+            >
+              {/* Royal Header */}
+              <div className="shrink-0 bg-gradient-to-r from-[#2D0E1D] via-[#6B1531] to-[#9A3412] px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-4 text-white shadow-md">
+                <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setProfileContributorsModal(null)}
+                      aria-label="Back from contributors"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs hover:bg-white/25"
+                    >
+                      <ArrowLeft className="h-5 w-5" />
+                    </button>
+                    <div className="min-w-0">
+                      <h2 className="truncate font-display text-lg font-extrabold">
+                        Top Contributors
+                      </h2>
+                      <p className="truncate text-[11px] font-medium text-amber-100/90">
+                        {profileContributorsModal.name} · {list.length} weekly gifter
+                        {list.length === 1 ? "" : "s"} (Mon–Sun IST)
+                      </p>
+                    </div>
+                  </div>
+                  <Trophy className="h-6 w-6 shrink-0 text-amber-300" />
+                </div>
+              </div>
+
+              {/* Scrollable Podium + Full Ranked List */}
+              <div className="flex-1 overflow-y-auto px-4 pt-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+                <div className="mx-auto max-w-2xl">
+                  {list.length === 0 ? (
+                    <div className="rounded-3xl border border-stone-200 bg-white p-10 text-center shadow-xs">
+                      <Gift className="mx-auto h-10 w-10 text-amber-500" />
+                      <p className="mt-3 text-sm font-extrabold text-stone-900">
+                        No contributors yet this week
+                      </p>
+                      <p className="mt-1 text-xs text-stone-500">
+                        Send a gift to become the #1 Top Contributor!
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Royal Top 3 Podium */}
+                      <div className="mb-5 grid grid-cols-3 items-end gap-2 rounded-3xl border border-amber-200/80 bg-gradient-to-b from-[#3A1023] via-[#591832] to-[#260917] px-3 pt-6 pb-4 text-white shadow-lg">
+                        {/* Rank #2 */}
+                        <div className="flex flex-col items-center text-center">
+                          {top2 ? (
+                            <button
+                              type="button"
+                              onClick={() => openContributor(top2.partyId)}
+                              className="flex flex-col items-center"
+                            >
+                              <div className="relative rounded-full bg-gradient-to-br from-slate-100 to-slate-400 p-[3px] shadow-md">
+                                <PartyAvatar
+                                  dp={top2.dp}
+                                  name={top2.name}
+                                  level={top2.level}
+                                  frameId={top2.equippedFrameId}
+                                  size="md"
+                                />
+                                <span className="font-mono-tabular absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-slate-200 px-1.5 text-[9px] font-black text-slate-900 shadow-xs">
+                                  #2
+                                </span>
+                              </div>
+                              <p className="mt-2.5 max-w-[92px] truncate text-[11px] font-extrabold text-white">
+                                {top2.name}
+                              </p>
+                              <p className="font-mono-tabular mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-200">
+                                <Coins className="h-3 w-3 text-amber-300" />
+                                {top2.coins.toLocaleString("en-IN")}
+                              </p>
+                            </button>
+                          ) : (
+                            <div className="h-20" />
+                          )}
+                        </div>
+
+                        {/* Rank #1 (Center Elevated) */}
+                        <div className="flex flex-col items-center text-center">
+                          {top1 && (
+                            <button
+                              type="button"
+                              onClick={() => openContributor(top1.partyId)}
+                              className="flex flex-col items-center"
+                            >
+                              <Crown className="mb-1 h-6 w-6 text-amber-300 drop-shadow-[0_2px_6px_rgba(251,191,36,0.7)]" />
+                              <div className="relative rounded-full bg-gradient-to-br from-amber-200 via-yellow-400 to-amber-600 p-[3.5px] shadow-[0_0_24px_rgba(251,191,36,0.45)]">
+                                <PartyAvatar
+                                  dp={top1.dp}
+                                  name={top1.name}
+                                  level={top1.level}
+                                  frameId={top1.equippedFrameId}
+                                  size="lg"
+                                />
+                                <span className="font-mono-tabular absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-amber-400 px-2 text-[10px] font-black text-stone-950 shadow-xs">
+                                  #1
+                                </span>
+                              </div>
+                              <p className="mt-3 max-w-[106px] truncate text-xs font-extrabold text-amber-100">
+                                {top1.name}
+                              </p>
+                              <p className="font-mono-tabular mt-0.5 inline-flex items-center gap-0.5 text-[11px] font-black text-amber-300">
+                                <Coins className="h-3.5 w-3.5" />
+                                {top1.coins.toLocaleString("en-IN")}
+                              </p>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Rank #3 */}
+                        <div className="flex flex-col items-center text-center">
+                          {top3 ? (
+                            <button
+                              type="button"
+                              onClick={() => openContributor(top3.partyId)}
+                              className="flex flex-col items-center"
+                            >
+                              <div className="relative rounded-full bg-gradient-to-br from-orange-300 to-amber-700 p-[3px] shadow-md">
+                                <PartyAvatar
+                                  dp={top3.dp}
+                                  name={top3.name}
+                                  level={top3.level}
+                                  frameId={top3.equippedFrameId}
+                                  size="md"
+                                />
+                                <span className="font-mono-tabular absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-amber-700 px-1.5 text-[9px] font-black text-white shadow-xs">
+                                  #3
+                                </span>
+                              </div>
+                              <p className="mt-2.5 max-w-[92px] truncate text-[11px] font-extrabold text-white">
+                                {top3.name}
+                              </p>
+                              <p className="font-mono-tabular mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-200">
+                                <Coins className="h-3 w-3 text-amber-300" />
+                                {top3.coins.toLocaleString("en-IN")}
+                              </p>
+                            </button>
+                          ) : (
+                            <div className="h-20" />
+                          )}
+                        </div>
+                      </div>
+
+                      {/* All Gifters Ranked List */}
+                      <div className="space-y-2">
+                        {list.map((sup, idx) => (
+                          <button
+                            key={sup.partyId}
+                            type="button"
+                            onClick={() => openContributor(sup.partyId)}
+                            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white px-3.5 py-2.5 text-left shadow-xs transition-colors hover:border-amber-300 hover:bg-amber-50/50"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`font-mono-tabular flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black ${
+                                  idx === 0
+                                    ? "bg-amber-400 text-stone-950"
+                                    : idx === 1
+                                      ? "bg-slate-300 text-slate-900"
+                                      : idx === 2
+                                        ? "bg-amber-700 text-white"
+                                        : "bg-stone-100 text-stone-600"
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              <PartyAvatar
+                                dp={sup.dp}
+                                name={sup.name}
+                                level={sup.level}
+                                frameId={sup.equippedFrameId}
+                                showFrame
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="truncate text-xs font-extrabold text-stone-900">
+                                    {sup.name}
+                                  </p>
+                                  <PartyLevelBadge level={sup.level} size="xs" />
+                                </div>
+                                <p className="font-mono-tabular text-[10px] text-stone-500">
+                                  ID: {sup.partyId} · {sup.giftsCount} gift
+                                  {sup.giftsCount === 1 ? "" : "s"}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="font-mono-tabular inline-flex shrink-0 items-center gap-1 rounded-xl bg-amber-100/85 px-2.5 py-1 text-xs font-black text-amber-900">
+                              <Coins className="h-3.5 w-3.5 text-amber-600" />
+                              {sup.coins.toLocaleString("en-IN")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -11910,112 +12263,115 @@ export function LivePartyRoomView({
 
             return (
               <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setConnectionsModal(null)}
-                className="fixed inset-0 z-[185] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+                key="connections-full-page"
+                initial={{ opacity: 0, x: 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 24 }}
+                transition={{ duration: 0.2 }}
+                className="fixed inset-0 z-[185] flex h-[100dvh] w-screen flex-col bg-[#FFFDF9] text-slate-900"
               >
-                <motion.div
-                  initial={{ scale: 0.94, y: 14 }}
-                  animate={{ scale: 1, y: 0 }}
-                  exit={{ scale: 0.94, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="font-display truncate text-base font-extrabold text-slate-900">
-                        My Social Circle
-                      </h3>
-                      <p className="flex items-center gap-1 text-[11px] font-bold text-slate-500">
-                        <Lock className="h-3 w-3 text-rose-600" />
-                        <span>Private · Only visible to you</span>
-                      </p>
+                {/* Sticky Top Header */}
+                <div className="shrink-0 border-b border-slate-200 bg-white px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-3">
+                  <div className="mx-auto max-w-2xl">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setConnectionsModal(null)}
+                          aria-label="Back from social circle"
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        >
+                          <ArrowLeft className="h-5 w-5" />
+                        </button>
+                        <div className="min-w-0">
+                          <h3 className="font-display truncate text-base font-extrabold text-slate-900">
+                            My Social Circle
+                          </h3>
+                          <p className="flex items-center gap-1 text-[11px] font-bold text-slate-500">
+                            <Lock className="h-3 w-3 text-rose-600" />
+                            <span>Private · Only visible to you</span>
+                          </p>
+                        </div>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setConnectionsModal(null)}
-                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
 
-                  {/* Friends / Followers / Following 3-Tab Switcher */}
-                  <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-slate-100 p-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConnectionsModal((prev) =>
-                          prev ? { ...prev, tab: "friends" } : null
-                        )
-                      }
-                      className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
-                        connectionsModal.tab === "friends"
-                          ? "bg-emerald-600 text-white shadow-xs"
-                          : "text-slate-600 hover:bg-white/80"
-                      }`}
-                    >
-                      Friends ({connectionsModal.friends.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConnectionsModal((prev) =>
-                          prev ? { ...prev, tab: "followers" } : null
-                        )
-                      }
-                      className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
-                        connectionsModal.tab === "followers"
-                          ? "bg-rose-600 text-white shadow-xs"
-                          : "text-slate-600 hover:bg-white/80"
-                      }`}
-                    >
-                      Followers ({connectionsModal.followers.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConnectionsModal((prev) =>
-                          prev ? { ...prev, tab: "following" } : null
-                        )
-                      }
-                      className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
-                        connectionsModal.tab === "following"
-                          ? "bg-rose-600 text-white shadow-xs"
-                          : "text-slate-600 hover:bg-white/80"
-                      }`}
-                    >
-                      Following ({connectionsModal.following.length})
-                    </button>
-                  </div>
+                    {/* Friends / Followers / Following 3-Tab Switcher */}
+                    <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-slate-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConnectionsModal((prev) =>
+                            prev ? { ...prev, tab: "friends" } : null
+                          )
+                        }
+                        className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
+                          connectionsModal.tab === "friends"
+                            ? "bg-emerald-600 text-white shadow-xs"
+                            : "text-slate-600 hover:bg-white/80"
+                        }`}
+                      >
+                        Friends ({connectionsModal.friends.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConnectionsModal((prev) =>
+                            prev ? { ...prev, tab: "followers" } : null
+                          )
+                        }
+                        className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
+                          connectionsModal.tab === "followers"
+                            ? "bg-rose-600 text-white shadow-xs"
+                            : "text-slate-600 hover:bg-white/80"
+                        }`}
+                      >
+                        Followers ({connectionsModal.followers.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConnectionsModal((prev) =>
+                            prev ? { ...prev, tab: "following" } : null
+                          )
+                        }
+                        className={`h-9 rounded-xl text-[11px] font-extrabold transition-colors ${
+                          connectionsModal.tab === "following"
+                            ? "bg-rose-600 text-white shadow-xs"
+                            : "text-slate-600 hover:bg-white/80"
+                        }`}
+                      >
+                        Following ({connectionsModal.following.length})
+                      </button>
+                    </div>
 
-                  {/* Search Input */}
-                  <div className="relative mt-3">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={connectionsModal.search}
-                      onChange={(e) =>
-                        setConnectionsModal((prev) =>
-                          prev ? { ...prev, search: e.target.value } : null
-                        )
-                      }
-                      placeholder="Search by name or Team Party ID..."
-                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
-                    />
+                    {/* Search Input */}
+                    <div className="relative mt-3">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={connectionsModal.search}
+                        onChange={(e) =>
+                          setConnectionsModal((prev) =>
+                            prev ? { ...prev, search: e.target.value } : null
+                          )
+                        }
+                        placeholder="Search by name or Team Party ID..."
+                        className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
+                      />
+                    </div>
                   </div>
+                </div>
 
-                  {/* Scrollable Connections List */}
-                  <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+                {/* Full-Height Scrollable Connections List */}
+                <div className="flex-1 overflow-y-auto px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+                  <div className="mx-auto max-w-2xl space-y-2">
                     {connectionsModal.loading ? (
-                      <div className="flex flex-col items-center justify-center gap-2 py-10 text-slate-500">
+                      <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-500">
                         <RefreshCw className="h-5 w-5 animate-spin text-rose-600" />
                         <p className="text-xs font-semibold">Loading your list...</p>
                       </div>
                     ) : visibleList.length === 0 ? (
-                      <p className="py-10 text-center text-xs text-slate-500">
+                      <p className="py-12 text-center text-xs text-slate-500">
                         {q
                           ? `No matches found for "${connectionsModal.search.trim()}".`
                           : connectionsModal.tab === "friends"
@@ -12030,7 +12386,7 @@ export function LivePartyRoomView({
                         return (
                           <div
                             key={u.partyId}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5"
+                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs"
                           >
                             <button
                               type="button"
@@ -12118,7 +12474,7 @@ export function LivePartyRoomView({
                       })
                     )}
                   </div>
-                </motion.div>
+                </div>
               </motion.div>
             );
           })()}

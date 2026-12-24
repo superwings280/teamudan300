@@ -365,30 +365,61 @@ export function formatSmartMessageTime(
   }
 }
 
-export function formatOnlinePresenceLabel(user?: {
-  isOnline?: boolean;
-  lastOnlineAtIso?: string;
-  lastOfflineAtIso?: string;
-} | null): { isOnline: boolean; statusText: string; detailText: string } {
+export function formatRelativeAgo(iso?: string, nowMs = Date.now()): string {
+  if (!iso) return "";
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  const diffWeek = Math.floor(diffDay / 7);
+  if (diffWeek < 5) return `${diffWeek}w ago`;
+  try {
+    return new Date(ts).toLocaleDateString([], {
+      day: "numeric",
+      month: "short",
+    });
+  } catch {
+    return `${diffDay}d ago`;
+  }
+}
+
+export function formatOnlinePresenceLabel(
+  user?: {
+    isOnline?: boolean;
+    lastOnlineAtIso?: string;
+    lastOfflineAtIso?: string;
+  } | null,
+  nowMs = Date.now()
+): {
+  isOnline: boolean;
+  statusText: string;
+  detailText: string;
+  agoText: string;
+  combinedText: string;
+} {
   const online = Boolean(user?.isOnline);
-  const formatStamp = (iso?: string) => {
-    if (!iso) return "";
-    const label = formatSmartMessageTime(iso, { includeTimeForPast: true });
-    return label || "";
-  };
   if (online) {
-    const since = formatStamp(user?.lastOnlineAtIso);
     return {
       isOnline: true,
       statusText: "Online",
-      detailText: since ? `Online since ${since}` : "Online now",
+      detailText: "Online",
+      agoText: "",
+      combinedText: "Online",
     };
   }
-  const seen = formatStamp(user?.lastOfflineAtIso || user?.lastOnlineAtIso);
+  const ago = formatRelativeAgo(user?.lastOfflineAtIso || user?.lastOnlineAtIso, nowMs);
   return {
     isOnline: false,
     statusText: "Offline",
-    detailText: seen ? `Last seen ${seen}` : "Offline",
+    detailText: ago || "Offline",
+    agoText: ago,
+    combinedText: ago ? `Offline · ${ago}` : "Offline",
   };
 }
 
@@ -459,7 +490,12 @@ export function getWeeklyResetInfo(nowMs = Date.now()): {
 
 export function pruneWeeklyTopGifters<
   T extends { partyId?: string; coins?: number; giftsCount?: number }
->(supporters: T[] | undefined, savedWeekKey: string | undefined, nowMs = Date.now()): T[] {
+>(
+  supporters: T[] | undefined,
+  savedWeekKey: string | undefined,
+  nowMs = Date.now(),
+  limit = 3
+): T[] {
   const currentWeekKey = getWeeklyLiveRecordMeta(nowMs).weekStartDateKey;
   if (!savedWeekKey || savedWeekKey !== currentWeekKey || !Array.isArray(supporters)) {
     return [];
@@ -467,7 +503,7 @@ export function pruneWeeklyTopGifters<
   return supporters
     .filter((entry) => Boolean(entry?.partyId) && Number(entry?.coins || 0) > 0)
     .sort((a, b) => Number(b.coins || 0) - Number(a.coins || 0))
-    .slice(0, 3);
+    .slice(0, Math.max(1, Math.round(limit)));
 }
 
 export const PARTY_XP_REWARDS = {

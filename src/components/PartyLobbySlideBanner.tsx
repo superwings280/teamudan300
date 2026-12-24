@@ -570,7 +570,7 @@ export function PartyLobbySlideBanner({
         onPointerCancel={handlePointerCancel}
         className="relative mx-auto w-full max-w-[985px] touch-pan-y select-none overflow-hidden rounded-2xl border border-[#D4A24C]/70 bg-[#1A0610] shadow-[0_14px_34px_-16px_rgba(32,10,20,0.65)]"
       >
-        <div className="relative min-h-[168px] w-full sm:min-h-[192px]">
+        <div className="relative aspect-[985/270] w-full overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>
             {activeSlide === "agency" ? (
               <motion.div
@@ -596,7 +596,7 @@ export function PartyLobbySlideBanner({
                     openModalForSlide("agency");
                   }
                 }}
-                className="group relative flex min-h-[168px] w-full cursor-pointer items-center overflow-hidden px-5 py-4 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:min-h-[192px] sm:px-7 sm:py-5"
+                className="group relative flex h-full w-full cursor-pointer items-center justify-between gap-2 overflow-hidden px-3 py-1.5 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none min-[390px]:px-3.5 sm:gap-4 sm:px-6 sm:py-3 lg:px-8 lg:py-4"
               >
                 {/* Royal Ruby & 24k Gold Crown Artwork */}
                 <img
@@ -610,7 +610,7 @@ export function PartyLobbySlideBanner({
                 {/* Scrim guaranteeing WCAG contrast over artwork for full left-side copy */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#19040C]/95 via-[#280814]/82 to-[#280814]/15"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#19040C]/95 via-[#280814]/82 to-[#280814]/22"
                 />
                 {/* Subtle gilded top filigree line */}
                 <div
@@ -618,43 +618,41 @@ export function PartyLobbySlideBanner({
                   className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#FDE047]/20 via-[#FDE047] to-[#C8841E]/30 opacity-85"
                 />
 
-                <div className="relative z-10 flex w-full max-w-[78%] flex-col items-start gap-2 sm:max-w-[68%] sm:gap-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#B7791F] text-[#1F080D] shadow-md sm:h-8 sm:w-8">
-                      <Crown className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
-                    </span>
-                    <p className="text-[10px] font-extrabold tracking-[0.1em] text-[#FDE047] uppercase sm:text-[11px]">
+                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 sm:gap-3.5">
+                  <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#B7791F] text-[#1F080D] shadow-md sm:flex md:h-12 md:w-12">
+                    <Crown className="h-5 w-5 md:h-6 md:w-6" />
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col items-start justify-center">
+                    <p className="text-[7.5px] font-extrabold leading-none tracking-[0.06em] text-[#FDE047] uppercase min-[390px]:text-[8.5px] sm:text-[10px] md:text-[11px]">
                       {copy.agency.eyebrow}
                     </p>
+                    <h3 className="font-display mt-0.5 text-[10px] font-extrabold leading-[1.18] text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] min-[390px]:text-[11.5px] sm:mt-1 sm:text-[16px] sm:leading-snug md:text-[19px] lg:text-[22px]">
+                      {copy.agency.title}
+                    </h3>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0 text-[7px] font-semibold leading-tight text-amber-100/95 min-[390px]:text-[8px] sm:mt-1.5 sm:gap-x-2 sm:text-[11px] md:text-xs">
+                      <span className="inline-flex items-center gap-0.5 text-[#FEF08A] sm:gap-1">
+                        <BadgeCheck className="hidden h-3 w-3 shrink-0 sm:inline-block" />
+                        <span>{copy.agency.perks[0]}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-amber-300/60">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[#FEF08A] sm:gap-1">
+                        <Sparkles className="hidden h-3 w-3 shrink-0 sm:inline-block" />
+                        <span>{copy.agency.perks[1]}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-amber-300/60">
+                        ·
+                      </span>
+                      <span>{copy.agency.perks[2]}</span>
+                    </p>
                   </div>
-
-                  <h3 className="font-display text-[15px] font-extrabold leading-snug text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] sm:text-[20px]">
-                    {copy.agency.title}
-                  </h3>
-
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-amber-100/95 sm:text-xs">
-                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                      <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
-                      <span>{copy.agency.perks[0]}</span>
-                    </span>
-                    <span aria-hidden="true" className="text-amber-300/60">
-                      ·
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>{copy.agency.perks[1]}</span>
-                    </span>
-                    <span aria-hidden="true" className="text-amber-300/60">
-                      ·
-                    </span>
-                    <span>{copy.agency.perks[2]}</span>
-                  </p>
-
-                  <span className="mt-1 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#FEF08A]/85 bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-4 py-2 text-xs font-black text-[#1F080D] shadow-[0_6px_20px_-6px_rgba(253,224,71,0.75)] transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-5">
-                    <span>{copy.agency.cta}</span>
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                  </span>
                 </div>
+
+                <span className="relative z-10 inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-[#FEF08A]/85 bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-2.5 py-1 text-[8.5px] font-black whitespace-nowrap text-[#1F080D] shadow-[0_6px_18px_-6px_rgba(253,224,71,0.75)] transition-transform group-hover:scale-[1.02] min-[390px]:text-[9.5px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-xs md:px-5 md:py-2.5">
+                  <span>{copy.agency.cta}</span>
+                  <ArrowRight className="h-2.5 w-2.5 shrink-0 transition-transform group-hover:translate-x-0.5 sm:h-3.5 sm:w-3.5" />
+                </span>
               </motion.div>
             ) : (
               <motion.div
@@ -680,7 +678,7 @@ export function PartyLobbySlideBanner({
                     openModalForSlide("suggestion");
                   }
                 }}
-                className="group relative flex min-h-[168px] w-full cursor-pointer items-center overflow-hidden px-5 py-4 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:min-h-[192px] sm:px-7 sm:py-5"
+                className="group relative flex h-full w-full cursor-pointer items-center justify-between gap-2 overflow-hidden px-3 py-1.5 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none min-[390px]:px-3.5 sm:gap-4 sm:px-6 sm:py-3 lg:px-8 lg:py-4"
               >
                 {/* Royal Midnight Sapphire & Crystal Lantern Artwork */}
                 <img
@@ -694,7 +692,7 @@ export function PartyLobbySlideBanner({
                 {/* Scrim guaranteeing WCAG contrast over artwork for full left-side copy */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B1024]/95 via-[#151836]/82 to-[#151836]/15"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B1024]/95 via-[#151836]/82 to-[#151836]/22"
                 />
                 {/* Subtle gilded top filigree line */}
                 <div
@@ -702,44 +700,42 @@ export function PartyLobbySlideBanner({
                   className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#FDE047]/20 via-[#F6D365] to-[#C8841E]/30 opacity-85"
                 />
 
-                <div className="relative z-10 flex w-full max-w-[78%] flex-col items-start gap-2 sm:max-w-[68%] sm:gap-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FDE047] via-[#D99B29] to-[#8E1E3B] text-[#1F080D] shadow-md sm:h-8 sm:w-8">
-                      <Lightbulb className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
-                    </span>
-                    <p className="text-[10px] font-extrabold tracking-[0.1em] text-[#FDE68A] uppercase sm:text-[11px]">
+                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 sm:gap-3.5">
+                  <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE047] via-[#D99B29] to-[#8E1E3B] text-[#1F080D] shadow-md sm:flex md:h-12 md:w-12">
+                    <Lightbulb className="h-5 w-5 md:h-6 md:w-6" />
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col items-start justify-center">
+                    <p className="text-[7.5px] font-extrabold leading-none tracking-[0.06em] text-[#FDE68A] uppercase min-[390px]:text-[8.5px] sm:text-[10px] md:text-[11px]">
                       {copy.suggestion.eyebrow}
                     </p>
+                    <h3 className="font-display mt-0.5 text-[10px] font-extrabold leading-[1.18] text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] min-[390px]:text-[11.5px] sm:mt-1 sm:text-[16px] sm:leading-snug md:text-[19px] lg:text-[22px]">
+                      {copy.suggestion.title}
+                    </h3>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0 text-[7px] font-semibold leading-tight text-amber-100/95 min-[390px]:text-[8px] sm:mt-1.5 sm:gap-x-2 sm:text-[11px] md:text-xs">
+                      <span className="inline-flex items-center gap-0.5 text-[#FEF08A] sm:gap-1">
+                        <Wrench className="hidden h-3 w-3 shrink-0 sm:inline-block" />
+                        <span>{copy.suggestion.perks[0]}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-amber-300/60">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[#FEF08A] sm:gap-1">
+                        <Sparkles className="hidden h-3 w-3 shrink-0 sm:inline-block" />
+                        <span>{copy.suggestion.perks[1]}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-amber-300/60">
+                        ·
+                      </span>
+                      <span>{copy.suggestion.perks[2]}</span>
+                    </p>
                   </div>
-
-                  <h3 className="font-display text-[15px] font-extrabold leading-snug text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] sm:text-[20px]">
-                    {copy.suggestion.title}
-                  </h3>
-
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-amber-100/95 sm:text-xs">
-                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                      <Wrench className="h-3.5 w-3.5 shrink-0" />
-                      <span>{copy.suggestion.perks[0]}</span>
-                    </span>
-                    <span aria-hidden="true" className="text-amber-300/60">
-                      ·
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>{copy.suggestion.perks[1]}</span>
-                    </span>
-                    <span aria-hidden="true" className="text-amber-300/60">
-                      ·
-                    </span>
-                    <span>{copy.suggestion.perks[2]}</span>
-                  </p>
-
-                  <span className="mt-1 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#FEF08A]/75 bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-4 py-2 text-xs font-extrabold text-white shadow-[0_6px_20px_-6px_rgba(200,146,62,0.7)] transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-5">
-                    <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#FDE047]" />
-                    <span>{copy.suggestion.cta}</span>
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                  </span>
                 </div>
+
+                <span className="relative z-10 inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-[#FEF08A]/75 bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-2.5 py-1 text-[8.5px] font-extrabold whitespace-nowrap text-white shadow-[0_6px_18px_-6px_rgba(200,146,62,0.7)] transition-transform group-hover:scale-[1.02] min-[390px]:text-[9.5px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-xs md:px-5 md:py-2.5">
+                  <MessageSquarePlus className="hidden h-3.5 w-3.5 shrink-0 text-[#FDE047] sm:inline-block" />
+                  <span>{copy.suggestion.cta}</span>
+                  <ArrowRight className="h-2.5 w-2.5 shrink-0 transition-transform group-hover:translate-x-0.5 sm:h-3.5 sm:w-3.5" />
+                </span>
               </motion.div>
             )}
           </AnimatePresence>
@@ -747,7 +743,7 @@ export function PartyLobbySlideBanner({
           {/* Non-Interactive Bottom Auto-Scroll Indicator (No Manual Buttons) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-1.5"
+            className="pointer-events-none absolute bottom-1 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 sm:bottom-2.5"
           >
             {SLIDES.map((id, idx) => {
               const active = idx === slideIndex;
@@ -755,7 +751,7 @@ export function PartyLobbySlideBanner({
                 <span
                   key={id}
                   className={`h-1 rounded-full transition-all duration-300 ${
-                    active ? "w-6 bg-[#FDE047] shadow-[0_0_8px_rgba(253,224,71,0.7)]" : "w-2 bg-white/35"
+                    active ? "w-5 bg-[#FDE047] shadow-[0_0_8px_rgba(253,224,71,0.7)] sm:w-6" : "w-1.5 bg-white/35 sm:w-2"
                   }`}
                 />
               );

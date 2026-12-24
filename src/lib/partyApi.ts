@@ -344,6 +344,7 @@ export async function clearPartyNotifications(
   success: boolean;
   notifications: PartyNotification[];
   unreadCount: number;
+  clearedAtIso?: string;
   message: string;
 }> {
   return partyRequest(

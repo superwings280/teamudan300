@@ -1366,6 +1366,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return null;
   }
 
+  function findHostedLiveRoomOfUser(partyId: string): LiveRoomRuntime | null {
+    const key = String(partyId || "").trim().toLowerCase();
+    if (!key) return null;
+    for (const room of liveRooms.values()) {
+      if (!room.isActive) continue;
+      if (room.hostPartyId.toLowerCase() === key) {
+        return room;
+      }
+    }
+    return null;
+  }
+
   function findAllLiveRoomsOfUser(partyId: string): LiveRoomRuntime[] {
     const key = String(partyId || "").trim().toLowerCase();
     if (!key) return [];
@@ -1631,7 +1643,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     for (const u of partyData.users) {
       byId.set(u.partyId.toLowerCase(), u);
     }
-    const pruned = pruneWeeklyTopGifters(rawList, savedKey, nowMs).map((entry) => {
+    const pruned = pruneWeeklyTopGifters(rawList, savedKey, nowMs, 50).map((entry) => {
       const sender = byId.get(String(entry.partyId || "").toLowerCase());
       return {
         partyId: sender?.partyId || entry.partyId,
@@ -1689,6 +1701,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return {
       ...user,
       level: levelMeta.level,
+      notifications: filterActiveNotifications(user),
       weeklyLiveRecords: [],
       weeklyTopGifters: topRes.topGifters,
       weeklyTopGiftersWeekKey: topRes.weekKey,
@@ -1714,7 +1727,8 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const db = dbOverride || ensureDatabase();
     const levelMeta = calculatePartyLevel(target.xp);
     const blocked = viewer ? isBlacklistedEitherWay(viewer, target) : false;
-    const liveRoom = blocked ? null : findLiveRoomOfUser(target.partyId);
+    const anyActiveRoom = blocked ? null : findLiveRoomOfUser(target.partyId);
+    const hostedLiveRoom = blocked ? null : findHostedLiveRoomOfUser(target.partyId);
     const followers = Array.isArray(target.followers) ? target.followers : [];
     const following = Array.isArray(target.following) ? target.following : [];
     const followingLowerSet = new Set(following.map((id) => id.toLowerCase()));
@@ -1724,7 +1738,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const followsMe = viewer ? following.includes(viewer.partyId) : false;
     const isOfficialAdmin = isOfficialPlatformId(target.partyId);
     const isPlatformAdmin = isOfficialAdmin || isPartyPlatformAdmin(db, target.partyId);
-    const onlineNow = Boolean(liveRoom) || hasActiveSocketForParty(target.partyId);
+    const onlineNow = Boolean(anyActiveRoom) || hasActiveSocketForParty(target.partyId);
     const topRes = resolvePrunedWeeklyTopGifters(db, target);
     return {
       partyId: target.partyId,
@@ -1759,9 +1773,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         : isPlatformAdmin
           ? "Platform Admin"
           : undefined,
-      liveRoomId: liveRoom ? liveRoom.roomId : null,
-      liveRoomTitle: liveRoom ? liveRoom.title : null,
-      liveRoomLocked: liveRoom ? liveRoom.isLocked : false,
+      liveRoomId: hostedLiveRoom ? hostedLiveRoom.roomId : null,
+      liveRoomTitle: hostedLiveRoom ? hostedLiveRoom.title : null,
+      liveRoomLocked: hostedLiveRoom ? hostedLiveRoom.isLocked : false,
       isBlacklistedByMe: viewer ? (viewer.blacklist || []).includes(target.partyId) : false,
       followersCount: followers.length,
       followingCount: following.length,
@@ -2039,6 +2053,24 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       notification: record,
     });
     return record;
+  }
+
+  function filterActiveNotifications(user: PartyUserProfile): PartyNotification[] {
+    const raw = Array.isArray(user.notifications) ? user.notifications : [];
+    const clearedTs = Date.parse(String(user.notificationsClearedAtIso || "").trim());
+    const dismissedSet = new Set(
+      (Array.isArray(user.dismissedNotificationIds) ? user.dismissedNotificationIds : [])
+        .map((id) => String(id || "").trim())
+        .filter(Boolean)
+    );
+    return raw.filter((n) => {
+      if (!n?.id || dismissedSet.has(n.id)) return false;
+      if (!Number.isNaN(clearedTs) && clearedTs > 0) {
+        const nTs = Date.parse(String(n.createdAtIso || "").trim());
+        if (!Number.isNaN(nTs) && nTs <= clearedTs) return false;
+      }
+      return true;
+    });
   }
 
   // Active pending seat invites (inviteId -> { invite, inviterPartyId })
@@ -3383,7 +3415,13 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
       return;
     }
-    const list = Array.isArray(auth.user.notifications) ? auth.user.notifications : [];
+    const rawLen = Array.isArray(auth.user.notifications) ? auth.user.notifications.length : 0;
+    const list = filterActiveNotifications(auth.user);
+    if (list.length !== rawLen) {
+      auth.user.notifications = list;
+      auth.user.sheetSynced = false;
+      saveDatabase(db);
+    }
     res.json({
       success: true,
       notifications: list.slice(0, 40),
@@ -3400,7 +3438,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
     const body = (req.body || {}) as { notificationId?: string };
     const singleId = String(body.notificationId || "").trim();
-    const list = Array.isArray(auth.user.notifications) ? auth.user.notifications : [];
+    const list = filterActiveNotifications(auth.user);
     for (const item of list) {
       if (!singleId || item.id === singleId) {
         item.read = true;
@@ -3435,9 +3473,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         : [];
       auth.user.dismissedNotificationIds = Array.from(
         new Set([singleId, ...prevDismissed])
-      ).slice(0, 60);
+      ).slice(0, 80);
     } else {
-      auth.user.notificationsClearedAtIso = new Date().toISOString();
+      let maxTs = Date.now();
+      for (const item of list) {
+        const t = Date.parse(String(item?.createdAtIso || ""));
+        if (!Number.isNaN(t) && t > maxTs) maxTs = t;
+      }
+      auth.user.notificationsClearedAtIso = new Date(maxTs + 1).toISOString();
       auth.user.dismissedNotificationIds = [];
     }
     auth.user.updatedAtIso = new Date().toISOString();
@@ -3446,8 +3489,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     schedulePartySheetPush(true);
     res.json({
       success: true,
-      notifications: nextList.slice(0, 40),
-      unreadCount: nextList.filter((n) => !n.read).length,
+      notifications: singleId ? filterActiveNotifications(auth.user).slice(0, 40) : [],
+      unreadCount: singleId ? filterActiveNotifications(auth.user).filter((n) => !n.read).length : 0,
+      clearedAtIso: auth.user.notificationsClearedAtIso || "",
       message: singleId ? "Notification removed." : "All notifications cleared.",
     });
   });
@@ -4844,7 +4888,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       rec.weeklyTopGiftersWeekKey = activeWeekKey;
       rec.weeklyTopGifters = baseSupporters
         .sort((a, b) => b.coins - a.coins)
-        .slice(0, 3);
+        .slice(0, 50);
 
       // Recipient Wealth XP on gift received (skip double-XP if host self-gifted)
       if (rec.partyId !== sender.partyId) {
