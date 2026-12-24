@@ -551,6 +551,8 @@ export function LivePartyRoomView({
   const [inRoomSlotMode, setInRoomSlotMode] = useState<"closed" | "split" | "minimized">("closed");
   const [inRoomLudoMode, setInRoomLudoMode] = useState<"closed" | "split">("closed");
   const [walletCredits, setWalletCredits] = useState<number>(0);
+  const walletCreditsRef = useRef<number>(0);
+  walletCreditsRef.current = walletCredits;
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [walletInitialTab, setWalletInitialTab] = useState<"coins" | "withdraw" | "history">("coins");
   const [showAgencyModal, setShowAgencyModal] = useState(false);
@@ -732,12 +734,14 @@ export function LivePartyRoomView({
     ) => {
       if (typeof next.walletCoins === "number" && Number.isFinite(next.walletCoins)) {
         const cleanCoins = Math.max(0, Math.round(next.walletCoins));
-        setWalletCredits((prev) => {
-          if (notifyParent && prev !== cleanCoins) {
+        const prevCoins = walletCreditsRef.current;
+        walletCreditsRef.current = cleanCoins;
+        setWalletCredits(cleanCoins);
+        if (notifyParent && prevCoins !== cleanCoins) {
+          window.setTimeout(() => {
             onBalanceChangedRef.current?.();
-          }
-          return cleanCoins;
-        });
+          }, 0);
+        }
       }
       const currentProfile = profileRef.current;
       const mergedProfile: PartyUserProfile | null = currentProfile

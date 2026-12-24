@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, TouchEvent } from "react";
+import type { FormEvent, PointerEvent, TouchEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowLeft,
@@ -7,8 +7,6 @@ import {
   BadgeCheck,
   Building2,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Crown,
   EyeOff,
   Gamepad2,
@@ -21,6 +19,8 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import royalAgencyBanner from "../assets/images/royal_agency_banner.jpg";
+import royalSuggestionBanner from "../assets/images/royal_suggestion_banner.jpg";
 import { submitAgencyApplication, submitCreatorFeedback } from "../lib/api";
 import type {
   AgencyApplicationRecord,
@@ -374,6 +374,8 @@ export function PartyLobbySlideBanner({
   const [sugReceipt, setSugReceipt] = useState<CreatorFeedbackRecord | null>(null);
 
   const touchStartXRef = useRef<number | null>(null);
+  const pointerStartXRef = useRef<number | null>(null);
+  const didSwipeRef = useRef(false);
 
   useEffect(() => {
     if (userPartyId && !sugHostId) setSugHostId(userPartyId);
@@ -408,6 +410,10 @@ export function PartyLobbySlideBanner({
   };
 
   const openModalForSlide = (id: SlideId) => {
+    if (didSwipeRef.current) {
+      didSwipeRef.current = false;
+      return;
+    }
     if (id === "agency") {
       setAgencyError("");
       setActiveModal("agency");
@@ -417,7 +423,21 @@ export function PartyLobbySlideBanner({
     setActiveModal("suggestion");
   };
 
+  const handleSwipeDelta = (delta: number) => {
+    if (Math.abs(delta) < 42) return;
+    didSwipeRef.current = true;
+    window.setTimeout(() => {
+      didSwipeRef.current = false;
+    }, 280);
+    if (delta < 0) {
+      goToSlide(slideIndex + 1, 1);
+    } else {
+      goToSlide(slideIndex - 1, -1);
+    }
+  };
+
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    didSwipeRef.current = false;
     touchStartXRef.current = e.touches[0]?.clientX ?? null;
   };
 
@@ -426,12 +446,24 @@ export function PartyLobbySlideBanner({
     const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
     const delta = endX - touchStartXRef.current;
     touchStartXRef.current = null;
-    if (Math.abs(delta) < 48) return;
-    if (delta < 0) {
-      goToSlide(slideIndex + 1, 1);
-    } else {
-      goToSlide(slideIndex - 1, -1);
-    }
+    handleSwipeDelta(delta);
+  };
+
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch") return;
+    didSwipeRef.current = false;
+    pointerStartXRef.current = e.clientX;
+  };
+
+  const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch" || pointerStartXRef.current === null) return;
+    const delta = e.clientX - pointerStartXRef.current;
+    pointerStartXRef.current = null;
+    handleSwipeDelta(delta);
+  };
+
+  const handlePointerCancel = () => {
+    pointerStartXRef.current = null;
   };
 
   const handleSubmitAgency = async (e: FormEvent) => {
@@ -525,14 +557,20 @@ export function PartyLobbySlideBanner({
       <section
         aria-label="TEAM PARTY Featured Banners"
         onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => setPaused(false)}
+        onMouseLeave={() => {
+          setPaused(false);
+          handlePointerCancel();
+        }}
         onFocusCapture={() => setPaused(true)}
         onBlurCapture={() => setPaused(false)}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="relative mx-auto w-full max-w-[985px] overflow-hidden rounded-2xl border border-[#C8923E]/65 shadow-[0_10px_28px_-14px_rgba(44,16,29,0.45)]"
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        className="relative mx-auto w-full max-w-[985px] touch-pan-y select-none overflow-hidden rounded-2xl border border-[#D4A24C]/70 bg-[#1A0610] shadow-[0_14px_34px_-16px_rgba(32,10,20,0.65)]"
       >
-        <div className="relative aspect-[985/270] w-full">
+        <div className="relative min-h-[168px] w-full sm:min-h-[192px]">
           <AnimatePresence mode="wait" initial={false}>
             {activeSlide === "agency" ? (
               <motion.div
@@ -540,15 +578,15 @@ export function PartyLobbySlideBanner({
                 initial={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, x: slideDirection > 0 ? 36 : -36 }
+                    : { opacity: 0, x: slideDirection > 0 ? 44 : -44 }
                 }
                 animate={{ opacity: 1, x: 0 }}
                 exit={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, x: slideDirection > 0 ? -36 : 36 }
+                    : { opacity: 0, x: slideDirection > 0 ? -44 : 44 }
                 }
-                transition={{ duration: 0.24, ease: "easeOut" }}
+                transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
                 role="button"
                 tabIndex={0}
                 onClick={() => openModalForSlide("agency")}
@@ -558,46 +596,65 @@ export function PartyLobbySlideBanner({
                     openModalForSlide("agency");
                   }
                 }}
-                className="group relative flex h-full w-full cursor-pointer items-center justify-between gap-2.5 bg-gradient-to-r from-[#280915] via-[#53132B] to-[#240B16] px-8 py-2 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:gap-4 sm:px-12 sm:py-3"
+                className="group relative flex min-h-[168px] w-full cursor-pointer items-center overflow-hidden px-5 py-4 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:min-h-[192px] sm:px-7 sm:py-5"
               >
-                <div
+                {/* Royal Ruby & 24k Gold Crown Artwork */}
+                <img
+                  src={royalAgencyBanner}
+                  alt=""
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#FDE047] to-transparent opacity-80"
+                  draggable={false}
+                  decoding="async"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right transition-transform duration-700 group-hover:scale-[1.03]"
                 />
+                {/* Scrim guaranteeing WCAG contrast over artwork for full left-side copy */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(253,224,71,0.18),transparent_52%)]"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#19040C]/95 via-[#280814]/82 to-[#280814]/15"
+                />
+                {/* Subtle gilded top filigree line */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#FDE047]/20 via-[#FDE047] to-[#C8841E]/30 opacity-85"
                 />
 
-                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#C8841E] text-[#1F080D] shadow-md sm:h-12 sm:w-12">
-                    <Crown className="h-4.5 w-4.5 sm:h-6 sm:w-6" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[9px] font-extrabold tracking-[0.12em] text-[#FDE047] uppercase sm:text-[10px]">
+                <div className="relative z-10 flex w-full max-w-[78%] flex-col items-start gap-2 sm:max-w-[68%] sm:gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FDE047] via-[#E5A933] to-[#B7791F] text-[#1F080D] shadow-md sm:h-8 sm:w-8">
+                      <Crown className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                    </span>
+                    <p className="text-[10px] font-extrabold tracking-[0.1em] text-[#FDE047] uppercase sm:text-[11px]">
                       {copy.agency.eyebrow}
                     </p>
-                    <h3 className="font-display mt-0.5 line-clamp-1 text-xs font-extrabold leading-tight text-white sm:line-clamp-2 sm:text-base">
-                      {copy.agency.title}
-                    </h3>
-                    <p className="mt-0.5 hidden items-center gap-2 text-[11px] font-semibold text-amber-100/90 sm:flex">
-                      <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                        <BadgeCheck className="h-3 w-3 shrink-0" />
-                        <span>{copy.agency.perks[0]}</span>
-                      </span>
-                      <span className="text-amber-200/45">·</span>
-                      <span className="inline-flex items-center gap-1 text-[#FEF08A]">
-                        <Sparkles className="h-3 w-3 shrink-0" />
-                        <span>{copy.agency.perks[1]}</span>
-                      </span>
-                    </p>
                   </div>
-                </div>
 
-                <span className="relative z-10 inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-[#FEF08A]/80 bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-3 py-1.5 text-[11px] font-black text-[#1F080D] shadow-md transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-4 sm:py-2 sm:text-xs">
-                  <span>{copy.agency.cta}</span>
-                  <ArrowRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                </span>
+                  <h3 className="font-display text-[15px] font-extrabold leading-snug text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] sm:text-[20px]">
+                    {copy.agency.title}
+                  </h3>
+
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-amber-100/95 sm:text-xs">
+                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
+                      <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>{copy.agency.perks[0]}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-amber-300/60">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>{copy.agency.perks[1]}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-amber-300/60">
+                      ·
+                    </span>
+                    <span>{copy.agency.perks[2]}</span>
+                  </p>
+
+                  <span className="mt-1 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#FEF08A]/85 bg-gradient-to-r from-[#FDE047] via-[#E5A933] to-[#C8841E] px-4 py-2 text-xs font-black text-[#1F080D] shadow-[0_6px_20px_-6px_rgba(253,224,71,0.75)] transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-5">
+                    <span>{copy.agency.cta}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </div>
               </motion.div>
             ) : (
               <motion.div
@@ -605,15 +662,15 @@ export function PartyLobbySlideBanner({
                 initial={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, x: slideDirection > 0 ? 36 : -36 }
+                    : { opacity: 0, x: slideDirection > 0 ? 44 : -44 }
                 }
                 animate={{ opacity: 1, x: 0 }}
                 exit={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, x: slideDirection > 0 ? -36 : 36 }
+                    : { opacity: 0, x: slideDirection > 0 ? -44 : 44 }
                 }
-                transition={{ duration: 0.24, ease: "easeOut" }}
+                transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
                 role="button"
                 tabIndex={0}
                 onClick={() => openModalForSlide("suggestion")}
@@ -623,100 +680,82 @@ export function PartyLobbySlideBanner({
                     openModalForSlide("suggestion");
                   }
                 }}
-                className="group relative flex h-full w-full cursor-pointer items-center justify-between gap-2.5 bg-gradient-to-r from-[#FFFDF8] via-[#FAF0DF] to-[#F7E3E8] px-8 py-2 text-[#240F19] focus-visible:ring-2 focus-visible:ring-[#8E1E3B] focus-visible:outline-none sm:gap-4 sm:px-12 sm:py-3"
+                className="group relative flex min-h-[168px] w-full cursor-pointer items-center overflow-hidden px-5 py-4 text-[#FFFDF8] focus-visible:ring-2 focus-visible:ring-[#FDE047] focus-visible:outline-none sm:min-h-[192px] sm:px-7 sm:py-5"
               >
-                <div
+                {/* Royal Midnight Sapphire & Crystal Lantern Artwork */}
+                <img
+                  src={royalSuggestionBanner}
+                  alt=""
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#8E1E3B] to-transparent opacity-70"
+                  draggable={false}
+                  decoding="async"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right transition-transform duration-700 group-hover:scale-[1.03]"
                 />
+                {/* Scrim guaranteeing WCAG contrast over artwork for full left-side copy */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_90%_15%,rgba(142,30,59,0.09),transparent_50%)]"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B1024]/95 via-[#151836]/82 to-[#151836]/15"
+                />
+                {/* Subtle gilded top filigree line */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#FDE047]/20 via-[#F6D365] to-[#C8841E]/30 opacity-85"
                 />
 
-                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] text-[#FFFDF8] shadow-md sm:h-12 sm:w-12">
-                    <Lightbulb className="h-4.5 w-4.5 text-[#FDE047] sm:h-6 sm:w-6" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[9px] font-extrabold tracking-[0.12em] text-[#8E1E3B] uppercase sm:text-[10px]">
+                <div className="relative z-10 flex w-full max-w-[78%] flex-col items-start gap-2 sm:max-w-[68%] sm:gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#FDE047] via-[#D99B29] to-[#8E1E3B] text-[#1F080D] shadow-md sm:h-8 sm:w-8">
+                      <Lightbulb className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                    </span>
+                    <p className="text-[10px] font-extrabold tracking-[0.1em] text-[#FDE68A] uppercase sm:text-[11px]">
                       {copy.suggestion.eyebrow}
                     </p>
-                    <h3 className="font-display mt-0.5 line-clamp-1 text-xs font-extrabold leading-tight text-[#240F19] sm:line-clamp-2 sm:text-base">
-                      {copy.suggestion.title}
-                    </h3>
-                    <p className="mt-0.5 hidden items-center gap-2 text-[11px] font-semibold text-[#5C3A47] sm:flex">
-                      <span>{copy.suggestion.perks[0]}</span>
-                      <span className="text-[#C8923E]">·</span>
-                      <span>{copy.suggestion.perks[1]}</span>
-                      <span className="text-[#C8923E]">·</span>
-                      <span>{copy.suggestion.perks[2]}</span>
-                    </p>
                   </div>
-                </div>
 
-                <span className="relative z-10 inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-[#8E1E3B] via-[#A92347] to-[#C8923E] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-md transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-4 sm:py-2 sm:text-xs">
-                  <MessageSquarePlus className="h-3 w-3 shrink-0 text-[#FDE047]" />
-                  <span>{copy.suggestion.cta}</span>
-                  <ArrowRight className="h-3 w-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
-                </span>
+                  <h3 className="font-display text-[15px] font-extrabold leading-snug text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] sm:text-[20px]">
+                    {copy.suggestion.title}
+                  </h3>
+
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-amber-100/95 sm:text-xs">
+                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
+                      <Wrench className="h-3.5 w-3.5 shrink-0" />
+                      <span>{copy.suggestion.perks[0]}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-amber-300/60">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#FEF08A]">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>{copy.suggestion.perks[1]}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-amber-300/60">
+                      ·
+                    </span>
+                    <span>{copy.suggestion.perks[2]}</span>
+                  </p>
+
+                  <span className="mt-1 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#FEF08A]/75 bg-gradient-to-r from-[#8E1E3B] via-[#B42A4E] to-[#C8923E] px-4 py-2 text-xs font-extrabold text-white shadow-[0_6px_20px_-6px_rgba(200,146,62,0.7)] transition-transform group-hover:scale-[1.02] whitespace-nowrap sm:px-5">
+                    <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#FDE047]" />
+                    <span>{copy.suggestion.cta}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* Compact Overlaid Slide Arrows & Indicator Bars Inside 985x270 Frame */}
-          <button
-            type="button"
-            aria-label="Previous banner slide"
-            onClick={(e) => {
-              e.stopPropagation();
-              goToSlide(slideIndex - 1, -1);
-            }}
-            className={`absolute top-1/2 left-1.5 z-20 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full backdrop-blur-xs transition-colors sm:left-2.5 sm:h-7 sm:w-7 ${
-              activeSlide === "agency"
-                ? "bg-black/35 text-amber-100 hover:bg-black/55"
-                : "bg-stone-900/15 text-[#240F19] hover:bg-stone-900/25"
-            }`}
+          {/* Non-Interactive Bottom Auto-Scroll Indicator (No Manual Buttons) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-4 bottom-2.5 z-20 flex items-center gap-1.5"
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Next banner slide"
-            onClick={(e) => {
-              e.stopPropagation();
-              goToSlide(slideIndex + 1, 1);
-            }}
-            className={`absolute top-1/2 right-1.5 z-20 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full backdrop-blur-xs transition-colors sm:right-2.5 sm:h-7 sm:w-7 ${
-              activeSlide === "agency"
-                ? "bg-black/35 text-amber-100 hover:bg-black/55"
-                : "bg-stone-900/15 text-[#240F19] hover:bg-stone-900/25"
-            }`}
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-
-          <div className="pointer-events-auto absolute bottom-1.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5">
             {SLIDES.map((id, idx) => {
               const active = idx === slideIndex;
               return (
-                <button
+                <span
                   key={id}
-                  type="button"
-                  aria-label={id === "agency" ? copy.agency.tabLabel : copy.suggestion.tabLabel}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    goToSlide(idx, idx >= slideIndex ? 1 : -1);
-                  }}
-                  className={`h-1.5 rounded-full transition-all ${
-                    active
-                      ? activeSlide === "agency"
-                        ? "w-5 bg-[#FDE047]"
-                        : "w-5 bg-[#8E1E3B]"
-                      : activeSlide === "agency"
-                        ? "w-2 bg-white/35"
-                        : "w-2 bg-stone-900/25"
+                  className={`h-1 rounded-full transition-all duration-300 ${
+                    active ? "w-6 bg-[#FDE047] shadow-[0_0_8px_rgba(253,224,71,0.7)]" : "w-2 bg-white/35"
                   }`}
                 />
               );
