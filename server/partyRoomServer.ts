@@ -5303,6 +5303,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       recipientDp: primaryRecipient.dp,
       recipientCount: recipientUsers.length,
       durationMs: gift.durationMs,
+      ...(gift.videoUrl ? { videoUrl: gift.videoUrl } : {}),
       createdAtIso: nowIso,
     };
 

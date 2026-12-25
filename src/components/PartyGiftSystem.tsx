@@ -20,6 +20,7 @@ import {
   resolveSenderOrigin,
   startGiftCinemaCanvas,
 } from "../lib/partyGiftCinemaEngine";
+import { startGiftWebGLCanvas } from "../lib/partyGiftWebGL";
 import { playGiftTierSound } from "../lib/partySoundEffects";
 import { PARTY_GIFT_CATALOG, PARTY_WALLET_CONFIG } from "../lib/partyWalletCatalog";
 import type {
@@ -1171,7 +1172,7 @@ export function PartyStickyGiftBanner({
   );
 }
 
-/* ==================== 60FPS VIDEO-STYLE DP-TARGETED GIFT CINEMA ==================== */
+/* ==================== REAL VIDEO / GPU WEBGL 3D SHADER GIFT ENGINE ==================== */
 
 export function PartyFullScreenGiftOverlay({
   queue,
@@ -1183,11 +1184,14 @@ export function PartyFullScreenGiftOverlay({
   onConsumeHead: (eventId: string) => void;
 }) {
   const activeEvent = queue[0] || null;
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [videoErrorEventId, setVideoErrorEventId] = useState<string | null>(null);
+  const [webglFailedEventId, setWebglFailedEventId] = useState<string | null>(null);
   const onConsumeHeadRef = useRef(onConsumeHead);
   onConsumeHeadRef.current = onConsumeHead;
 
-  // Live combo counter ref — increments smoothly WITHOUT restarting the active animation!
+  // Live combo counter ref — increments smoothly WITHOUT restarting the active shader/video!
   const comboRef = useRef(1);
   const comboPulseAtRef = useRef(0);
   if (activeEvent) {
@@ -1200,10 +1204,15 @@ export function PartyFullScreenGiftOverlay({
   }
 
   const fxMode: PartyGiftFxMode = activeEvent ? resolveEventFxMode(activeEvent) : "quick";
+  const hasRealVideo = Boolean(
+    activeEvent?.videoUrl &&
+      activeEvent.videoUrl.trim().length > 0 &&
+      videoErrorEventId !== activeEvent.eventId
+  );
+  const useFallback2d = Boolean(activeEvent && webglFailedEventId === activeEvent.eventId);
 
-  // Start a pure 60fps Canvas sequence strictly keyed to activeEvent.eventId
   useEffect(() => {
-    if (!activeEvent || !canvasRef.current) return;
+    if (!activeEvent) return;
     const mode = resolveEventFxMode(activeEvent);
     const meta = getGift3dVisualMeta(activeEvent.effectId);
     playGiftTierSound(activeEvent.unitCoins, muted, activeEvent.effectId);
@@ -1214,46 +1223,86 @@ export function PartyFullScreenGiftOverlay({
     const maxMs = mode === "premiere" ? 14000 : mode === "cinematic" ? 8600 : mode === "spotlight" ? 5400 : 2800;
     const durationMs = Math.max(minMs, Math.min(maxMs, activeEvent.durationMs || fallbackMs));
 
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    comboRef.current = activeEvent.quantity;
+    comboPulseAtRef.current = performance.now();
+
+    // If a real MP4/WebM video gift asset is provided, <video onEnded> + safety timer handles finish
+    if (hasRealVideo) {
+      const vt = window.setTimeout(() => {
+        onConsumeHeadRef.current(activeEvent.eventId);
+      }, durationMs + 500);
+      return () => window.clearTimeout(vt);
+    }
 
     const targetArea = mode === "quick" || mode === "spotlight" ? "dp" : "stage";
     const target = resolveLiveAvatarTarget(activeEvent.recipientPartyId, targetArea);
     const senderOrigin = resolveSenderOrigin(activeEvent.senderPartyId);
 
-    comboRef.current = activeEvent.quantity;
-    comboPulseAtRef.current = performance.now();
+    let stopFx: (() => void) | null = null;
+    if (glCanvasRef.current) {
+      stopFx = startGiftWebGLCanvas(
+        glCanvasRef.current,
+        {
+          effectId: activeEvent.effectId,
+          fxMode: mode,
+          durationMs,
+          target,
+          senderOrigin,
+          comboRef,
+          comboPulseAtRef,
+          accentHex: meta.accent,
+        },
+        () => {
+          onConsumeHeadRef.current(activeEvent.eventId);
+        }
+      );
+    }
 
-    const stopCanvas = startGiftCinemaCanvas(
-      canvasRef.current,
+    // Fallback to 2D canvas only if WebGL context is unavailable on device
+    if (!stopFx) {
+      setWebglFailedEventId(activeEvent.eventId);
+    }
+
+    const safetyTimer = window.setTimeout(() => {
+      onConsumeHeadRef.current(activeEvent.eventId);
+    }, durationMs + 450);
+
+    return () => {
+      stopFx?.();
+      window.clearTimeout(safetyTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEvent?.eventId, hasRealVideo]);
+
+  useEffect(() => {
+    if (!useFallback2d || !activeEvent || !fallbackCanvasRef.current || hasRealVideo) return;
+    const mode = resolveEventFxMode(activeEvent);
+    const meta = getGift3dVisualMeta(activeEvent.effectId);
+    const fallbackMs =
+      mode === "premiere" ? 11500 : mode === "cinematic" ? 6800 : mode === "spotlight" ? 3900 : 2100;
+    const durationMs = Math.max(1650, Math.min(14000, activeEvent.durationMs || fallbackMs));
+    const targetArea = mode === "quick" || mode === "spotlight" ? "dp" : "stage";
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const stop2d = startGiftCinemaCanvas(
+      fallbackCanvasRef.current,
       {
         effectId: activeEvent.effectId,
         fxMode: mode,
         durationMs,
-        target,
-        senderOrigin,
+        target: resolveLiveAvatarTarget(activeEvent.recipientPartyId, targetArea),
+        senderOrigin: resolveSenderOrigin(activeEvent.senderPartyId),
         comboRef,
         comboPulseAtRef,
         accentHex: meta.accent,
         reducedMotion,
       },
-      () => {
-        onConsumeHeadRef.current(activeEvent.eventId);
-      }
+      () => onConsumeHeadRef.current(activeEvent.eventId)
     );
-
-    // Safety fallback timer in case tab is backgrounded (rAF throttled)
-    const fallbackTimer = window.setTimeout(() => {
-      onConsumeHeadRef.current(activeEvent.eventId);
-    }, durationMs + 450);
-
-    return () => {
-      stopCanvas();
-      window.clearTimeout(fallbackTimer);
-    };
+    return () => stop2d();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeEvent?.eventId]);
+  }, [useFallback2d, activeEvent?.eventId, hasRealVideo]);
 
   if (!activeEvent) return null;
 
@@ -1266,8 +1315,36 @@ export function PartyFullScreenGiftOverlay({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[220] overflow-hidden">
-      {/* Live 60FPS Video-Style Procedural Animation Canvas (targets recipient DP directly!) */}
-      <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 h-full w-full" />
+      {hasRealVideo ? (
+        <video
+          key={`vid-${activeEvent.eventId}`}
+          src={activeEvent.videoUrl}
+          autoPlay
+          playsInline
+          muted={Boolean(muted)}
+          onEnded={() => onConsumeHeadRef.current(activeEvent.eventId)}
+          onError={() => setVideoErrorEventId(activeEvent.eventId)}
+          className={`pointer-events-none fixed mix-blend-screen ${
+            isPremiere
+              ? "inset-0 h-full w-full object-cover"
+              : isCinematic
+                ? "top-1/2 left-1/2 h-[64vh] w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 object-contain"
+                : "top-1/4 left-1/2 h-48 w-48 -translate-x-1/2 -translate-y-1/2 object-contain"
+          }`}
+        />
+      ) : useFallback2d ? (
+        <canvas
+          key={`c2d-${activeEvent.eventId}`}
+          ref={fallbackCanvasRef}
+          className="pointer-events-none fixed inset-0 h-full w-full"
+        />
+      ) : (
+        <canvas
+          key={`gl-${activeEvent.eventId}`}
+          ref={glCanvasRef}
+          className="pointer-events-none fixed inset-0 h-full w-full"
+        />
+      )}
 
       {/* Value-Scaled Caption Banner — NONE for quick 5–49c gifts (sticky top pill already shows it!) */}
       {!isQuick && (

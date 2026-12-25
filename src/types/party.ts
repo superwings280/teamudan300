@@ -391,6 +391,7 @@ export interface PartyGiftCatalogItem {
   durationMs: number;
   accentHex: string;
   subtitle: string;
+  videoUrl?: string;
 }
 
 export interface PartyGiftSendEvent {
@@ -420,6 +421,7 @@ export interface PartyGiftSendEvent {
   recipientDp: string;
   recipientCount: number;
   durationMs: number;
+  videoUrl?: string;
   createdAtIso: string;
 }
 
