@@ -166,6 +166,7 @@ import type {
   PartyDmThreadSummary,
   PartyGender,
   PartyGiftSendEvent,
+  PartyLudoGameState,
   PartyLudoInvite,
   PartyNotification,
   PartyProfileFrameId,
@@ -574,6 +575,8 @@ export function LivePartyRoomView({
   const [giftQueue, setGiftQueue] = useState<PartyGiftSendEvent[]>([]);
   const [stickyGiftEvents, setStickyGiftEvents] = useState<PartyGiftSendEvent[]>([]);
   const [pendingLudoInvite, setPendingLudoInvite] = useState<PartyLudoInvite | null>(null);
+  const [privateLudoGame, setPrivateLudoGame] = useState<PartyLudoGameState | null>(null);
+  const [ludoCodeError, setLudoCodeError] = useState<string>("");
   const [reactionCategoryFilter, setReactionCategoryFilter] = useState<"all" | PartyReactionCategory>("all");
   const [reactionMatchEvent, setReactionMatchEvent] = useState<PartyReactionMatchEvent | null>(null);
   const reactionMatchTimerRef = useRef<number | null>(null);
@@ -1827,6 +1830,17 @@ export function LivePartyRoomView({
             if (targetRoomId && prev.roomId !== targetRoomId) return prev;
             return { ...prev, ludoGame: nextLudo };
           });
+          return;
+        }
+
+        if (type === "ludo_code_state") {
+          setPrivateLudoGame((msg.ludoGame ?? null) as PartyLudoGameState | null);
+          setLudoCodeError("");
+          return;
+        }
+
+        if (type === "ludo_code_error") {
+          setLudoCodeError(String(msg.message || "Unable to update Ludo table."));
           return;
         }
 
@@ -5547,6 +5561,9 @@ export function LivePartyRoomView({
                 <PartyLudoGameModal
                   profile={profile}
                   activeRoom={activeRoom}
+                  privateLudoGame={privateLudoGame}
+                  ludoCodeError={ludoCodeError}
+                  onClearLudoCodeError={() => setLudoCodeError("")}
                   defaultMode="room"
                   variant="split"
                   walletCredits={walletCredits}
@@ -5554,6 +5571,11 @@ export function LivePartyRoomView({
                   onOpenWallet={handleOpenWalletCoins}
                   onWalletCreditsChange={handleLudoWalletCreditsChange}
                   sendWsMessage={sendWsMessage}
+                  onExpandFull={() => {
+                    setLudoDefaultMode("room");
+                    setInRoomLudoMode("closed");
+                    setShowLudoModal(true);
+                  }}
                   onClose={() => setInRoomLudoMode("closed")}
                 />
               </div>
@@ -14024,6 +14046,9 @@ export function LivePartyRoomView({
           <PartyLudoGameModal
             profile={profile}
             activeRoom={activeRoom}
+            privateLudoGame={privateLudoGame}
+            ludoCodeError={ludoCodeError}
+            onClearLudoCodeError={() => setLudoCodeError("")}
             defaultMode={ludoDefaultMode}
             variant="fullpage"
             walletCredits={walletCredits}

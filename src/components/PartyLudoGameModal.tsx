@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { motion, AnimatePresence } from "motion/react";
 import {
   ArrowLeft,
   Bot,
   Box,
+  Check,
   Coins,
+  Copy,
   Crown,
   Dices,
+  KeyRound,
   Lock,
+  Maximize2,
   Play,
   RotateCcw,
+  Share2,
   Star,
   Trophy,
   UserPlus,
@@ -31,7 +36,6 @@ import {
   applyLudoDiceRoll,
   applyLudoTokenMove,
   chooseSmartBotTokenIndex,
-  createEmptyLudoGame,
   getMovableLudoTokenIndices,
   getTokenBoardCoord,
 } from "../lib/partyLudoEngine";
@@ -44,9 +48,12 @@ import type {
 } from "../types/party";
 import { PartyAvatar } from "./PartyLevelBadge";
 
-interface PartyLudoGameModalProps {
+export interface PartyLudoGameModalProps {
   profile: PartyUserProfile;
   activeRoom?: PartyRoomSnapshot | null;
+  privateLudoGame?: PartyLudoGameState | null;
+  ludoCodeError?: string;
+  onClearLudoCodeError?: () => void;
   defaultMode?: "solo" | "room";
   variant?: "fullpage" | "split";
   walletCredits?: number;
@@ -54,10 +61,13 @@ interface PartyLudoGameModalProps {
   onOpenWallet?: () => void;
   onWalletCreditsChange?: (credits: number) => void;
   sendWsMessage?: (payload: Record<string, unknown>) => void;
+  onExpandFull?: () => void;
   onClose: () => void;
 }
 
-const COLOR_ORDER: PartyLudoColor[] = ["red", "green", "yellow", "blue"];
+type SetupTab = "quick" | "create" | "join";
+type MatchSource = "solo" | "code" | "room";
+
 const LUDO_BET_OPTIONS = [
   { amount: 0, label: "Free" },
   { amount: 100, label: "100" },
@@ -77,9 +87,10 @@ const COLOR_STYLES: Record<
     dark: string;
     highlight: string;
     light: string;
-    ring: string;
+    border: string;
+    glow: string;
     text: string;
-    badgeBg: string;
+    yardGrad: string;
   }
 > = {
   red: {
@@ -88,9 +99,10 @@ const COLOR_STYLES: Record<
     dark: "#881337",
     highlight: "#FDA4AF",
     light: "#FFE4E6",
-    ring: "ring-rose-400",
+    border: "#FB7185",
+    glow: "rgba(244,63,94,0.6)",
     text: "text-rose-200",
-    badgeBg: "bg-rose-600",
+    yardGrad: "linear-gradient(145deg, #FB7185 0%, #E11D48 48%, #9F1239 100%)",
   },
   green: {
     name: "Emerald",
@@ -98,9 +110,10 @@ const COLOR_STYLES: Record<
     dark: "#064E3B",
     highlight: "#6EE7B7",
     light: "#D1FAE5",
-    ring: "ring-emerald-400",
+    border: "#34D399",
+    glow: "rgba(16,185,129,0.6)",
     text: "text-emerald-200",
-    badgeBg: "bg-emerald-600",
+    yardGrad: "linear-gradient(145deg, #34D399 0%, #059669 48%, #064E3B 100%)",
   },
   yellow: {
     name: "Royal Gold",
@@ -108,9 +121,10 @@ const COLOR_STYLES: Record<
     dark: "#78350F",
     highlight: "#FDE68A",
     light: "#FEF3C7",
-    ring: "ring-amber-300",
+    border: "#FBBF24",
+    glow: "rgba(245,158,11,0.65)",
     text: "text-amber-200",
-    badgeBg: "bg-amber-600",
+    yardGrad: "linear-gradient(145deg, #FCD34D 0%, #D97706 50%, #78350F 100%)",
   },
   blue: {
     name: "Sapphire",
@@ -118,25 +132,29 @@ const COLOR_STYLES: Record<
     dark: "#1E3A8A",
     highlight: "#93C5FD",
     light: "#DBEAFE",
-    ring: "ring-blue-400",
+    border: "#60A5FA",
+    glow: "rgba(59,130,246,0.6)",
     text: "text-blue-200",
-    badgeBg: "bg-blue-600",
+    yardGrad: "linear-gradient(145deg, #60A5FA 0%, #2563EB 48%, #1E3A8A 100%)",
   },
+};
+
+const DICE_PIPS: Record<number, number[]> = {
+  1: [4],
+  2: [0, 8],
+  3: [0, 4, 8],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
 };
 
 function createSoloLudoMatch(
   profile: PartyUserProfile,
-  playerCount: 2 | 3 | 4,
-  betCredits = 0,
-  started = false
+  playerCount: 2 | 4,
+  betCredits = 0
 ): PartyLudoGameState {
   const chosenColors: PartyLudoColor[] =
-    playerCount === 2
-      ? ["red", "yellow"]
-      : playerCount === 3
-        ? ["red", "green", "yellow"]
-        : ["red", "green", "yellow", "blue"];
-
+    playerCount === 2 ? ["red", "yellow"] : ["red", "green", "yellow", "blue"];
   const botNames = ["Raja Bot", "Rani Bot", "Shera Bot"];
   const botDps = ["avatar:gold-emperor", "avatar:royal-queen", "avatar:diamond-diva"];
   const players: PartyLudoPlayerState[] = chosenColors.map((color, idx) =>
@@ -159,11 +177,8 @@ function createSoloLudoMatch(
           isBot: true,
         }
   );
-
-  const potCredits = betCredits * players.length;
-
   return {
-    phase: started ? "playing" : "lobby",
+    phase: "playing",
     players,
     turnIndex: 0,
     diceValue: null,
@@ -172,1183 +187,2200 @@ function createSoloLudoMatch(
     winnerPartyId: null,
     winnerName: null,
     betCredits,
-    potCredits,
+    potCredits: betCredits * players.length,
     payoutSettled: false,
-    lastEvent: started
-      ? potCredits > 0
-        ? `🪙 ${potCredits.toLocaleString()} Coins Pot! Touch Dice or TAP to roll.`
-        : `${profile.name || "You"} starts! Touch Dice or TAP (6 opens a goti).`
-      : "Pick Players & Coin Stake, then tap Start Ludo!",
+    maxPlayers: playerCount,
+    lastEvent: `${profile.name || "You"}'s turn`,
     updatedAtMs: Date.now(),
   };
 }
 
+function formatCoinsShort(amount: number): string {
+  if (amount <= 0) return "Free";
+  if (amount >= 1000) {
+    const k = amount / 1000;
+    return Number.isInteger(k) ? `${k}K` : `${k.toFixed(1)}K`;
+  }
+  return amount.toLocaleString("en-IN");
+}
+
+function getStepCoords(
+  color: PartyLudoColor,
+  fromProg: number,
+  toProg: number,
+  tokenIndex: number
+): [number, number][] {
+  if (fromProg === toProg) return [];
+  if (toProg === -1) {
+    // Captured back to home yard
+    return [getTokenBoardCoord(color, -1, tokenIndex)];
+  }
+  if (fromProg === -1 && toProg === 0) {
+    // Hop out of yard onto starting tile
+    return [getTokenBoardCoord(color, 0, tokenIndex)];
+  }
+  const coords: [number, number][] = [];
+  if (toProg > fromProg) {
+    for (let p = fromProg + 1; p <= toProg; p++) {
+      coords.push(getTokenBoardCoord(color, p, tokenIndex));
+    }
+  } else {
+    coords.push(getTokenBoardCoord(color, toProg, tokenIndex));
+  }
+  return coords;
+}
+
+/** Realistic sculpted 3D teardrop pawn ("goti") with glossy radial shading & dynamic shadow */
 function SculptedGotiSvg({
   color,
   movable,
+  hopPhase,
 }: {
   color: PartyLudoColor;
   movable: boolean;
+  hopPhase: boolean;
 }) {
   const s = COLOR_STYLES[color];
   const gradId = `goti3d-${color}`;
+  const rimId = `gotiRim-${color}`;
   return (
     <svg
-      viewBox="0 0 40 48"
-      className={`h-full w-full drop-shadow-[0_4px_4px_rgba(0,0,0,0.65)] ${
-        movable ? "drop-shadow-[0_0_8px_rgba(253,224,71,0.95)]" : ""
+      viewBox="0 0 44 54"
+      className={`h-full w-full overflow-visible ${
+        movable ? "drop-shadow-[0_0_9px_rgba(253,224,71,0.98)]" : ""
       }`}
     >
       <defs>
-        <radialGradient id={gradId} cx="35%" cy="28%" r="72%">
+        <radialGradient id={gradId} cx="34%" cy="26%" r="74%">
           <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="22%" stopColor={s.highlight} />
-          <stop offset="62%" stopColor={s.fill} />
+          <stop offset="20%" stopColor={s.highlight} />
+          <stop offset="60%" stopColor={s.fill} />
           <stop offset="100%" stopColor={s.dark} />
         </radialGradient>
+        <linearGradient id={rimId} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#FFF7ED" />
+          <stop offset="50%" stopColor="#D6D3D1" />
+          <stop offset="100%" stopColor="#FFF7ED" />
+        </linearGradient>
       </defs>
-      {/* Ground pedestal shadow */}
-      <ellipse cx="20" cy="43.5" rx="13" ry="3.5" fill="rgba(0,0,0,0.42)" />
-      {/* 3D Pedestal base */}
+      {/* Dynamic ground shadow scales down & fades when pawn leaps upward */}
       <ellipse
-        cx="20"
-        cy="38.5"
-        rx="12.5"
-        ry="5.5"
+        cx="22"
+        cy="47.5"
+        rx={hopPhase ? 10.5 : 13.5}
+        ry={hopPhase ? 2.6 : 4.2}
+        fill={hopPhase ? "rgba(0,0,0,0.28)" : "rgba(0,0,0,0.5)"}
+        style={{ transition: "all 90ms ease-out" }}
+      />
+      {/* 3D stepped pedestal base */}
+      <ellipse
+        cx="22"
+        cy="42"
+        rx="13.2"
+        ry="5.8"
         fill={s.dark}
-        stroke="#FFFFFF"
-        strokeWidth="1.6"
+        stroke={`url(#${rimId})`}
+        strokeWidth="1.5"
       />
-      {/* Sculpted teardrop body */}
+      <ellipse
+        cx="22"
+        cy="39.5"
+        rx="10.4"
+        ry="4.2"
+        fill={s.fill}
+        stroke="rgba(255,255,255,0.45)"
+        strokeWidth="0.9"
+      />
+      {/* Sculpted glossy teardrop cone */}
       <path
-        d="M20 7 C13 15, 9 25, 10.5 34.5 C12 39.5, 28 39.5, 29.5 34.5 C31 25, 27 15, 20 7 Z"
+        d="M22 8.5 C14.5 17, 10.5 28, 12.2 37 C13.5 41.2, 30.5 41.2, 31.8 37 C33.5 28, 29.5 17, 22 8.5 Z"
         fill={`url(#${gradId})`}
         stroke="#FFFFFF"
-        strokeWidth="1.8"
+        strokeWidth="1.4"
       />
-      {/* Crown head orb */}
+      {/* Metallic ivory neck collar */}
+      <ellipse
+        cx="22"
+        cy="19"
+        rx="5.4"
+        ry="1.8"
+        fill="rgba(255,255,255,0.65)"
+        stroke={s.dark}
+        strokeWidth="0.6"
+      />
+      {/* Glossy crown head sphere */}
       <circle
-        cx="20"
-        cy="12"
-        r="7.4"
+        cx="22"
+        cy="12.5"
+        r="7.8"
         fill={`url(#${gradId})`}
         stroke="#FFFFFF"
-        strokeWidth="1.8"
+        strokeWidth="1.5"
       />
-      {/* Specular shine dot */}
-      <ellipse cx="17.5" cy="9.5" rx="2.4" ry="1.6" fill="#FFFFFF" opacity="0.9" />
+      {/* Sharp specular reflection */}
+      <ellipse cx="19.2" cy="9.6" rx="2.7" ry="1.8" fill="#FFFFFF" opacity="0.92" />
+      <circle cx="25.2" cy="14.2" r="1.1" fill="#FFFFFF" opacity="0.45" />
     </svg>
   );
 }
 
-function TactileDiceButton({
+/** Tactile 3D ivory dice cube with crimson 1/6 pips and realistic tumble */
+function TactileDiceCube({
   value,
   rolling,
   canRoll,
+  accentColor,
   onRoll,
   compact = false,
 }: {
   value: number | null;
   rolling: boolean;
   canRoll: boolean;
+  accentColor: PartyLudoColor;
   onRoll: () => void;
   compact?: boolean;
 }) {
-  const pipsByVal: Record<number, number[]> = {
-    1: [4],
-    2: [0, 8],
-    3: [0, 4, 8],
-    4: [0, 2, 6, 8],
-    5: [0, 2, 4, 6, 8],
-    6: [0, 2, 3, 5, 6, 8],
-  };
-  const activePips = value && pipsByVal[value] ? pipsByVal[value] : [];
+  const shown = value && value >= 1 && value <= 6 ? value : 6;
+  const pips = DICE_PIPS[shown] || DICE_PIPS[6];
+  const isCrimsonPip = shown === 1 || shown === 6;
+  const accent = COLOR_STYLES[accentColor];
+
   return (
-    <button
+    <motion.button
       type="button"
       onClick={onRoll}
-      disabled={!canRoll}
-      aria-label="Tap dice directly to roll"
-      title={canRoll ? "Touch Dice directly to roll" : "Wait for your turn"}
-      className={`group relative shrink-0 items-center justify-center rounded-2xl border-2 border-[#FDE047]/80 border-b-[6px] border-r-[4px] border-b-[#B58225] border-r-[#C89635] shadow-[0_10px_22px_rgba(0,0,0,0.65),inset_0_2px_3px_rgba(255,255,255,0.95)] transition-transform ${
-        compact ? "flex h-12 w-12 p-1.5" : "flex h-14 w-14 p-2"
-      } ${
+      disabled={!canRoll || rolling}
+      whileTap={canRoll && !rolling ? { scale: 0.9 } : undefined}
+      animate={
         rolling
-          ? "tp-dice-tumble"
+          ? {
+              rotate: [0, 140, 290, 460, 620, 720],
+              scale: [1, 1.18, 0.94, 1.14, 0.98, 1],
+              y: [0, -10, -2, -8, -1, 0],
+            }
           : canRoll
-            ? "cursor-pointer ring-2 ring-[#FDE047]/85 hover:scale-105 active:translate-y-0.5 active:scale-95"
-            : "cursor-not-allowed opacity-70"
+            ? { y: [0, -2.5, 0] }
+            : { y: 0, rotate: 0, scale: 1 }
+      }
+      transition={
+        rolling
+          ? { duration: 0.56, ease: "easeInOut" }
+          : canRoll
+            ? { duration: 1.5, repeat: Infinity, ease: "easeInOut" }
+            : { duration: 0.18 }
+      }
+      aria-label={canRoll ? "Roll Ludo dice" : `Dice shows ${shown}`}
+      className={`relative grid shrink-0 place-items-center rounded-[14px] border-2 bg-gradient-to-br from-[#FFFFFF] via-[#F5F2EA] to-[#D6CEC0] transition-shadow ${
+        compact ? "h-12 w-12" : "h-14 w-14"
+      } ${
+        canRoll
+          ? "cursor-pointer border-[#FDE047] shadow-[0_6px_0_#A8A29E,0_10px_24px_rgba(250,204,21,0.45)]"
+          : "cursor-default border-[#E7E5E4]/80 opacity-90 shadow-[0_4px_0_#78716C,0_6px_14px_rgba(0,0,0,0.4)]"
       }`}
       style={{
-        background: "linear-gradient(145deg, #FFFFFF 0%, #FFF7E2 58%, #EED59F 100%)",
+        boxShadow: canRoll
+          ? `0 6px 0 #9CA3AF, 0 0 22px ${accent.glow}`
+          : undefined,
       }}
     >
-      {canRoll && !rolling && (
-        <span className="pointer-events-none absolute -inset-1 rounded-2xl border border-[#FDE047]/80 opacity-80 animate-pulse" />
-      )}
-      <div className="grid h-full w-full grid-cols-3 grid-rows-3 place-items-center gap-[3px]">
-        {Array.from({ length: 9 }, (_, i) => (
-          <span
-            key={i}
-            className={`rounded-full transition-transform ${
-              compact ? "h-1.5 w-1.5" : "h-2 w-2"
-            } ${
-              activePips.includes(i)
-                ? value === 6 || value === 1
-                  ? "bg-gradient-to-b from-rose-500 to-rose-700 shadow-[inset_0_1px_1px_rgba(0,0,0,0.5)]"
-                  : "bg-gradient-to-b from-[#3A1626] to-[#12060B] shadow-[inset_0_1px_1px_rgba(0,0,0,0.5)]"
-                : value === null && i === 4
-                  ? "bg-amber-500/80 ring-2 ring-amber-300/70"
-                  : "bg-transparent"
-            }`}
-          />
-        ))}
+      {/* Subtle concave inner bevel */}
+      <div className="pointer-events-none absolute inset-[3px] rounded-[10px] border border-white/80 bg-gradient-to-br from-white/70 via-transparent to-black/10" />
+      <div className={`relative z-10 grid grid-cols-3 grid-rows-3 ${compact ? "h-8 w-8 gap-0.5" : "h-9.5 w-9.5 gap-0.5"}`}>
+        {Array.from({ length: 9 }).map((_, idx) => {
+          const active = pips.includes(idx);
+          return (
+            <span key={idx} className="grid place-items-center">
+              {active && (
+                <span
+                  className={`rounded-full shadow-[inset_0_1.5px_2px_rgba(0,0,0,0.55)] ${
+                    compact ? "h-2 w-2" : "h-2.5 w-2.5"
+                  } ${
+                    isCrimsonPip
+                      ? "bg-gradient-to-br from-[#FB7185] via-[#DC2626] to-[#7F1D1D]"
+                      : "bg-gradient-to-br from-[#334155] via-[#0F172A] to-[#020617]"
+                  }`}
+                />
+              )}
+            </span>
+          );
+        })}
       </div>
-    </button>
+    </motion.button>
+  );
+}
+
+/** Compact player DP + Name + 4 home progress pips hugging each board corner */
+function CornerPlayerPod({
+  player,
+  color,
+  isTurn,
+  isMe,
+  hasRolled,
+  alignRight = false,
+  compact = false,
+}: {
+  player: PartyLudoPlayerState | undefined;
+  color: PartyLudoColor;
+  isTurn: boolean;
+  isMe: boolean;
+  hasRolled: boolean;
+  alignRight?: boolean;
+  compact?: boolean;
+}) {
+  const s = COLOR_STYLES[color];
+  if (!player) {
+    return (
+      <div
+        className={`flex items-center gap-1.5 rounded-xl border border-white/8 bg-black/25 px-2 py-1 opacity-45 ${
+          alignRight ? "flex-row-reverse text-right" : ""
+        }`}
+      >
+        <div className="h-7 w-7 rounded-full border border-dashed border-white/25 bg-white/5" />
+        <span className="text-[10px] font-semibold text-white/45">Empty</span>
+      </div>
+    );
+  }
+
+  const label = isMe ? `${player.name.split(" ")[0]} (You)` : player.name.split(" ")[0];
+  const cue = isTurn ? (hasRolled ? "MOVE" : "ROLL") : null;
+
+  return (
+    <div
+      className={`relative flex max-w-[48%] items-center gap-2 rounded-2xl border px-2 py-1 transition-all duration-200 ${
+        alignRight ? "flex-row-reverse text-right" : ""
+      } ${
+        isTurn
+          ? "border-[#FDE047] bg-[#24130D]/95 shadow-[0_0_18px_rgba(253,224,71,0.38)]"
+          : "border-white/12 bg-[#160B09]/80"
+      }`}
+    >
+      <div
+        className={`relative shrink-0 rounded-full p-[2px] ${
+          isTurn ? "animate-pulse" : ""
+        }`}
+        style={{ background: s.yardGrad }}
+      >
+        <PartyAvatar
+          dp={player.dp}
+          name={player.name}
+          size={compact ? "xs" : "sm"}
+        />
+        {player.isBot && (
+          <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-black bg-[#0F172A] text-[#FDE047]">
+            <Bot className="h-2 w-2" />
+          </span>
+        )}
+      </div>
+
+      <div className={`min-w-0 flex-1 ${alignRight ? "items-end" : "items-start"} flex flex-col`}>
+        <div className={`flex w-full items-center gap-1 ${alignRight ? "flex-row-reverse" : ""}`}>
+          <span className="truncate text-[11px] font-extrabold leading-tight text-[#FFF7ED]">
+            {label}
+          </span>
+        </div>
+        <div className={`mt-1 flex items-center gap-1 ${alignRight ? "flex-row-reverse" : ""}`}>
+          {[0, 1, 2, 3].map((pip) => {
+            const done = pip < player.finishedCount;
+            return (
+              <span
+                key={pip}
+                className="h-1.5 w-1.5 rounded-full border transition-all"
+                style={{
+                  backgroundColor: done ? s.fill : "rgba(255,255,255,0.12)",
+                  borderColor: done ? "#FFFFFF" : "rgba(255,255,255,0.22)",
+                }}
+              />
+            );
+          })}
+          {cue && (
+            <span
+              className="ml-1 text-[9px] font-black tracking-wider text-[#FDE047]"
+            >
+              {cue}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
 export function PartyLudoGameModal({
   profile,
   activeRoom,
+  privateLudoGame = null,
+  ludoCodeError = "",
+  onClearLudoCodeError,
   defaultMode = "solo",
   variant = "fullpage",
   walletCredits,
-  canPlayCoinGames,
+  canPlayCoinGames = true,
   onOpenWallet,
   onWalletCreditsChange,
   sendWsMessage,
+  onExpandFull,
   onClose,
 }: PartyLudoGameModalProps) {
-  const canUseRoomTable = Boolean(activeRoom && sendWsMessage);
-  const [mode, setMode] = useState<"solo" | "room">(
-    defaultMode === "room" && canUseRoomTable ? "room" : "solo"
+  const isSplit = variant === "split";
+  const hasRoomContext = Boolean(activeRoom && sendWsMessage);
+
+  // Setup lobby preferences (shown BEFORE any board opens)
+  const [setupTab, setSetupTab] = useState<SetupTab>(
+    defaultMode === "room" && hasRoomContext ? "create" : "quick"
   );
-  const [soloPlayerCount, setSoloPlayerCount] = useState<2 | 3 | 4>(4);
-  const [soloBetCredits, setSoloBetCredits] = useState<number>(0);
-  const [soloGame, setSoloGame] = useState<PartyLudoGameState>(() =>
-    createSoloLudoMatch(profile, 4, 0, false)
-  );
-  const [localCredits, setLocalCredits] = useState<number>(
-    walletCredits ?? Math.max(0, Math.round(profile.walletCoins || 0))
-  );
-  const [serverCanPlayCoins, setServerCanPlayCoins] = useState<boolean>(
-    Boolean(canPlayCoinGames ?? (profile.isOfficialAdmin || profile.isPlatformAdmin))
-  );
+  const [playerCount, setPlayerCount] = useState<2 | 4>(4);
+  const [selectedBet, setSelectedBet] = useState<number>(0);
+  const [joinCodeInput, setJoinCodeInput] = useState<string>("");
+  const [localError, setLocalError] = useState<string>("");
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Active match state source
+  const [matchSource, setMatchSource] = useState<MatchSource | null>(() => {
+    if (privateLudoGame && privateLudoGame.players.some((p) => p.partyId === profile.partyId)) {
+      return "code";
+    }
+    if (
+      defaultMode === "room" &&
+      activeRoom?.ludoGame &&
+      activeRoom.ludoGame.players.some((p) => p.partyId === profile.partyId)
+    ) {
+      return "room";
+    }
+    return null;
+  });
+
+  // Solo match state (client-side vs smart bots + real server wallet stake/settlement)
+  const [soloGame, setSoloGame] = useState<PartyLudoGameState | null>(null);
   const [soloMatchToken, setSoloMatchToken] = useState<string | null>(null);
-  const [betError, setBetError] = useState("");
-  const [startingSolo, setStartingSolo] = useState(false);
-  const [sfxMuted, setSfxMuted] = useState(false);
-  const [is3DView, setIs3DView] = useState(true);
-  const [rollingAnim, setRollingAnim] = useState(false);
-  const [showInviteDrawer, setShowInviteDrawer] = useState(false);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const settledSoloTokensRef = useRef<Set<string>>(new Set());
+  const [soloStarting, setSoloStarting] = useState(false);
+  const soloSettledRef = useRef<string | null>(null);
 
-  const effectiveCredits = walletCredits !== undefined ? walletCredits : localCredits;
-  const effectiveCanPlayCoinGames =
-    canPlayCoinGames !== undefined ? canPlayCoinGames : serverCanPlayCoins;
-
-  const onWalletCreditsChangeRef = useRef(onWalletCreditsChange);
-  onWalletCreditsChangeRef.current = onWalletCreditsChange;
-
-  const updateCredits = useCallback(
-    (nextVal: number, notifyParent = true) => {
-      const clean = Math.max(0, Math.floor(nextVal));
-      setLocalCredits(clean);
-      if (notifyParent) {
-        onWalletCreditsChangeRef.current?.(clean);
-      }
-    },
-    []
+  // Shared UI toggles
+  const [is3dView, setIs3dView] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [diceRolling, setDiceRolling] = useState(false);
+  const [localWalletCredits, setLocalWalletCredits] = useState<number>(
+    Math.max(0, Math.round(walletCredits ?? profile.walletCoins ?? 0))
   );
+  const [serverCanPlayCoins, setServerCanPlayCoins] = useState<boolean>(canPlayCoinGames);
+  const [showInviteSheet, setShowInviteSheet] = useState(false);
 
-  // Sync live Udan Coins wallet & service flag on mount
+  // Animated token positions (keyed by `${partyId}:${tokenIndex}`)
+  const [tokenOverrides, setTokenOverrides] = useState<Record<string, [number, number]>>({});
+  const [hoppingKeys, setHoppingKeys] = useState<Record<string, boolean>>({});
+  const [captureFlashCoord, setCaptureFlashCoord] = useState<[number, number] | null>(null);
+  const [isAnimatingMove, setIsAnimatingMove] = useState(false);
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const prevPositionsRef = useRef<Record<string, { progress: number; color: PartyLudoColor; tokenIndex: number }>>({});
+  const animTimersRef = useRef<number[]>([]);
+  const diceTimerRef = useRef<number | null>(null);
+  const botTimerRef = useRef<number | null>(null);
+  const reducedMotionRef = useRef(false);
+  const boardSlotRef = useRef<HTMLDivElement | null>(null);
+  const [boardPx, setBoardPx] = useState<number>(isSplit ? 220 : 320);
+
   useEffect(() => {
-    let cancelled = false;
-    void fetchPartyLudoWallet()
+    reducedMotionRef.current =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  }, []);
+
+  // Automatically enter "code" match view when server sends an active private/code table
+  useEffect(() => {
+    if (privateLudoGame && privateLudoGame.players.some((p) => p.partyId === profile.partyId)) {
+      setMatchSource("code");
+      setLocalError("");
+    } else if (!privateLudoGame && matchSource === "code") {
+      setMatchSource(null);
+    }
+  }, [privateLudoGame, profile.partyId, matchSource]);
+
+  // Wallet sync
+  useEffect(() => {
+    if (typeof walletCredits === "number" && Number.isFinite(walletCredits)) {
+      setLocalWalletCredits(Math.max(0, Math.round(walletCredits)));
+    }
+  }, [walletCredits]);
+
+  useEffect(() => {
+    setServerCanPlayCoins(canPlayCoinGames);
+  }, [canPlayCoinGames]);
+
+  useEffect(() => {
+    let active = true;
+    fetchPartyLudoWallet()
       .then((res) => {
-        if (!cancelled && res.success) {
-          updateCredits(res.walletCoins ?? res.credits, false);
-          if (typeof res.canPlayCoinGames === "boolean") {
-            setServerCanPlayCoins(res.canPlayCoinGames);
-          }
+        if (!active || !res.success) return;
+        const c = Math.max(0, Math.round(res.credits || 0));
+        setLocalWalletCredits(c);
+        onWalletCreditsChange?.(c);
+        if (typeof res.canPlayCoinGames === "boolean") {
+          setServerCanPlayCoins(res.canPlayCoinGames);
         }
       })
-      .catch(() => {
-        // Ignore if not signed in
-      });
+      .catch(() => {});
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [updateCredits]);
+  }, [onWalletCreditsChange]);
+
+  const effectiveCanPlayCoinGames = canPlayCoinGames && serverCanPlayCoins;
+  const activeError = ludoCodeError || localError;
+
+  // Determine the live game object currently on screen
+  const game: PartyLudoGameState | null = useMemo(() => {
+    if (matchSource === "solo") return soloGame;
+    if (matchSource === "code") return privateLudoGame ?? null;
+    if (matchSource === "room") return activeRoom?.ludoGame ?? null;
+    return null;
+  }, [matchSource, soloGame, privateLudoGame, activeRoom?.ludoGame]);
 
   useEffect(() => {
-    if (!effectiveCanPlayCoinGames && soloBetCredits > 0) {
-      setSoloBetCredits(0);
-    }
-  }, [effectiveCanPlayCoinGames, soloBetCredits]);
+    const el = boardSlotRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const maxCap = isSplit ? 380 : 520;
+      const side = Math.floor(Math.min(rect.width - 10, rect.height - 16, maxCap));
+      if (side >= 120) {
+        setBoardPx(side);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [isSplit, game?.phase]);
 
+  // Clear timers on unmount
+  useEffect(() => {
+    return () => {
+      animTimersRef.current.forEach((id) => window.clearTimeout(id));
+      animTimersRef.current = [];
+      if (diceTimerRef.current) window.clearTimeout(diceTimerRef.current);
+      if (botTimerRef.current) window.clearTimeout(botTimerRef.current);
+    };
+  }, []);
+
+  // Reset tracked positions when returning to setup screen
+  useEffect(() => {
+    if (!game) {
+      prevPositionsRef.current = {};
+      setTokenOverrides({});
+      setHoppingKeys({});
+      setIsAnimatingMove(false);
+    }
+  }, [game]);
+
+  // Crisp synthesized wooden board SFX
   const playSfx = useCallback(
-    (kind: "roll" | "hop" | "capture" | "win") => {
-      if (sfxMuted) return;
+    (kind: "dice" | "hop" | "capture" | "home" | "win" | "click") => {
+      if (!soundEnabled || typeof window === "undefined") return;
       try {
-        const AudioCtx =
+        const AudioCtor =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-        if (!audioCtxRef.current) {
-          audioCtxRef.current = new AudioCtx();
-        }
+        if (!AudioCtor) return;
+        if (!audioCtxRef.current) audioCtxRef.current = new AudioCtor();
         const ctx = audioCtxRef.current;
-        if (ctx.state === "suspended") {
-          void ctx.resume();
-        }
+        if (ctx.state === "suspended") void ctx.resume();
         const now = ctx.currentTime;
+
         const playTone = (
           freq: number,
-          start: number,
+          endFreq: number,
           dur: number,
-          type: OscillatorType = "sine",
-          gainVal = 0.08
+          gainVal: number,
+          type: OscillatorType = "triangle",
+          offset = 0
         ) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.type = type;
-          osc.frequency.setValueAtTime(freq, start);
-          gain.gain.setValueAtTime(gainVal, start);
-          gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+          osc.frequency.setValueAtTime(freq, now + offset);
+          if (endFreq !== freq) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + offset + dur);
+          }
+          gain.gain.setValueAtTime(0.001, now + offset);
+          gain.gain.linearRampToValueAtTime(gainVal, now + offset + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
           osc.connect(gain);
           gain.connect(ctx.destination);
-          osc.start(start);
-          osc.stop(start + dur);
+          osc.start(now + offset);
+          osc.stop(now + offset + dur + 0.02);
         };
-        if (kind === "roll") {
-          playTone(290, now, 0.05, "triangle", 0.06);
-          playTone(390, now + 0.06, 0.06, "triangle", 0.06);
-        } else if (kind === "hop") {
-          playTone(540, now, 0.08, "sine", 0.07);
+
+        if (kind === "hop") {
+          playTone(340, 560, 0.065, 0.09, "triangle");
+        } else if (kind === "dice") {
+          for (let i = 0; i < 4; i++) {
+            playTone(210 + i * 75, 140 + i * 35, 0.045, 0.08, "square", i * 0.06);
+          }
         } else if (kind === "capture") {
-          playTone(240, now, 0.14, "sawtooth", 0.08);
-          playTone(150, now + 0.08, 0.18, "sawtooth", 0.07);
+          playTone(620, 120, 0.22, 0.14, "sawtooth");
+          playTone(260, 90, 0.16, 0.12, "triangle", 0.05);
+        } else if (kind === "home") {
+          playTone(523, 523, 0.14, 0.12, "sine", 0);
+          playTone(659, 659, 0.14, 0.12, "sine", 0.09);
+          playTone(784, 784, 0.22, 0.12, "sine", 0.18);
         } else if (kind === "win") {
           [523, 659, 784, 1046].forEach((f, idx) =>
-            playTone(f, now + idx * 0.11, 0.25, "triangle", 0.09)
+            playTone(f, f, 0.28, 0.13, "triangle", idx * 0.11)
           );
+        } else {
+          playTone(460, 380, 0.04, 0.05, "sine");
         }
       } catch {
-        // Ignore audio block
+        // Ignore audio context autoplay errors
       }
     },
-    [sfxMuted]
+    [soundEnabled]
   );
 
-  // Open room Ludo table cleanly when in Room Table mode
+  // Detect any token movement & run silky step-by-step parabolic hop animation!
   useEffect(() => {
-    if (mode === "room" && canUseRoomTable && activeRoom && !activeRoom.ludoGame) {
-      sendWsMessage?.({ type: "ludo_open", roomId: activeRoom.roomId });
-    }
-  }, [activeRoom, canUseRoomTable, mode, sendWsMessage]);
+    if (!game || game.phase === "lobby") return;
 
-  const currentGame: PartyLudoGameState = useMemo(() => {
-    if (mode === "room" && activeRoom) {
-      return activeRoom.ludoGame || createEmptyLudoGame();
-    }
-    return soloGame;
-  }, [activeRoom, mode, soloGame]);
+    const nextMap: Record<string, { progress: number; color: PartyLudoColor; tokenIndex: number }> = {};
+    const movedItems: Array<{
+      key: string;
+      color: PartyLudoColor;
+      tokenIndex: number;
+      from: number;
+      to: number;
+      steps: [number, number][];
+      captured: boolean;
+    }> = [];
 
-  const currentPlayer =
-    currentGame.phase === "playing" && currentGame.players.length > 0
-      ? currentGame.players[currentGame.turnIndex] || null
-      : null;
-
-  const isMyTurn = Boolean(
-    currentPlayer && currentPlayer.partyId.toLowerCase() === profile.partyId.toLowerCase()
-  );
-  const amISeatedInRoom = Boolean(
-    currentGame.players.some((p) => p.partyId.toLowerCase() === profile.partyId.toLowerCase())
-  );
-  const isHost = Boolean(
-    activeRoom && activeRoom.hostPartyId.toLowerCase() === profile.partyId.toLowerCase()
-  );
-  const isTableCreator = Boolean(
-    currentGame.players[0]?.partyId.toLowerCase() === profile.partyId.toLowerCase()
-  );
-
-  const movableTokenIndices = useMemo(() => {
-    if (!currentPlayer || !currentGame.hasRolled || currentGame.diceValue === null || !isMyTurn) {
-      return [];
-    }
-    return getMovableLudoTokenIndices(currentPlayer, currentGame.diceValue);
-  }, [currentGame.diceValue, currentGame.hasRolled, currentPlayer, isMyTurn]);
-
-  // Bot turn automation in Solo mode
-  useEffect(() => {
-    if (mode !== "solo") return;
-    if (soloGame.phase !== "playing" || soloGame.winnerPartyId) return;
-    const activePlayer = soloGame.players[soloGame.turnIndex];
-    if (!activePlayer || (!activePlayer.isBot && !activePlayer.partyId.startsWith("BOT-"))) return;
-
-    const timer = window.setTimeout(() => {
-      if (!soloGame.hasRolled) {
-        const dice = 1 + Math.floor(Math.random() * 6);
-        playSfx("roll");
-        setSoloGame((prev) => applyLudoDiceRoll(prev, dice).nextState);
-      } else if (soloGame.diceValue !== null) {
-        const pick = chooseSmartBotTokenIndex(soloGame);
-        setSoloGame((prev) => {
-          const res = applyLudoTokenMove(prev, pick);
-          if (res.nextState.winnerPartyId) playSfx("win");
-          else if (res.capturedOpponent) playSfx("capture");
-          else playSfx("hop");
-          return res.nextState;
-        });
-      }
-    }, 620);
-
-    return () => window.clearTimeout(timer);
-  }, [mode, playSfx, soloGame]);
-
-  // Settle Solo coin pot once when soloGame finishes
-  useEffect(() => {
-    if (mode !== "solo") return;
-    if (soloGame.phase !== "finished" || !soloGame.winnerPartyId || !soloMatchToken) return;
-    if (settledSoloTokensRef.current.has(soloMatchToken)) return;
-    settledSoloTokensRef.current.add(soloMatchToken);
-
-    const humanWon = soloGame.winnerPartyId.toLowerCase() === profile.partyId.toLowerCase();
-    void settleSoloLudoBet({ matchToken: soloMatchToken, humanWon })
-      .then((res) => {
-        if (res.success) {
-          updateCredits(res.credits);
-          setSoloGame((prev) => ({
-            ...prev,
-            payoutSettled: true,
-            payoutWinnerCredits: res.wonCredits,
-          }));
+    for (const p of game.players) {
+      p.tokens.forEach((prog, tokenIndex) => {
+        const key = `${p.partyId}:${tokenIndex}`;
+        nextMap[key] = { progress: prog, color: p.color, tokenIndex };
+        const prev = prevPositionsRef.current[key];
+        if (prev && prev.progress !== prog) {
+          const captured = prev.progress >= 0 && prog === -1;
+          const steps = getStepCoords(p.color, prev.progress, prog, tokenIndex);
+          if (steps.length > 0) {
+            movedItems.push({
+              key,
+              color: p.color,
+              tokenIndex,
+              from: prev.progress,
+              to: prog,
+              steps,
+              captured,
+            });
+          }
         }
-      })
-      .catch(() => {
-        // Ignore transient settlement error
       });
-  }, [mode, profile.partyId, soloGame.phase, soloGame.winnerPartyId, soloMatchToken, updateCredits]);
+    }
 
-  // Sound feedback when winner triggers
+    const hadSnapshot = Object.keys(prevPositionsRef.current).length > 0;
+    prevPositionsRef.current = nextMap;
+
+    if (!hadSnapshot || movedItems.length === 0 || reducedMotionRef.current) {
+      return;
+    }
+
+    // Separate forward hops vs captured returns
+    const forwardMoves = movedItems.filter((m) => !m.captured);
+    const captureMoves = movedItems.filter((m) => m.captured);
+
+    // Clear previous pending hop timers if state moved fast
+    animTimersRef.current.forEach((id) => window.clearTimeout(id));
+    animTimersRef.current = [];
+
+    let maxDuration = 0;
+    setIsAnimatingMove(true);
+
+    forwardMoves.forEach((mv) => {
+      const stepMs = 135;
+      mv.steps.forEach((coord, i) => {
+        const delay = i * stepMs;
+        const startId = window.setTimeout(() => {
+          setTokenOverrides((prev) => ({ ...prev, [mv.key]: coord }));
+          setHoppingKeys((prev) => ({ ...prev, [mv.key]: true }));
+          playSfx("hop");
+        }, delay);
+        const landId = window.setTimeout(() => {
+          setHoppingKeys((prev) => ({ ...prev, [mv.key]: false }));
+        }, delay + Math.round(stepMs * 0.68));
+        animTimersRef.current.push(startId, landId);
+      });
+
+      const endDelay = mv.steps.length * stepMs;
+      if (mv.to === 56) {
+        const homeId = window.setTimeout(() => playSfx("home"), endDelay - 30);
+        animTimersRef.current.push(homeId);
+      }
+      maxDuration = Math.max(maxDuration, endDelay);
+    });
+
+    if (captureMoves.length > 0) {
+      const hitDelay = Math.max(0, maxDuration - 80);
+      captureMoves.forEach((cap) => {
+        const hitCoord = getTokenBoardCoord(cap.color, cap.from, cap.tokenIndex);
+        // Keep captured piece visibly at hit spot until attacker arrives
+        setTokenOverrides((prev) => ({ ...prev, [cap.key]: hitCoord }));
+        const capId = window.setTimeout(() => {
+          setCaptureFlashCoord(hitCoord);
+          playSfx("capture");
+          setTokenOverrides((prev) => ({ ...prev, [cap.key]: cap.steps[0] }));
+          setHoppingKeys((prev) => ({ ...prev, [cap.key]: true }));
+        }, hitDelay);
+        const capEndId = window.setTimeout(() => {
+          setCaptureFlashCoord(null);
+          setHoppingKeys((prev) => ({ ...prev, [cap.key]: false }));
+        }, hitDelay + 340);
+        animTimersRef.current.push(capId, capEndId);
+      });
+      maxDuration = Math.max(maxDuration, hitDelay + 360);
+    }
+
+    const cleanupId = window.setTimeout(() => {
+      setTokenOverrides({});
+      setHoppingKeys({});
+      setIsAnimatingMove(false);
+    }, maxDuration + 40);
+    animTimersRef.current.push(cleanupId);
+  }, [game, playSfx]);
+
+  // Play win fanfare once when a match finishes + settle solo coin match
+  const lastWinKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (currentGame.phase === "finished" && currentGame.winnerPartyId) {
+    if (!game || game.phase !== "finished" || !game.winnerPartyId) {
+      lastWinKeyRef.current = null;
+      return;
+    }
+    const winKey = `${matchSource}:${game.winnerPartyId}:${game.updatedAtMs}`;
+    if (lastWinKeyRef.current !== winKey) {
+      lastWinKeyRef.current = winKey;
       playSfx("win");
     }
-  }, [currentGame.phase, currentGame.winnerPartyId, playSfx]);
+  }, [game, matchSource, playSfx]);
 
-  const canRollNow =
-    isMyTurn && currentGame.hasRolled === false && currentGame.phase === "playing" && !rollingAnim;
-
-  const handleRollDice = () => {
-    if (!canRollNow) return;
-    playSfx("roll");
-    setRollingAnim(true);
-    window.setTimeout(() => setRollingAnim(false), 380);
-    if (mode === "room" && activeRoom && sendWsMessage) {
-      sendWsMessage({ type: "ludo_roll", roomId: activeRoom.roomId });
+  useEffect(() => {
+    if (
+      matchSource !== "solo" ||
+      !soloGame ||
+      soloGame.phase !== "finished" ||
+      !soloMatchToken ||
+      soloSettledRef.current === soloMatchToken
+    ) {
       return;
     }
-    const dice = 1 + Math.floor(Math.random() * 6);
-    setSoloGame((prev) => applyLudoDiceRoll(prev, dice).nextState);
-  };
+    soloSettledRef.current = soloMatchToken;
+    const humanWon = soloGame.winnerPartyId === profile.partyId;
+    settleSoloLudoBet({ matchToken: soloMatchToken, humanWon })
+      .then((res) => {
+        if (res.success) {
+          const nextCredits = Math.max(0, Math.round(res.credits || 0));
+          setLocalWalletCredits(nextCredits);
+          onWalletCreditsChange?.(nextCredits);
+          setSoloGame((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  payoutSettled: true,
+                  payoutWinnerCredits: res.wonCredits,
+                }
+              : prev
+          );
+        }
+      })
+      .catch(() => {});
+  }, [matchSource, soloGame, soloMatchToken, profile.partyId, onWalletCreditsChange]);
 
-  const handleMoveToken = (tokenIndex: number) => {
-    if (!isMyTurn || !currentGame.hasRolled) return;
-    if (!movableTokenIndices.includes(tokenIndex)) return;
-    if (mode === "room" && activeRoom && sendWsMessage) {
-      playSfx("hop");
-      sendWsMessage({ type: "ludo_move", roomId: activeRoom.roomId, tokenIndex });
+  // Turn metadata
+  const currentTurnPlayer =
+    game && game.players.length > 0 ? game.players[game.turnIndex] : undefined;
+  const isMyTurn = Boolean(
+    game &&
+      game.phase === "playing" &&
+      currentTurnPlayer &&
+      currentTurnPlayer.partyId === profile.partyId
+  );
+  const movableTokens = useMemo(() => {
+    if (!game || game.phase !== "playing" || !game.hasRolled || !currentTurnPlayer) return [];
+    return getMovableLudoTokenIndices(currentTurnPlayer, game.diceValue);
+  }, [game, currentTurnPlayer]);
+
+  // Solo AI Bot controller (waits for active hop animations before taking next action)
+  useEffect(() => {
+    if (matchSource !== "solo" || !soloGame || soloGame.phase !== "playing") return;
+    if (isAnimatingMove || diceRolling) return;
+    const bot = soloGame.players[soloGame.turnIndex];
+    if (!bot?.isBot) return;
+
+    const delay = !soloGame.hasRolled ? 700 : 520;
+    botTimerRef.current = window.setTimeout(() => {
+      if (!soloGame.hasRolled) {
+        setDiceRolling(true);
+        playSfx("dice");
+        const rolled = Math.floor(Math.random() * 6) + 1;
+        diceTimerRef.current = window.setTimeout(() => {
+          setDiceRolling(false);
+          setSoloGame((prev) => (prev ? applyLudoDiceRoll(prev, rolled).nextState : prev));
+        }, 420);
+      } else {
+        const chosen = chooseSmartBotTokenIndex(soloGame);
+        setSoloGame((prev) => (prev ? applyLudoTokenMove(prev, chosen).nextState : prev));
+      }
+    }, delay);
+
+    return () => {
+      if (botTimerRef.current) window.clearTimeout(botTimerRef.current);
+    };
+  }, [matchSource, soloGame, isAnimatingMove, diceRolling, playSfx]);
+
+  // Actions
+  const handleStartQuickMatch = useCallback(async () => {
+    setLocalError("");
+    onClearLudoCodeError?.();
+    if (selectedBet > 0 && !effectiveCanPlayCoinGames) {
+      setLocalError("Coin games are paused right now. Pick Free Play!");
       return;
     }
-    setSoloGame((prev) => {
-      const res = applyLudoTokenMove(prev, tokenIndex);
-      if (res.nextState.winnerPartyId) playSfx("win");
-      else if (res.capturedOpponent) playSfx("capture");
-      else playSfx("hop");
-      return res.nextState;
-    });
-  };
-
-  const handleStartSoloMatch = async (
-    count: 2 | 3 | 4 = soloPlayerCount,
-    bet: number = soloBetCredits
-  ) => {
-    setBetError("");
-    setSoloPlayerCount(count);
-    setSoloBetCredits(bet);
-    if (bet > 0 && effectiveCredits < bet) {
-      setBetError(`Need ${bet.toLocaleString()} Coins (you have ${effectiveCredits.toLocaleString()}).`);
+    if (selectedBet > 0 && localWalletCredits < selectedBet) {
+      setLocalError(`Need ${selectedBet.toLocaleString("en-IN")} Coins for this table.`);
       return;
     }
-    setStartingSolo(true);
-    try {
-      const startedRes = await startSoloLudoBet({ betCredits: bet, playerCount: count });
-      updateCredits(startedRes.credits);
-      setSoloMatchToken(startedRes.matchToken);
-      setSoloGame(createSoloLudoMatch(profile, count, bet, true));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not start match.";
-      setBetError(msg);
-    } finally {
-      setStartingSolo(false);
-    }
-  };
+    playSfx("click");
 
-  const handleResetSoloToLobby = (count: 2 | 3 | 4 = soloPlayerCount, bet: number = soloBetCredits) => {
-    setBetError("");
-    setSoloPlayerCount(count);
-    setSoloBetCredits(bet);
+    if (selectedBet > 0) {
+      setSoloStarting(true);
+      try {
+        const res = await startSoloLudoBet({
+          betCredits: selectedBet,
+          playerCount,
+        });
+        if (!res.success) {
+          setLocalError(res.message || "Unable to start coin match.");
+          setSoloStarting(false);
+          return;
+        }
+        const nextCredits = Math.max(0, Math.round(res.credits || 0));
+        setLocalWalletCredits(nextCredits);
+        onWalletCreditsChange?.(nextCredits);
+        soloSettledRef.current = null;
+        setSoloMatchToken(res.matchToken);
+        setSoloGame(createSoloLudoMatch(profile, playerCount, selectedBet));
+        setMatchSource("solo");
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : "Unable to start coin match.");
+      } finally {
+        setSoloStarting(false);
+      }
+      return;
+    }
+
+    soloSettledRef.current = null;
     setSoloMatchToken(null);
-    setSoloGame(createSoloLudoMatch(profile, count, bet, false));
-  };
+    setSoloGame(createSoloLudoMatch(profile, playerCount, 0));
+    setMatchSource("solo");
+  }, [
+    selectedBet,
+    effectiveCanPlayCoinGames,
+    localWalletCredits,
+    playerCount,
+    profile,
+    onWalletCreditsChange,
+    onClearLudoCodeError,
+    playSfx,
+  ]);
+
+  const handleCreateCodeTable = useCallback(() => {
+    if (!sendWsMessage) {
+      setLocalError("Connect online to create a Room Code.");
+      return;
+    }
+    setLocalError("");
+    onClearLudoCodeError?.();
+    if (selectedBet > 0 && !effectiveCanPlayCoinGames) {
+      setLocalError("Coin games are paused right now. Pick Free Play!");
+      return;
+    }
+    if (selectedBet > 0 && localWalletCredits < selectedBet) {
+      setLocalError(`Need ${selectedBet.toLocaleString("en-IN")} Coins for this table.`);
+      return;
+    }
+    playSfx("click");
+    sendWsMessage({
+      type: "ludo_code_create",
+      maxPlayers: playerCount,
+      betCredits: selectedBet,
+    });
+  }, [
+    sendWsMessage,
+    selectedBet,
+    effectiveCanPlayCoinGames,
+    localWalletCredits,
+    playerCount,
+    onClearLudoCodeError,
+    playSfx,
+  ]);
+
+  const handleJoinCodeTable = useCallback(() => {
+    const clean = joinCodeInput.replace(/\D/g, "").slice(0, 6);
+    if (clean.length !== 6) {
+      setLocalError("Enter a valid 6-digit Room Code.");
+      return;
+    }
+    if (!sendWsMessage) {
+      setLocalError("Connect online to join a Room Code.");
+      return;
+    }
+    setLocalError("");
+    onClearLudoCodeError?.();
+    playSfx("click");
+    sendWsMessage({
+      type: "ludo_code_join",
+      code: clean,
+    });
+  }, [joinCodeInput, sendWsMessage, onClearLudoCodeError, playSfx]);
+
+  const handleOpenRoomTable = useCallback(() => {
+    if (!activeRoom || !sendWsMessage) return;
+    setLocalError("");
+    onClearLudoCodeError?.();
+    playSfx("click");
+    if (!activeRoom.ludoGame) {
+      sendWsMessage({ type: "ludo_open" });
+    } else if (
+      activeRoom.ludoGame.phase === "lobby" &&
+      !activeRoom.ludoGame.players.some((p) => p.partyId === profile.partyId)
+    ) {
+      sendWsMessage({ type: "ludo_join" });
+    }
+    setMatchSource("room");
+  }, [activeRoom, sendWsMessage, profile.partyId, onClearLudoCodeError, playSfx]);
+
+  const handleCopyCode = useCallback((code: string) => {
+    if (!code) return;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedCode(true);
+    playSfx("click");
+    window.setTimeout(() => setCopiedCode(false), 1800);
+  }, [playSfx]);
+
+  const handleRollDice = useCallback(() => {
+    if (!game || game.phase !== "playing" || game.hasRolled || !isMyTurn || diceRolling || isAnimatingMove) {
+      return;
+    }
+    setDiceRolling(true);
+    playSfx("dice");
+    if (diceTimerRef.current) window.clearTimeout(diceTimerRef.current);
+
+    if (matchSource === "solo") {
+      const rolled = Math.floor(Math.random() * 6) + 1;
+      diceTimerRef.current = window.setTimeout(() => {
+        setDiceRolling(false);
+        setSoloGame((prev) => (prev ? applyLudoDiceRoll(prev, rolled).nextState : prev));
+      }, 460);
+      return;
+    }
+
+    if (matchSource === "code" && sendWsMessage) {
+      diceTimerRef.current = window.setTimeout(() => {
+        setDiceRolling(false);
+        sendWsMessage({ type: "ludo_code_roll", code: game.roomCode });
+      }, 420);
+      return;
+    }
+
+    if (matchSource === "room" && sendWsMessage) {
+      diceTimerRef.current = window.setTimeout(() => {
+        setDiceRolling(false);
+        sendWsMessage({ type: "ludo_roll" });
+      }, 420);
+    }
+  }, [game, isMyTurn, diceRolling, isAnimatingMove, matchSource, sendWsMessage, playSfx]);
+
+  const handleMoveToken = useCallback(
+    (tokenIndex: number) => {
+      if (!game || game.phase !== "playing" || !game.hasRolled || !isMyTurn || isAnimatingMove || diceRolling) {
+        return;
+      }
+      if (!movableTokens.includes(tokenIndex)) return;
+
+      if (matchSource === "solo") {
+        setSoloGame((prev) => (prev ? applyLudoTokenMove(prev, tokenIndex).nextState : prev));
+        return;
+      }
+      if (matchSource === "code" && sendWsMessage) {
+        sendWsMessage({ type: "ludo_code_move", code: game.roomCode, tokenIndex });
+        return;
+      }
+      if (matchSource === "room" && sendWsMessage) {
+        sendWsMessage({ type: "ludo_move", tokenIndex });
+      }
+    },
+    [game, isMyTurn, isAnimatingMove, diceRolling, movableTokens, matchSource, sendWsMessage]
+  );
+
+  const handleLeaveToLobby = useCallback(() => {
+    playSfx("click");
+    if (matchSource === "solo") {
+      setSoloGame(null);
+      setSoloMatchToken(null);
+      setMatchSource(null);
+      return;
+    }
+    if (matchSource === "code" && sendWsMessage && game?.roomCode) {
+      sendWsMessage({ type: "ludo_code_leave", code: game.roomCode });
+      setMatchSource(null);
+      return;
+    }
+    if (matchSource === "room" && sendWsMessage) {
+      if (game?.players.some((p) => p.partyId === profile.partyId)) {
+        sendWsMessage({ type: "ludo_leave" });
+      }
+      setMatchSource(null);
+      return;
+    }
+    setMatchSource(null);
+  }, [matchSource, sendWsMessage, game, profile.partyId, playSfx]);
+
+  const handleRematch = useCallback(() => {
+    playSfx("click");
+    if (matchSource === "solo") {
+      void handleStartQuickMatch();
+      return;
+    }
+    if (matchSource === "code" && sendWsMessage && game?.roomCode) {
+      sendWsMessage({ type: "ludo_code_reset", code: game.roomCode });
+      return;
+    }
+    if (matchSource === "room" && sendWsMessage) {
+      sendWsMessage({ type: "ludo_reset" });
+    }
+  }, [matchSource, sendWsMessage, game?.roomCode, handleStartQuickMatch, playSfx]);
+
+  const handleAddBot = useCallback(() => {
+    if (!sendWsMessage || !game) return;
+    playSfx("click");
+    if (matchSource === "code") {
+      sendWsMessage({ type: "ludo_code_add_bot", code: game.roomCode });
+    } else if (matchSource === "room") {
+      sendWsMessage({ type: "ludo_add_bot" });
+    }
+  }, [sendWsMessage, game, matchSource, playSfx]);
+
+  const handleRemoveBot = useCallback(
+    (botPartyId: string) => {
+      if (!sendWsMessage || !game) return;
+      playSfx("click");
+      if (matchSource === "code") {
+        sendWsMessage({ type: "ludo_code_remove_bot", code: game.roomCode, botPartyId });
+      } else if (matchSource === "room") {
+        sendWsMessage({ type: "ludo_remove_bot", botPartyId });
+      }
+    },
+    [sendWsMessage, game, matchSource, playSfx]
+  );
+
+  const handleWaitingBetChange = useCallback(
+    (betCredits: number) => {
+      if (!sendWsMessage || !game) return;
+      playSfx("click");
+      if (matchSource === "code") {
+        sendWsMessage({ type: "ludo_code_set_bet", code: game.roomCode, betCredits });
+      } else if (matchSource === "room") {
+        sendWsMessage({ type: "ludo_set_bet", betCredits });
+      }
+    },
+    [sendWsMessage, game, matchSource, playSfx]
+  );
+
+  const handleStartWaitingMatch = useCallback(() => {
+    if (!sendWsMessage || !game) return;
+    playSfx("click");
+    if (matchSource === "code") {
+      sendWsMessage({ type: "ludo_code_start", code: game.roomCode });
+    } else if (matchSource === "room") {
+      sendWsMessage({ type: "ludo_start" });
+    }
+  }, [sendWsMessage, game, matchSource, playSfx]);
+
+  // Helper to lookup player by color for corner pods
+  const getPlayerByColor = useCallback(
+    (color: PartyLudoColor) => game?.players.find((p) => p.color === color),
+    [game]
+  );
+
+  // Compute rendered tokens grouped by visual coordinate for neat stacking offsets
+  const renderedTokens = useMemo(() => {
+    if (!game) return [];
+    const list: Array<{
+      key: string;
+      player: PartyLudoPlayerState;
+      tokenIndex: number;
+      prog: number;
+      row: number;
+      col: number;
+      movable: boolean;
+      hopping: boolean;
+    }> = [];
+
+    for (const p of game.players) {
+      const isActiveActor =
+        game.phase === "playing" && currentTurnPlayer?.partyId === p.partyId;
+      p.tokens.forEach((prog, tokenIndex) => {
+        const key = `${p.partyId}:${tokenIndex}`;
+        const override = tokenOverrides[key];
+        const [row, col] = override || getTokenBoardCoord(p.color, prog, tokenIndex);
+        const movable =
+          isActiveActor &&
+          isMyTurn &&
+          game.hasRolled &&
+          !isAnimatingMove &&
+          !diceRolling &&
+          movableTokens.includes(tokenIndex);
+        list.push({
+          key,
+          player: p,
+          tokenIndex,
+          prog,
+          row,
+          col,
+          movable,
+          hopping: Boolean(hoppingKeys[key]),
+        });
+      });
+    }
+
+    // Group identical cells so stacked tokens fan out clearly
+    const buckets = new Map<string, typeof list>();
+    for (const item of list) {
+      const bKey = `${item.row.toFixed(1)},${item.col.toFixed(1)}`;
+      const arr = buckets.get(bKey) || [];
+      arr.push(item);
+      buckets.set(bKey, arr);
+    }
+
+    return list.map((item) => {
+      const bKey = `${item.row.toFixed(1)},${item.col.toFixed(1)}`;
+      const arr = buckets.get(bKey) || [];
+      const stackIdx = arr.findIndex((x) => x.key === item.key);
+      const count = arr.length;
+      const offsetX = count <= 1 ? 0 : (stackIdx - (count - 1) / 2) * 18;
+      const offsetY = count <= 1 ? 0 : stackIdx % 2 === 0 ? -4 : 6;
+      return { ...item, count, offsetX, offsetY };
+    });
+  }, [game, currentTurnPlayer, isMyTurn, isAnimatingMove, diceRolling, movableTokens, tokenOverrides, hoppingKeys]);
+
+  // Compute safe tiles lookup
+  const starCoords = useMemo(() => {
+    const s = new Set<string>();
+    LUDO_STAR_INDICES.forEach((idx) => {
+      const [r, c] = LUDO_OUTER_TRACK[idx];
+      s.add(`${r},${c}`);
+    });
+    return s;
+  }, []);
 
   const roomInvitableViewers = useMemo(() => {
     if (!activeRoom) return [];
-    const tableIds = new Set(currentGame.players.map((p) => p.partyId.toLowerCase()));
+    const onTable = new Set((game?.players || []).map((p) => p.partyId));
     return activeRoom.viewers.filter(
-      (v) => v.partyId.toLowerCase() !== profile.partyId.toLowerCase() && !tableIds.has(v.partyId.toLowerCase())
+      (v) => v.partyId !== profile.partyId && !onTable.has(v.partyId)
     );
-  }, [activeRoom, currentGame.players, profile.partyId]);
+  }, [activeRoom, game?.players, profile.partyId]);
 
-  // Precompute all 15x15 cells & placed tokens with slight stacking offsets
-  const boardTokensByCoord = useMemo(() => {
-    const groups = new Map<
-      string,
-      Array<{
-        player: PartyLudoPlayerState;
-        tokenIndex: number;
-        row: number;
-        col: number;
-        isMovable: boolean;
-      }>
-    >();
-    for (const pl of currentGame.players) {
-      const isPlayerTurn = currentPlayer?.partyId === pl.partyId && isMyTurn;
-      pl.tokens.forEach((prog, tIdx) => {
-        const [row, col] = getTokenBoardCoord(pl.color, prog, tIdx);
-        const key = `${row.toFixed(1)},${col.toFixed(1)}`;
-        const arr = groups.get(key) || [];
-        arr.push({
-          player: pl,
-          tokenIndex: tIdx,
-          row,
-          col,
-          isMovable: Boolean(isPlayerTurn && movableTokenIndices.includes(tIdx)),
-        });
-        groups.set(key, arr);
-      });
-    }
-    return groups;
-  }, [currentGame.players, currentPlayer?.partyId, isMyTurn, movableTokenIndices]);
+  const wrapperClass = isSplit
+    ? "relative flex h-full w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_50%_0%,#3B1418_0%,#1A080C_58%,#0D0406_100%)] text-[#FFF7ED]"
+    : "fixed inset-0 z-[95] flex flex-col overflow-hidden bg-[radial-gradient(circle_at_50%_0%,#42161B_0%,#1D080C_55%,#0C0305_100%)] text-[#FFF7ED]";
 
-  const getCellMeta = (row: number, col: number) => {
-    if (
-      (row <= 5 && col <= 5) ||
-      (row <= 5 && col >= 9) ||
-      (row >= 9 && col <= 5) ||
-      (row >= 9 && col >= 9) ||
-      (row >= 6 && row <= 8 && col >= 6 && col <= 8)
-    ) {
-      return { kind: "covered" as const };
-    }
-
-    for (const c of COLOR_ORDER) {
-      if (LUDO_COLOR_META[c].homeLane.some(([r, cl]) => r === row && cl === col)) {
-        return { kind: "homelane" as const, color: c };
-      }
-    }
-
-    const outerIdx = LUDO_OUTER_TRACK.findIndex(([r, cl]) => r === row && cl === col);
-    if (outerIdx !== -1) {
-      const startColor = COLOR_ORDER.find((c) => LUDO_COLOR_META[c].startOuterIdx === outerIdx);
-      const isStar = LUDO_STAR_INDICES.has(outerIdx);
-      return { kind: "track" as const, outerIdx, startColor, isStar };
-    }
-
-    return { kind: "track" as const, outerIdx: -1, startColor: undefined, isStar: false };
-  };
-
-  const winnerPlayer = currentGame.winnerPartyId
-    ? currentGame.players.find((p) => p.partyId === currentGame.winnerPartyId) || null
-    : null;
-
-  const isSplit = variant === "split";
-  const currentBet = currentGame.betCredits || 0;
-  const currentPot = currentGame.potCredits || currentBet * currentGame.players.length;
-
-  const ludoContent = (
-    <div
-      className={
-        isSplit
-          ? "flex h-full min-h-0 w-full flex-col overflow-hidden bg-gradient-to-b from-[#1E0812] via-[#13050C] to-[#0B0207] text-white"
-          : "flex h-[100dvh] w-screen flex-col overflow-hidden bg-gradient-to-b from-[#1E0812] via-[#13050C] to-[#0B0207] text-white"
-      }
-    >
-      {/* Top Bar */}
-      <div
-        className={`flex shrink-0 items-center justify-between gap-2 border-b border-[#E2B257]/25 bg-black/55 ${
-          isSplit ? "px-3 py-2" : "px-3 py-2.5 sm:px-5"
-        }`}
+  // ---------------------------------------------------------------------------
+  // VIEW 1: CLEAN PRE-GAME SETUP LOBBY (NO BOARD SHOWN!)
+  // ---------------------------------------------------------------------------
+  if (!game) {
+    const potPreview = selectedBet * playerCount;
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        className={wrapperClass}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-100 hover:bg-white/20"
-            aria-label={isSplit ? "Close Split Ludo" : "Back"}
-          >
-            {isSplit ? <X className="h-4 w-4" /> : <ArrowLeft className="h-4 w-4" />}
-          </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-display truncate text-sm font-black text-white sm:text-base">
-                Royal Ludo 3D
-              </span>
-              {currentPot > 0 && (
-                <span className="rounded-md border border-amber-300/45 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-[#FDE047]">
-                  Pot {currentPot.toLocaleString()}
-                </span>
-              )}
+        {/* Minimal top bar */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-black/30 px-3 py-2.5 sm:px-5">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-[#FFF7ED] transition hover:bg-white/15"
+              aria-label="Close Ludo"
+            >
+              {isSplit ? <X className="h-4 w-4" /> : <ArrowLeft className="h-4 w-4" />}
+            </button>
+            <div className="flex items-center gap-2">
+              <div className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-[#FDE047] via-[#F59E0B] to-[#92400E] text-[#1C0A00] shadow-md">
+                <Crown className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-black tracking-wide text-[#FEF3C7] sm:text-base">
+                  Royal Ludo 3D
+                </h2>
+                <p className="text-[10px] font-medium text-[#FED7AA]/70">
+                  Pick table &amp; bet to enter
+                </p>
+              </div>
             </div>
-            <p className="truncate text-[10px] text-amber-100/70">
-              {mode === "room" && activeRoom
-                ? `Room Split Table · ${activeRoom.title}`
-                : "Solo Mode · Wallet Udan Coins"}
-            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => (onOpenWallet ? onOpenWallet() : undefined)}
+              className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#FDE047]/35 bg-[#FDE047]/10 px-2.5 text-xs font-extrabold tabular-nums text-[#FDE047]"
+            >
+              <Wallet className="h-3.5 w-3.5" />
+              <span>{localWalletCredits.toLocaleString("en-IN")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((s) => !s)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-[#FFF7ED]/90"
+              aria-label={soundEnabled ? "Mute sound" : "Enable sound"}
+            >
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {/* Unified Wallet Udan Coins Balance Chip */}
-          <button
-            type="button"
-            onClick={() => onOpenWallet?.()}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#FDE047]/45 bg-[#2A111B] px-2.5 py-1.5 text-[11px] font-black text-[#FDE047] hover:bg-[#3A1725]"
-            title="Wallet · Udan Coins"
-          >
-            <Coins className="h-3.5 w-3.5" />
-            <span className="font-mono-tabular">{effectiveCredits.toLocaleString()}</span>
-            {onOpenWallet && <Wallet className="ml-0.5 h-3 w-3 opacity-80" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIs3DView((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-[10px] font-black transition-colors ${
-              is3DView
-                ? "border-[#FDE047]/65 bg-[#FDE047]/20 text-[#FDE047]"
-                : "border-white/15 bg-white/8 text-amber-100/80"
-            }`}
-          >
-            <Box className="h-3 w-3" />
-            <span>{is3DView ? "3D" : "2D"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSfxMuted((m) => !m)}
-            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-amber-200 hover:bg-white/15"
-            aria-label="Toggle Sound"
-          >
-            {sfxMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable Center Arena */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5 sm:px-5">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-2.5">
-          {/* Mode Switch + Setup Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-2.5 py-2">
-            {canUseRoomTable ? (
-              <div className="inline-flex rounded-xl border border-white/12 bg-black/50 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setMode("room")}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold ${
-                    mode === "room"
-                      ? "bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-[#1E0B0E]"
-                      : "text-amber-100/80"
-                  }`}
-                >
-                  <Users className="h-3 w-3" />
-                  <span>Room</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode("solo")}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold ${
-                    mode === "solo"
-                      ? "bg-gradient-to-r from-[#C8923E] to-[#E5B85C] text-[#1E0B0E]"
-                      : "text-amber-100/80"
-                  }`}
-                >
-                  <Bot className="h-3 w-3" />
-                  <span>Solo Bots</span>
-                </button>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#FDE047]">
-                <Bot className="h-3.5 w-3.5" />
-                <span>Play vs Smart Bots</span>
-              </div>
+        {/* Setup body */}
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto px-4 py-4 sm:justify-center sm:py-6">
+          <div className="w-full max-w-md space-y-4">
+            {/* Active Party Room live table shortcut if available */}
+            {hasRoomContext && activeRoom?.ludoGame && (
+              <button
+                type="button"
+                onClick={handleOpenRoomTable}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#34D399]/40 bg-emerald-950/55 px-4 py-3 text-left transition hover:bg-emerald-900/55"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                    <span className="text-xs font-extrabold text-emerald-200">
+                      Room Table Open
+                    </span>
+                    {activeRoom.ludoGame.roomCode && (
+                      <span className="text-[11px] font-bold tabular-nums text-emerald-300/90">
+                        #{activeRoom.ludoGame.roomCode}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-emerald-100/75">
+                    {activeRoom.ludoGame.players.length}/{activeRoom.ludoGame.maxPlayers || 4} players ·{" "}
+                    {formatCoinsShort(activeRoom.ludoGame.betCredits || 0)} stake
+                  </p>
+                </div>
+                <span className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-black text-emerald-950">
+                  Join
+                </span>
+              </button>
             )}
 
-            {mode === "solo" ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {([2, 3, 4] as const).map((cnt) => (
+            {/* Matching mode tabs */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-black/35 p-1">
+              {[
+                { id: "quick" as SetupTab, label: "Quick Play", icon: Play },
+                { id: "create" as SetupTab, label: "Create Code", icon: KeyRound },
+                { id: "join" as SetupTab, label: "Join Code", icon: Users },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = setupTab === tab.id;
+                return (
                   <button
-                    key={cnt}
+                    key={tab.id}
                     type="button"
-                    onClick={() => handleResetSoloToLobby(cnt, soloBetCredits)}
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-extrabold ${
-                      soloPlayerCount === cnt
-                        ? "border-[#FDE047] bg-[#FDE047]/20 text-[#FDE047]"
-                        : "border-white/15 bg-white/5 text-amber-100/80"
+                    onClick={() => {
+                      setSetupTab(tab.id);
+                      setLocalError("");
+                      onClearLudoCodeError?.();
+                      playSfx("click");
+                    }}
+                    className={`flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 text-[11px] font-extrabold transition ${
+                      active
+                        ? "bg-gradient-to-b from-[#FDE047] to-[#D97706] text-[#1C0A00] shadow-md"
+                        : "text-[#FFF7ED]/75 hover:bg-white/6 hover:text-white"
                     }`}
                   >
-                    {cnt}P
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tab.label}</span>
                   </button>
-                ))}
-                {soloGame.phase === "lobby" ? (
-                  <button
-                    type="button"
-                    disabled={startingSolo}
-                    onClick={() => void handleStartSoloMatch(soloPlayerCount, soloBetCredits)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#FDE047] to-[#D99B26] px-3 py-1 text-[11px] font-black text-[#1E0B0E] disabled:opacity-50"
-                  >
-                    <Play className="h-3 w-3" />
-                    <span>{startingSolo ? "Starting..." : "Start Ludo"}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleResetSoloToLobby(soloPlayerCount, soloBetCredits)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1 text-[11px] font-bold text-amber-100"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>New Setup</span>
-                  </button>
+                );
+              })}
+            </div>
+
+            {/* Player preview card with user DP + Name */}
+            <div className="rounded-3xl border border-[#FDE047]/20 bg-[#1B090D]/90 p-4 shadow-[0_18px_42px_rgba(0,0,0,0.45)]">
+              <div className="flex items-center justify-between gap-3 border-b border-white/8 pb-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="rounded-full p-[2px]" style={{ background: COLOR_STYLES.red.yardGrad }}>
+                    <PartyAvatar dp={profile.dp} name={profile.name} size="md" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-black text-[#FFF7ED]">
+                      {profile.name || "Player"}
+                    </div>
+                    <div className="text-[11px] font-medium text-[#FED7AA]/70">
+                      {setupTab === "quick"
+                        ? "Instant match vs smart AI"
+                        : setupTab === "create"
+                          ? "Get a 6-digit code to share"
+                          : "Enter friend's 6-digit code"}
+                    </div>
+                  </div>
+                </div>
+                {setupTab !== "join" && (
+                  <div className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-black/35 p-1">
+                    {([2, 4] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => {
+                          setPlayerCount(cnt);
+                          playSfx("click");
+                        }}
+                        className={`min-w-[38px] rounded-lg px-2 py-1.5 text-[11px] font-black transition ${
+                          playerCount === cnt
+                            ? "bg-[#FDE047] text-[#1C0A00]"
+                            : "text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {cnt}P
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
-            ) : (
-              activeRoom &&
-              sendWsMessage && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {currentGame.phase === "lobby" && !amISeatedInRoom && currentGame.players.length < 4 && (
-                    <button
-                      type="button"
-                      onClick={() => sendWsMessage({ type: "ludo_join", roomId: activeRoom.roomId })}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white"
-                    >
-                      <Play className="h-3 w-3" />
-                      <span>Join</span>
-                    </button>
-                  )}
-                  {currentGame.phase === "lobby" && currentGame.players.length < 4 && (
-                    <button
-                      type="button"
-                      onClick={() => sendWsMessage({ type: "ludo_add_bot", roomId: activeRoom.roomId })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-900/40 px-2.5 py-1 text-[11px] font-extrabold text-sky-200 hover:bg-sky-800/60"
-                    >
-                      <Bot className="h-3 w-3" />
-                      <span>+ Bot</span>
-                    </button>
-                  )}
-                  {currentGame.phase === "lobby" && currentGame.players.length < 4 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowInviteDrawer((v) => !v)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${
-                        showInviteDrawer
-                          ? "border-[#FDE047] bg-[#FDE047]/20 text-[#FDE047]"
-                          : "border-amber-300/35 bg-amber-900/35 text-amber-100"
-                      }`}
-                    >
-                      <UserPlus className="h-3 w-3" />
-                      <span>Invite ({roomInvitableViewers.length})</span>
-                    </button>
-                  )}
-                  {currentGame.phase === "lobby" && amISeatedInRoom && (
-                    <button
-                      type="button"
-                      onClick={() => sendWsMessage({ type: "ludo_leave", roomId: activeRoom.roomId })}
-                      className="rounded-lg border border-rose-400/45 bg-rose-950/60 px-2 py-1 text-[11px] font-bold text-rose-200"
-                    >
-                      Leave
-                    </button>
-                  )}
-                  {currentGame.phase === "lobby" &&
-                    currentGame.players.length >= 2 &&
-                    (amISeatedInRoom || isHost) && (
-                      <button
-                        type="button"
-                        onClick={() => sendWsMessage({ type: "ludo_start", roomId: activeRoom.roomId })}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#FDE047] px-3 py-1 text-[11px] font-black text-[#1E0B0E]"
-                      >
-                        <Play className="h-3 w-3" />
-                        <span>Start</span>
-                      </button>
-                    )}
-                  {(isHost || amISeatedInRoom) && currentGame.phase !== "lobby" && (
-                    <button
-                      type="button"
-                      onClick={() => sendWsMessage({ type: "ludo_reset", roomId: activeRoom.roomId })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1 text-[11px] font-bold text-amber-100"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Reset</span>
-                    </button>
-                  )}
-                </div>
-              )
-            )}
-          </div>
 
-          {/* Coin Bet Selector Strip in Lobby (Wallet · Udan Coins) */}
-          {currentGame.phase === "lobby" && (
-            <div className="rounded-2xl border border-[#E2B257]/30 bg-black/40 p-2.5">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#FDE047]">
-                  <Coins className="h-3.5 w-3.5" />
-                  <span>Bet Per Player (Wallet · Udan Coins)</span>
-                </span>
-                <span className="text-[10px] font-bold text-emerald-300">
-                  Winner Pot:{" "}
-                  {(
-                    (mode === "solo" ? soloBetCredits : currentBet) *
-                    Math.max(2, currentGame.players.length)
-                  ).toLocaleString()}{" "}
-                  Coins
-                </span>
-              </div>
-              {!effectiveCanPlayCoinGames && (
-                <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-950/50 px-2.5 py-1.5 text-[10px] font-bold text-amber-200">
-                  <Lock className="h-3 w-3 shrink-0 text-amber-300" />
-                  <span>Paid Coin stakes are paused for public users (Admin Trial Only). Free practice is open.</span>
+              {setupTab === "join" ? (
+                <div className="pt-4">
+                  <label className="mb-2 block text-center text-[11px] font-bold uppercase tracking-widest text-[#FED7AA]/80">
+                    Enter 6-Digit Room Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={joinCodeInput}
+                    onChange={(e) => {
+                      setJoinCodeInput(e.target.value.replace(/\D/g, "").slice(0, 6));
+                      setLocalError("");
+                      onClearLudoCodeError?.();
+                    }}
+                    placeholder="• • • • • •"
+                    className="h-14 w-full rounded-2xl border-2 border-[#FDE047]/40 bg-black/50 text-center text-2xl font-black tracking-[0.45em] tabular-nums text-[#FDE047] placeholder:text-white/20 focus:border-[#FDE047] focus:outline-none"
+                  />
+                  <p className="mt-2 text-center text-[11px] text-white/55">
+                    Works with friends in any live audio room
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3 pt-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#FED7AA]/85">
+                      Entry Bet
+                    </span>
+                    <span className="flex items-center gap-1 text-xs font-black tabular-nums text-[#FDE047]">
+                      <Coins className="h-3.5 w-3.5" />
+                      {potPreview > 0
+                        ? `Winner Pot ${potPreview.toLocaleString("en-IN")}`
+                        : "Free Friendly Match"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {LUDO_BET_OPTIONS.map((opt) => {
+                      const active = selectedBet === opt.amount;
+                      const locked = opt.amount > 0 && !effectiveCanPlayCoinGames;
+                      const lowBal = opt.amount > 0 && localWalletCredits < opt.amount;
+                      return (
+                        <button
+                          key={opt.amount}
+                          type="button"
+                          onClick={() => {
+                            if (locked) {
+                              setLocalError("Coin stakes paused right now. Select Free!");
+                              return;
+                            }
+                            setSelectedBet(opt.amount);
+                            setLocalError("");
+                            playSfx("click");
+                          }}
+                          className={`flex min-h-[42px] items-center justify-center gap-1 rounded-xl border text-xs font-extrabold tabular-nums transition ${
+                            active
+                              ? "border-[#FDE047] bg-gradient-to-b from-[#FDE047] to-[#D97706] text-[#1C0A00] shadow-md"
+                              : locked
+                                ? "border-white/8 bg-white/4 text-white/35"
+                                : lowBal
+                                  ? "border-rose-400/25 bg-rose-950/25 text-rose-200/75"
+                                  : "border-white/12 bg-black/35 text-[#FFF7ED]/90 hover:border-[#FDE047]/45"
+                          }`}
+                        >
+                          {locked && <Lock className="h-3 w-3 shrink-0" />}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
-              <div className="flex flex-wrap gap-1.5">
-                {LUDO_BET_OPTIONS.map((opt) => {
-                  const selected =
-                    mode === "solo" ? soloBetCredits === opt.amount : currentBet === opt.amount;
-                  const canEditRoomBet = mode === "room" && (isHost || isTableCreator);
-                  const blockedByService = opt.amount > 0 && !effectiveCanPlayCoinGames;
+
+              {activeError && (
+                <div className="mt-3 rounded-xl border border-rose-400/40 bg-rose-950/60 px-3 py-2 text-center text-xs font-semibold text-rose-200">
+                  {activeError}
+                </div>
+              )}
+
+              {/* Primary CTA */}
+              <button
+                type="button"
+                disabled={soloStarting}
+                onClick={
+                  setupTab === "quick"
+                    ? () => void handleStartQuickMatch()
+                    : setupTab === "create"
+                      ? handleCreateCodeTable
+                      : handleJoinCodeTable
+                }
+                className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-[#FDE047] via-[#F59E0B] to-[#B45309] px-4 text-sm font-black tracking-wide text-[#1C0A00] shadow-[0_6px_0_#78350F,0_12px_28px_rgba(245,158,11,0.35)] transition active:translate-y-0.5 disabled:opacity-60"
+              >
+                {setupTab === "quick" ? (
+                  <>
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>{soloStarting ? "Starting..." : `Play ${playerCount}P Match`}</span>
+                  </>
+                ) : setupTab === "create" ? (
+                  <>
+                    <KeyRound className="h-4 w-4" />
+                    <span>Create Room Code</span>
+                  </>
+                ) : (
+                  <>
+                    <Users className="h-4 w-4" />
+                    <span>Join Match</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // VIEW 2: WAITING ROOM LOBBY (FOR ROOM CODE / PARTY ROOM TABLES)
+  // ---------------------------------------------------------------------------
+  if (game.phase === "lobby") {
+    const cap = game.maxPlayers === 2 ? 2 : 4;
+    const isCreator = game.players[0]?.partyId === profile.partyId;
+    const slotColors: PartyLudoColor[] =
+      cap === 2 ? ["red", "yellow"] : ["red", "green", "yellow", "blue"];
+    const canStart = game.players.length >= 2 && (isCreator || matchSource === "room");
+
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        className={wrapperClass}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-black/30 px-3 py-2.5 sm:px-5">
+          <button
+            type="button"
+            onClick={handleLeaveToLobby}
+            className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-bold text-[#FFF7ED] hover:bg-white/15"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Leave</span>
+          </button>
+
+          <div className="flex items-center gap-1.5 text-xs font-black tabular-nums text-[#FDE047]">
+            <Coins className="h-3.5 w-3.5" />
+            <span>
+              {(game.betCredits || 0) > 0
+                ? `${(game.potCredits || 0).toLocaleString("en-IN")} Pot`
+                : "Free Match"}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((s) => !s)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-[#FFF7ED]/90"
+            aria-label={soundEnabled ? "Mute sound" : "Enable sound"}
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto px-4 py-4 sm:justify-center">
+          <div className="w-full max-w-md space-y-4">
+            {/* Tactile 6-Digit Shareable Code Card */}
+            {game.roomCode && (
+              <div className="flex items-center justify-between gap-3 rounded-3xl border border-[#FDE047]/35 bg-gradient-to-br from-[#2B120C] to-[#170709] px-5 py-4 shadow-[0_14px_32px_rgba(0,0,0,0.45)]">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FED7AA]/75">
+                    Room Code
+                  </span>
+                  <div className="mt-0.5 text-3xl font-black tracking-[0.22em] tabular-nums text-[#FDE047]">
+                    {game.roomCode}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopyCode(game.roomCode!)}
+                  className="flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-2xl border border-[#FDE047]/50 bg-[#FDE047]/15 px-3.5 text-xs font-extrabold text-[#FDE047] transition hover:bg-[#FDE047]/25"
+                >
+                  {copiedCode ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span>{copiedCode ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Player Seat Slots with real DP + Name */}
+            <div className={`grid gap-2.5 ${cap === 2 ? "grid-cols-2" : "grid-cols-2"}`}>
+              {slotColors.map((slotColor, idx) => {
+                const seated = game.players.find((p) => p.color === slotColor) || game.players[idx];
+                const s = COLOR_STYLES[slotColor];
+                if (seated) {
+                  return (
+                    <div
+                      key={seated.partyId}
+                      className="relative flex flex-col items-center gap-2 rounded-2xl border border-white/12 bg-[#1D0A0E]/90 px-3 py-4 text-center"
+                    >
+                      {seated.isBot && isCreator && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBot(seated.partyId)}
+                          className="absolute right-2 top-2 grid h-6 w-6 place-items-center rounded-full bg-white/10 text-white/70 hover:bg-rose-500/30 hover:text-rose-200"
+                          aria-label={`Remove ${seated.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                      <div className="rounded-full p-[2.5px]" style={{ background: s.yardGrad }}>
+                        <PartyAvatar dp={seated.dp} name={seated.name} size="md" />
+                      </div>
+                      <div className="w-full min-w-0">
+                        <div className="truncate text-xs font-black text-[#FFF7ED]">
+                          {seated.partyId === profile.partyId ? `${seated.name} (You)` : seated.name}
+                        </div>
+                        <div className={`mt-0.5 text-[10px] font-bold ${s.text}`}>
+                          {seated.isBot ? "AI Bot" : idx === 0 ? "Host" : s.name}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <button
+                    key={slotColor}
+                    type="button"
+                    disabled={game.players.length >= cap}
+                    onClick={handleAddBot}
+                    className="flex min-h-[112px] flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-white/15 bg-black/25 px-3 py-4 text-white/55 transition hover:border-[#FDE047]/45 hover:text-[#FDE047]"
+                  >
+                    <UserPlus className="h-5 w-5" />
+                    <span className="text-[11px] font-bold">Waiting...</span>
+                    <span className="text-[10px] font-semibold text-[#FDE047]/80">+ Add Bot</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Creator quick bet switcher inside waiting room */}
+            {isCreator && (
+              <div className="flex gap-1 overflow-x-auto pb-1">
+                {LUDO_BET_OPTIONS.slice(0, 6).map((opt) => {
+                  const active = (game.betCredits || 0) === opt.amount;
                   return (
                     <button
                       key={opt.amount}
                       type="button"
-                      disabled={blockedByService || (mode === "room" && !canEditRoomBet)}
-                      onClick={() => {
-                        setBetError("");
-                        if (blockedByService) return;
-                        if (mode === "solo") {
-                          handleResetSoloToLobby(soloPlayerCount, opt.amount);
-                        } else if (activeRoom && sendWsMessage && canEditRoomBet) {
-                          sendWsMessage({
-                            type: "ludo_set_bet",
-                            roomId: activeRoom.roomId,
-                            betCredits: opt.amount,
-                          });
-                        }
-                      }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-black transition-all ${
-                        selected
-                          ? "border-[#FDE047] bg-[#FDE047] text-[#1E0B0E]"
-                          : "border-white/15 bg-white/8 text-amber-100 hover:bg-white/15 disabled:opacity-40"
+                      onClick={() => handleWaitingBetChange(opt.amount)}
+                      className={`shrink-0 whitespace-nowrap rounded-xl border px-3 py-1.5 text-[11px] font-extrabold tabular-nums ${
+                        active
+                          ? "border-[#FDE047] bg-[#FDE047] text-[#1C0A00]"
+                          : "border-white/12 bg-black/35 text-white/75"
                       }`}
                     >
-                      {opt.amount === 0 ? "Free" : `🪙 ${opt.label}`}
+                      {opt.label}
                     </button>
                   );
                 })}
               </div>
-              {betError && (
-                <p className="mt-1.5 text-[11px] font-bold text-rose-300">{betError}</p>
-              )}
-            </div>
-          )}
+            )}
 
-          {/* Room Player Invite Picker Drawer */}
-          {mode === "room" && currentGame.phase === "lobby" && showInviteDrawer && activeRoom && sendWsMessage && (
-            <div className="rounded-2xl border border-amber-300/35 bg-[#240B16]/90 p-2.5">
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-extrabold text-[#FDE047]">
-                  Invite Room Players to Ludo Table
-                </span>
+            {/* Room viewer invite toggle ONLY inside a Party Room */}
+            {matchSource === "room" && roomInvitableViewers.length > 0 && (
+              <div className="rounded-2xl border border-white/10 bg-black/30 p-3">
                 <button
                   type="button"
-                  onClick={() => setShowInviteDrawer(false)}
-                  className="text-[10px] font-bold text-amber-200/75 hover:text-white"
+                  onClick={() => setShowInviteSheet((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-bold text-[#FED7AA]"
                 >
-                  Hide
+                  <span className="flex items-center gap-1.5">
+                    <Share2 className="h-3.5 w-3.5" />
+                    Invite Room Friends ({roomInvitableViewers.length})
+                  </span>
+                  <span className="text-[10px] text-white/60">
+                    {showInviteSheet ? "Hide" : "Show"}
+                  </span>
                 </button>
-              </div>
-              {roomInvitableViewers.length === 0 ? (
-                <p className="text-[11px] text-amber-100/75">
-                  No unseated room viewers right now — tap &ldquo;+ Bot&rdquo; above to play instantly with Bots!
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {roomInvitableViewers.map((viewer) => (
-                    <button
-                      key={viewer.partyId}
-                      type="button"
-                      onClick={() =>
-                        sendWsMessage({
-                          type: "ludo_invite",
-                          roomId: activeRoom.roomId,
-                          targetPartyId: viewer.partyId,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-600/40"
-                    >
-                      <PartyAvatar dp={viewer.dp} name={viewer.name} size="xs" />
-                      <span className="max-w-[92px] truncate">{viewer.name}</span>
-                      <span className="rounded bg-[#FDE047] px-1.5 py-0.5 text-[9px] font-black text-[#1E0B0E]">
-                        Invite
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Live Status Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2B257]/30 bg-black/45 px-3 py-1.5 text-xs">
-            <span className="font-bold text-amber-100">{currentGame.lastEvent}</span>
-            {currentPlayer && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-white ${
-                  COLOR_STYLES[currentPlayer.color].badgeBg
-                }`}
-              >
-                {isMyTurn ? "YOUR TURN" : `${currentPlayer.name.split(" ")[0]}'s Turn`}
-              </span>
-            )}
-          </div>
-
-          {/* Winner Banner */}
-          {winnerPlayer && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-[#FDE047] bg-gradient-to-r from-[#581C1C] via-[#92400E] to-[#4C1D95] px-3.5 py-2.5 shadow-lg">
-              <div className="flex items-center gap-2.5">
-                <Trophy className="h-5 w-5 shrink-0 text-[#FDE047]" />
-                <div>
-                  <p className="text-xs font-black text-[#FEF08A] sm:text-sm">
-                    🏆 {winnerPlayer.name} Won{" "}
-                    {currentPot > 0 ? `${currentPot.toLocaleString()} Coins!` : "the Match!"}
-                  </p>
-                  <p className="text-[10px] text-amber-100">
-                    All 4 {COLOR_STYLES[winnerPlayer.color].name} gotis reached Home!
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (mode === "room" && activeRoom && sendWsMessage) {
-                    sendWsMessage({ type: "ludo_reset", roomId: activeRoom.roomId });
-                  } else {
-                    handleResetSoloToLobby(soloPlayerCount, soloBetCredits);
-                  }
-                }}
-                className="shrink-0 rounded-xl bg-[#FDE047] px-3 py-1.5 text-[11px] font-black text-[#1E0B0E]"
-              >
-                Play Again
-              </button>
-            </div>
-          )}
-
-          {/* Royal 3D Tabletop 15x15 Ludo Board */}
-          <div
-            className={`mx-auto w-full ${isSplit ? "max-w-[335px]" : "max-w-[408px]"} py-0.5`}
-            style={{ perspective: "940px" }}
-          >
-            <div
-              style={{
-                transform: is3DView
-                  ? "rotateX(13deg) scale(0.98)"
-                  : "rotateX(0deg) scale(1)",
-                transformStyle: "preserve-3d",
-              }}
-              className="relative aspect-square w-full overflow-hidden rounded-[22px] border-t-[5px] border-x-[6px] border-b-[13px] border-[#4A220E] bg-[#FFFDF8] p-[3px] ring-2 ring-[#E2B257]/85 shadow-[0_24px_45px_rgba(0,0,0,0.82),0_0_24px_rgba(226,178,87,0.2)] transition-transform duration-300 select-none"
-            >
-              <div className="relative h-full w-full overflow-hidden rounded-[15px] border border-[#D4A85B] bg-[#FFFDF8] shadow-inner">
-                {/* 15x15 Grid Tracks */}
-                <div className="grid h-full w-full grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))]">
-                  {Array.from({ length: 15 * 15 }, (_, idx) => {
-                    const row = Math.floor(idx / 15);
-                    const col = idx % 15;
-                    const meta = getCellMeta(row, col);
-                    if (meta.kind === "covered") {
-                      return <div key={idx} className="pointer-events-none" />;
-                    }
-                    let bgStyle = "#FFFDF8";
-                    let starColor = "#9CA3AF";
-                    if (meta.kind === "homelane") {
-                      const s = COLOR_STYLES[meta.color];
-                      bgStyle = `linear-gradient(155deg, ${s.highlight}55 0%, ${s.fill} 55%, ${s.dark} 100%)`;
-                    } else if (meta.startColor) {
-                      const s = COLOR_STYLES[meta.startColor];
-                      bgStyle = `linear-gradient(155deg, ${s.highlight}44 0%, ${s.fill} 60%, ${s.dark} 100%)`;
-                      starColor = "#FFFFFF";
-                    } else if (meta.isStar) {
-                      bgStyle = "linear-gradient(155deg, #FEF3C7 0%, #F5E1B0 100%)";
-                      starColor = "#92400E";
-                    } else {
-                      bgStyle = "linear-gradient(180deg, #FFFFFF 0%, #F6EFE2 100%)";
-                    }
-                    return (
-                      <div
-                        key={idx}
-                        style={{ background: bgStyle }}
-                        className="relative flex items-center justify-center border-[0.5px] border-stone-400/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),inset_0_-1px_1px_rgba(0,0,0,0.12)]"
-                      >
-                        {meta.isStar && (
-                          <Star
-                            style={{ color: starColor }}
-                            className="h-3 w-3 opacity-90 drop-shadow-sm sm:h-3.5 sm:w-3.5"
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* 4 Sculpted 3D Corner Yards */}
-                {(
-                  [
-                    { color: "red" as const, pos: "top-0 left-0" },
-                    { color: "green" as const, pos: "top-0 right-0" },
-                    { color: "yellow" as const, pos: "bottom-0 right-0" },
-                    { color: "blue" as const, pos: "bottom-0 left-0" },
-                  ] as const
-                ).map(({ color, pos }) => {
-                  const pl = currentGame.players.find((p) => p.color === color);
-                  const isActiveTurn = currentPlayer?.color === color;
-                  const style = COLOR_STYLES[color];
-                  return (
-                    <div
-                      key={color}
-                      style={{
-                        background: `linear-gradient(145deg, ${style.highlight}35 0%, ${style.fill} 55%, ${style.dark} 100%)`,
-                      }}
-                      className={`absolute ${pos} h-[40%] w-[40%] border border-stone-900/45 p-[7%] shadow-[inset_0_2px_4px_rgba(255,255,255,0.28),inset_0_-3px_6px_rgba(0,0,0,0.35)] ${
-                        isActiveTurn ? "ring-4 ring-inset ring-[#FDE047]" : ""
-                      }`}
-                    >
-                      <div className="relative flex h-full w-full flex-col items-center justify-center rounded-2xl border-2 border-amber-200/75 bg-gradient-to-b from-[#FFFDF9] to-[#F4E9D2] p-2 shadow-[inset_0_4px_10px_rgba(0,0,0,0.22),0_4px_10px_rgba(0,0,0,0.28)]">
-                        <div className="grid h-full w-full grid-cols-2 grid-rows-2 place-items-center gap-2">
-                          {[0, 1, 2, 3].map((slot) => (
-                            <div
-                              key={slot}
-                              style={{
-                                background: `radial-gradient(circle at 35% 30%, #FFFFFF 0%, ${style.light} 48%, ${style.fill}44 100%)`,
-                                borderColor: style.fill,
-                              }}
-                              className="h-[74%] w-[74%] rounded-full border-2 shadow-[inset_0_3px_5px_rgba(0,0,0,0.28),0_1px_2px_rgba(255,255,255,0.85)]"
-                            />
-                          ))}
-                        </div>
-                        {pl && (
-                          <span
-                            style={{ backgroundColor: style.fill }}
-                            className="absolute -bottom-2 max-w-[94%] truncate rounded-md border border-white/60 px-2 py-0.5 text-[8.5px] font-black text-white shadow-md"
-                          >
-                            {pl.isBot ? `🤖 ${pl.name.split(" ")[0]}` : pl.name.split(" ")[0]}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Center 3x3 Faceted 3D Crown Goal */}
-                <div className="pointer-events-none absolute top-[40%] left-[40%] h-[20%] w-[20%] border border-stone-800/60 bg-white shadow-[inset_0_0_8px_rgba(0,0,0,0.35)]">
-                  <svg viewBox="0 0 100 100" className="h-full w-full">
-                    <defs>
-                      <linearGradient id="ludo3dRed" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor={COLOR_STYLES.red.highlight} />
-                        <stop offset="55%" stopColor={COLOR_STYLES.red.fill} />
-                        <stop offset="100%" stopColor={COLOR_STYLES.red.dark} />
-                      </linearGradient>
-                      <linearGradient id="ludo3dGreen" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor={COLOR_STYLES.green.highlight} />
-                        <stop offset="55%" stopColor={COLOR_STYLES.green.fill} />
-                        <stop offset="100%" stopColor={COLOR_STYLES.green.dark} />
-                      </linearGradient>
-                      <linearGradient id="ludo3dYellow" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor={COLOR_STYLES.yellow.highlight} />
-                        <stop offset="55%" stopColor={COLOR_STYLES.yellow.fill} />
-                        <stop offset="100%" stopColor={COLOR_STYLES.yellow.dark} />
-                      </linearGradient>
-                      <linearGradient id="ludo3dBlue" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor={COLOR_STYLES.blue.highlight} />
-                        <stop offset="55%" stopColor={COLOR_STYLES.blue.fill} />
-                        <stop offset="100%" stopColor={COLOR_STYLES.blue.dark} />
-                      </linearGradient>
-                    </defs>
-                    <polygon points="0,0 50,50 0,100" fill="url(#ludo3dRed)" />
-                    <polygon points="0,0 100,0 50,50" fill="url(#ludo3dGreen)" />
-                    <polygon points="100,0 100,100 50,50" fill="url(#ludo3dYellow)" />
-                    <polygon points="0,100 100,100 50,50" fill="url(#ludo3dBlue)" />
-                    <line x1="0" y1="0" x2="100" y2="100" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" />
-                    <line x1="100" y1="0" x2="0" y2="100" stroke="rgba(255,255,255,0.45)" strokeWidth="1.5" />
-                    <circle cx="50" cy="50" r="20" fill="#180810" stroke="#FDE047" strokeWidth="3.5" />
-                  </svg>
-                  <Crown className="absolute top-1/2 left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 text-[#FDE047] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
-                </div>
-
-                {/* Sculpted 3D Teardrop Goti Pawns */}
-                {Array.from(boardTokensByCoord.values()).map((stack) =>
-                  stack.map((item, sIdx) => {
-                    const spreadRadius = stack.length > 1 ? 1.25 : 0;
-                    const angle = (sIdx / Math.max(1, stack.length)) * Math.PI * 2;
-                    const leftPct = ((item.col + 0.5) / 15) * 100 + Math.cos(angle) * spreadRadius;
-                    const topPct = ((item.row + 0.5) / 15) * 100 + Math.sin(angle) * spreadRadius;
-                    const scaleFactor = stack.length > 1 ? 0.85 : 1.04;
-                    return (
+                {showInviteSheet && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {roomInvitableViewers.slice(0, 8).map((v) => (
                       <button
-                        key={`${item.player.color}-${item.tokenIndex}`}
+                        key={v.partyId}
                         type="button"
-                        disabled={!item.isMovable}
-                        onClick={() => handleMoveToken(item.tokenIndex)}
-                        style={{
-                          left: `${leftPct}%`,
-                          top: `${topPct}%`,
-                          transform: `translate(-50%, -62%) scale(${scaleFactor})`,
+                        onClick={() => {
+                          sendWsMessage?.({ type: "ludo_invite", targetPartyId: v.partyId });
+                          playSfx("click");
                         }}
-                        aria-label={`${item.player.color} token ${item.tokenIndex + 1}`}
-                        className={`absolute z-20 flex h-[6.8%] w-[5.8%] items-center justify-center transition-all duration-200 ${
-                          item.isMovable
-                            ? "z-30 cursor-pointer animate-bounce hover:scale-125"
-                            : "cursor-default"
-                        }`}
+                        className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/8 px-2 py-1 text-[11px] font-semibold text-white hover:border-[#FDE047]/45"
                       >
-                        <SculptedGotiSvg color={item.player.color} movable={item.isMovable} />
+                        <PartyAvatar dp={v.dp} name={v.name} size="xs" />
+                        <span className="max-w-[84px] truncate">{v.name}</span>
                       </button>
-                    );
-                  })
+                    ))}
+                  </div>
                 )}
               </div>
-            </div>
-          </div>
-
-          {/* Seated Players Strip */}
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-            {currentGame.players.length === 0 ? (
-              <div className="col-span-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-center text-xs text-amber-100/80">
-                No players yet — tap &ldquo;Join&rdquo; or &ldquo;+ Bot&rdquo; above!
-              </div>
-            ) : (
-              currentGame.players.map((pl) => {
-                const active = currentPlayer?.partyId === pl.partyId;
-                const style = COLOR_STYLES[pl.color];
-                return (
-                  <div
-                    key={pl.partyId}
-                    className={`flex items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 ${
-                      active
-                        ? "border-[#FDE047] bg-[#2D111C] shadow-[0_0_12px_rgba(253,224,71,0.3)]"
-                        : "border-white/12 bg-black/40"
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        style={{ backgroundColor: style.fill }}
-                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-white"
-                      />
-                      <PartyAvatar dp={pl.dp} name={pl.name} size="xs" />
-                      <span className="truncate text-[11px] font-extrabold text-white">
-                        {pl.name.split(" ")[0]}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <span className="font-mono-tabular text-[10px] font-bold text-[#FDE047]">
-                        🏠{pl.finishedCount}/4
-                      </span>
-                      {mode === "room" &&
-                        currentGame.phase === "lobby" &&
-                        pl.isBot &&
-                        activeRoom &&
-                        sendWsMessage && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              sendWsMessage({
-                                type: "ludo_remove_bot",
-                                roomId: activeRoom.roomId,
-                                botPartyId: pl.partyId,
-                              })
-                            }
-                            className="flex h-4 w-4 items-center justify-center rounded bg-rose-500/30 text-[10px] font-black text-rose-200 hover:bg-rose-500"
-                            title="Remove Bot"
-                          >
-                            ×
-                          </button>
-                        )}
-                    </div>
-                  </div>
-                );
-              })
             )}
+
+            {activeError && (
+              <div className="rounded-xl border border-rose-400/40 bg-rose-950/60 px-3 py-2 text-center text-xs font-semibold text-rose-200">
+                {activeError}
+              </div>
+            )}
+
+            {/* Start Match CTA */}
+            <button
+              type="button"
+              disabled={!canStart}
+              onClick={handleStartWaitingMatch}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-[#FDE047] via-[#F59E0B] to-[#B45309] px-4 text-sm font-black tracking-wide text-[#1C0A00] shadow-[0_6px_0_#78350F,0_12px_28px_rgba(245,158,11,0.35)] transition active:translate-y-0.5 disabled:opacity-45"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>
+                {game.players.length < 2
+                  ? "Need 2+ Players or Bot"
+                  : isCreator || matchSource === "room"
+                    ? `Start Match (${game.players.length}/${cap})`
+                    : "Waiting for Host to Start..."}
+              </span>
+            </button>
           </div>
         </div>
-      </div>
-
-      {/* Sticky Bottom 3D Dice + TAP Dock */}
-      <div className="shrink-0 border-t border-[#E2B257]/35 bg-gradient-to-r from-[#240B16] via-[#17060E] to-[#240B16] px-3 py-2 sm:px-5">
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
-          <TactileDiceButton
-            value={currentGame.diceValue}
-            rolling={rollingAnim}
-            canRoll={canRollNow}
-            onRoll={handleRollDice}
-            compact={isSplit}
-          />
-          <button
-            type="button"
-            disabled={!canRollNow}
-            onClick={handleRollDice}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-xl border border-amber-200/70 border-b-[4px] border-b-[#925E12] bg-gradient-to-b from-[#FEF08A] via-[#F5B942] to-[#C8841E] px-4 text-sm font-black tracking-wide text-[#1E0B0E] shadow-lg transition-all hover:brightness-105 active:translate-y-0.5 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 ${
-              isSplit ? "min-h-[44px]" : "min-h-[52px]"
-            }`}
-          >
-            <Dices className="h-4 w-4 shrink-0" />
-            <span>
-              {currentGame.phase === "lobby"
-                ? mode === "solo"
-                  ? "Tap Start Ludo Above"
-                  : "Waiting to Start"
-                : currentGame.phase === "finished"
-                  ? "Match Finished"
-                  : !isMyTurn
-                    ? `${currentPlayer?.name.split(" ")[0] || "Opponent"}'s Turn...`
-                    : currentGame.hasRolled
-                      ? `Tap Glowing Goti (${currentGame.diceValue})`
-                      : "TAP OR TOUCH DICE"}
-            </span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-
-  if (isSplit) {
-    return ludoContent;
+      </motion.div>
+    );
   }
+
+  // ---------------------------------------------------------------------------
+  // VIEW 3: FOCUSED 3D LIVE BOARD (ZERO CLUTTER!)
+  // ---------------------------------------------------------------------------
+  const topLeftPlayer = getPlayerByColor("red");
+  const topRightPlayer = getPlayerByColor("green");
+  const bottomLeftPlayer = getPlayerByColor("blue");
+  const bottomRightPlayer = getPlayerByColor("yellow");
+  const activeColor: PartyLudoColor = currentTurnPlayer?.color || "red";
+  const winnerPlayer = game.winnerPartyId
+    ? game.players.find((p) => p.partyId === game.winnerPartyId)
+    : undefined;
+  const turnCue = isAnimatingMove
+    ? "Moving..."
+    : diceRolling
+      ? "Rolling..."
+      : isMyTurn
+        ? game.hasRolled
+          ? `Move (${game.diceValue})`
+          : "Tap Dice"
+        : `${currentTurnPlayer?.name.split(" ")[0] || "Opponent"}'s turn`;
 
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[185] overflow-hidden"
+      className={wrapperClass}
     >
-      {ludoContent}
+      {/* Ultra-slim top bar ONLY */}
+      <div className="flex shrink-0 items-center justify-between gap-2 bg-black/30 px-2.5 py-2 backdrop-blur-sm sm:px-4">
+        <button
+          type="button"
+          onClick={handleLeaveToLobby}
+          className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-2.5 text-[11px] font-bold text-[#FFF7ED] hover:bg-white/15"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Exit</span>
+        </button>
+
+        <div className="flex min-w-0 items-center gap-2">
+          {(game.potCredits || 0) > 0 && (
+            <div className="flex items-center gap-1 whitespace-nowrap text-xs font-black tabular-nums text-[#FDE047]">
+              <Coins className="h-3.5 w-3.5" />
+              <span>{(game.potCredits || 0).toLocaleString("en-IN")}</span>
+            </div>
+          )}
+          {game.roomCode && (
+            <button
+              type="button"
+              onClick={() => handleCopyCode(game.roomCode!)}
+              className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/12 bg-white/8 px-2 py-1 text-[10px] font-extrabold tabular-nums text-[#FED7AA]"
+            >
+              <span>#{game.roomCode}</span>
+              {copiedCode ? <Check className="h-2.5 w-2.5 text-emerald-300" /> : <Copy className="h-2.5 w-2.5" />}
+            </button>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isSplit && onExpandFull && (
+            <button
+              type="button"
+              onClick={onExpandFull}
+              className="flex h-8 items-center gap-1 rounded-xl border border-[#FDE047]/35 bg-[#FDE047]/12 px-2 text-[10px] font-black text-[#FDE047] transition hover:bg-[#FDE047]/22"
+              aria-label="Open full screen Ludo"
+            >
+              <Maximize2 className="h-3 w-3" />
+              <span>Full</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIs3dView((v) => !v)}
+            className={`flex h-8 items-center gap-1 rounded-xl border px-2 text-[10px] font-black transition ${
+              is3dView
+                ? "border-[#FDE047]/50 bg-[#FDE047]/15 text-[#FDE047]"
+                : "border-white/15 bg-white/8 text-white/75"
+            }`}
+            aria-label="Toggle 3D perspective"
+          >
+            <Box className="h-3.5 w-3.5" />
+            <span>{is3dView ? "3D" : "2D"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((s) => !s)}
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-[#FFF7ED]/90"
+            aria-label={soundEnabled ? "Mute sound" : "Enable sound"}
+          >
+            {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Focused Tabletop Stage (guaranteed 1:1 square board!) */}
+      <div
+        className={`relative flex min-h-0 flex-1 overflow-hidden ${
+          isSplit
+            ? "flex-row items-center justify-center gap-1.5 px-1.5 py-1.5"
+            : "flex-col items-center justify-center gap-2 px-2.5 py-2 sm:px-4"
+        }`}
+      >
+        {/* SPLIT LEFT FLANK OR FULLPAGE TOP PODS */}
+        {isSplit ? (
+          <div className="flex h-full w-[62px] shrink-0 flex-col items-stretch justify-between py-1">
+            {[
+              { player: topLeftPlayer, color: "red" as PartyLudoColor },
+              { player: bottomLeftPlayer, color: "blue" as PartyLudoColor },
+            ].map(({ player, color }) => {
+              const s = COLOR_STYLES[color];
+              const isTurn = Boolean(player && currentTurnPlayer?.partyId === player.partyId);
+              return (
+                <div
+                  key={color}
+                  className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-1.5 text-center transition ${
+                    isTurn
+                      ? "border-[#FDE047] bg-[#24130D]/95 shadow-[0_0_14px_rgba(253,224,71,0.38)]"
+                      : "border-white/10 bg-[#160B09]/75"
+                  } ${!player ? "opacity-40" : ""}`}
+                >
+                  {player ? (
+                    <>
+                      <div className="rounded-full p-[1.5px]" style={{ background: s.yardGrad }}>
+                        <PartyAvatar dp={player.dp} name={player.name} size="xs" />
+                      </div>
+                      <span className="w-full truncate text-[9px] font-extrabold leading-tight text-[#FFF7ED]">
+                        {player.name.split(" ")[0]}
+                      </span>
+                      <div className="flex items-center gap-0.5">
+                        {[0, 1, 2, 3].map((pip) => (
+                          <span
+                            key={pip}
+                            className="h-1 w-1 rounded-full"
+                            style={{
+                              backgroundColor:
+                                pip < player.finishedCount ? s.fill : "rgba(255,255,255,0.18)",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-6 w-6 rounded-full border border-dashed border-white/25" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex w-full max-w-[520px] shrink-0 items-center justify-between gap-2">
+            <CornerPlayerPod
+              player={topLeftPlayer}
+              color="red"
+              isTurn={currentTurnPlayer?.partyId === topLeftPlayer?.partyId}
+              isMe={topLeftPlayer?.partyId === profile.partyId}
+              hasRolled={game.hasRolled}
+            />
+            <CornerPlayerPod
+              player={topRightPlayer}
+              color="green"
+              isTurn={currentTurnPlayer?.partyId === topRightPlayer?.partyId}
+              isMe={topRightPlayer?.partyId === profile.partyId}
+              hasRolled={game.hasRolled}
+              alignRight
+            />
+          </div>
+        )}
+
+        {/* Measured 1:1 Square Container */}
+        <div
+          ref={boardSlotRef}
+          className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center self-stretch"
+          style={{ perspective: "1100px" }}
+        >
+          <div
+            className="relative shrink-0 rounded-[18px] border-[5px] border-[#6E3B1F] bg-[#4D2612] p-[5px] transition-transform duration-500 ease-out"
+            style={{
+              width: `${boardPx}px`,
+              height: `${boardPx}px`,
+              transform: is3dView
+                ? `rotateX(${isSplit ? 6 : 8}deg)`
+                : "rotateX(0deg)",
+              transformStyle: "preserve-3d",
+              boxShadow: is3dView
+                ? "0 10px 0 #2F1508, 0 20px 38px rgba(0,0,0,0.72), inset 0 0 0 1.5px rgba(253,224,71,0.55)"
+                : "0 8px 24px rgba(0,0,0,0.55), inset 0 0 0 1.5px rgba(253,224,71,0.45)",
+            }}
+          >
+            {/* 15x15 recessed ivory board grid */}
+            <div
+              className="relative grid h-full w-full overflow-hidden rounded-[11px] bg-[#FAF4E8] shadow-inner"
+              style={{
+                gridTemplateColumns: "repeat(15, minmax(0, 1fr))",
+                gridTemplateRows: "repeat(15, minmax(0, 1fr))",
+              }}
+            >
+              {Array.from({ length: 15 * 15 }).map((_, idx) => {
+                const r = Math.floor(idx / 15);
+                const c = idx % 15;
+                const isRedHomeLane = r === 7 && c >= 1 && c <= 5;
+                const isGreenHomeLane = c === 7 && r >= 1 && r <= 5;
+                const isYellowHomeLane = r === 7 && c >= 9 && c <= 13;
+                const isBlueHomeLane = c === 7 && r >= 9 && r <= 13;
+                const isRedStart = r === 6 && c === 1;
+                const isGreenStart = r === 1 && c === 8;
+                const isYellowStart = r === 8 && c === 13;
+                const isBlueStart = r === 13 && c === 6;
+                const isStar = starCoords.has(`${r},${c}`);
+
+                let bg = "#FFFBF2";
+                if (isRedHomeLane || isRedStart) bg = "#F43F5E";
+                else if (isGreenHomeLane || isGreenStart) bg = "#10B981";
+                else if (isYellowHomeLane || isYellowStart) bg = "#F59E0B";
+                else if (isBlueHomeLane || isBlueStart) bg = "#3B82F6";
+
+                const inYard =
+                  (r < 6 && c < 6) ||
+                  (r < 6 && c > 8) ||
+                  (r > 8 && c > 8) ||
+                  (r > 8 && c < 6);
+                const inCenter = r >= 6 && r <= 8 && c >= 6 && c <= 8;
+
+                if (inYard || inCenter) {
+                  return <div key={idx} className="pointer-events-none" />;
+                }
+
+                return (
+                  <div
+                    key={idx}
+                    className="relative flex items-center justify-center border-[0.5px] border-[#C9BBA3]"
+                    style={{
+                      backgroundColor: bg,
+                      boxShadow: "inset 0 1px 0 rgba(255,255,255,0.65)",
+                    }}
+                  >
+                    {isStar && (
+                      <Star
+                        className="h-[64%] w-[64%] text-[#B45309] opacity-85"
+                        fill="#FDE047"
+                        strokeWidth={1.6}
+                      />
+                    )}
+                    {(isRedStart || isGreenStart || isYellowStart || isBlueStart) && (
+                      <div className="h-[34%] w-[34%] rounded-full border border-white/80 bg-white/30" />
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* 4 Glossy 3D Corner Yards */}
+              {(
+                [
+                  { color: "red" as PartyLudoColor, pos: "left-0 top-0" },
+                  { color: "green" as PartyLudoColor, pos: "right-0 top-0" },
+                  { color: "yellow" as PartyLudoColor, pos: "right-0 bottom-0" },
+                  { color: "blue" as PartyLudoColor, pos: "left-0 bottom-0" },
+                ] as const
+              ).map(({ color, pos }) => {
+                const s = COLOR_STYLES[color];
+                const yp = getPlayerByColor(color);
+                const activeYard = currentTurnPlayer?.partyId === yp?.partyId && Boolean(yp);
+                return (
+                  <div
+                    key={color}
+                    className={`pointer-events-none absolute ${pos} h-[40%] w-[40%] p-[3.2%]`}
+                    style={{ background: s.yardGrad }}
+                  >
+                    <div
+                      className={`relative h-full w-full rounded-[14%] bg-[#FFFDF7] shadow-[inset_0_3px_10px_rgba(0,0,0,0.2)] transition-shadow ${
+                        activeYard ? "ring-2 ring-[#FDE047]" : ""
+                      }`}
+                    />
+                  </div>
+                );
+              })}
+
+              {/* Mathematically centered Yard Socket Pads aligned 1:1 with engine yardSlots */}
+              {(["red", "green", "yellow", "blue"] as const).map((color) => {
+                const s = COLOR_STYLES[color];
+                const cellPct = 100 / 15;
+                return LUDO_COLOR_META[color].yardSlots.map(([r, c], pIdx) => (
+                  <span
+                    key={`${color}-pad-${pIdx}`}
+                    className="pointer-events-none absolute z-10 rounded-full border-2 shadow-[inset_0_2px_4px_rgba(0,0,0,0.18)]"
+                    style={{
+                      width: `${cellPct * 1.45}%`,
+                      height: `${cellPct * 1.45}%`,
+                      left: `${(c + 0.5) * cellPct}%`,
+                      top: `${(r + 0.5) * cellPct}%`,
+                      transform: "translate(-50%, -50%)",
+                      borderColor: s.fill,
+                      backgroundColor: s.light,
+                    }}
+                  />
+                ));
+              })}
+
+              {/* Central Faceted 3D Crown Home Goal */}
+              <div className="pointer-events-none absolute left-[40%] top-[40%] z-10 h-[20%] w-[20%] overflow-hidden border border-[#B45309]/50 shadow-inner">
+                <svg viewBox="0 0 100 100" className="h-full w-full">
+                  <polygon points="0,0 50,50 0,100" fill="#E11D48" />
+                  <polygon points="0,0 100,0 50,50" fill="#10B981" />
+                  <polygon points="100,0 100,100 50,50" fill="#F59E0B" />
+                  <polygon points="0,100 100,100 50,50" fill="#2563EB" />
+                  <polygon points="0,0 50,50 0,100" fill="rgba(255,255,255,0.08)" />
+                  <circle cx="50" cy="50" r="16" fill="#FEF08A" stroke="#92400E" strokeWidth="3" />
+                </svg>
+                <Crown className="absolute left-1/2 top-1/2 h-[24%] w-[24%] -translate-x-1/2 -translate-y-1/2 text-[#92400E]" />
+              </div>
+
+              {/* Capture burst shockwave flash */}
+              <AnimatePresence>
+                {captureFlashCoord && (
+                  <motion.div
+                    initial={{ scale: 0.35, opacity: 1 }}
+                    animate={{ scale: 2.3, opacity: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.36, ease: "easeOut" }}
+                    className="pointer-events-none absolute z-30 h-[6.66%] w-[6.66%] rounded-full border-4 border-[#FDE047] bg-[#FDE047]/35"
+                    style={{
+                      left: `${captureFlashCoord[1] * (100 / 15)}%`,
+                      top: `${captureFlashCoord[0] * (100 / 15)}%`,
+                    }}
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* Sculpted 3D Gotis with Step-by-Step Parabolic Hop! */}
+              {renderedTokens.map((tk) => {
+                const cellPct = 100 / 15;
+                const leftPct = (tk.col + 0.5) * cellPct;
+                const topPct = (tk.row + 0.5) * cellPct;
+                const scaleFactor = tk.count > 1 ? 0.78 : 1.02;
+                return (
+                  <button
+                    key={tk.key}
+                    type="button"
+                    disabled={!tk.movable}
+                    onClick={() => handleMoveToken(tk.tokenIndex)}
+                    aria-label={`${tk.player.name} token ${tk.tokenIndex + 1}`}
+                    className={`absolute flex items-end justify-center focus:outline-none ${
+                      tk.movable ? "z-30 cursor-pointer" : tk.hopping ? "z-40" : "z-20"
+                    }`}
+                    style={{
+                      width: `${cellPct * 1.02}%`,
+                      height: `${cellPct * 1.28}%`,
+                      left: `${leftPct}%`,
+                      top: `${topPct}%`,
+                      transform: `translate(calc(-50% + ${tk.offsetX}%), calc(-78% + ${tk.offsetY}%)) scale(${scaleFactor})`,
+                      transition: tk.hopping
+                        ? "left 125ms cubic-bezier(0.22,0.8,0.3,1), top 125ms cubic-bezier(0.22,0.8,0.3,1)"
+                        : "left 140ms ease-out, top 140ms ease-out, transform 140ms ease-out",
+                    }}
+                  >
+                    {/* Golden ground halo beneath movable goti */}
+                    {tk.movable && (
+                      <span className="pointer-events-none absolute bottom-[6%] left-1/2 h-[42%] w-[82%] -translate-x-1/2 animate-ping rounded-full border-2 border-[#FDE047] bg-[#FDE047]/25" />
+                    )}
+                    <motion.div
+                      animate={
+                        tk.hopping
+                          ? { y: [0, -16, 0], scale: [1, 1.18, 1] }
+                          : tk.movable
+                            ? { y: [0, -4, 0] }
+                            : { y: 0, scale: 1 }
+                      }
+                      transition={
+                        tk.hopping
+                          ? { duration: 0.13, ease: "easeOut" }
+                          : tk.movable
+                            ? { duration: 0.72, repeat: Infinity, ease: "easeInOut" }
+                            : { duration: 0.15 }
+                      }
+                      className="h-full w-full"
+                    >
+                      <SculptedGotiSvg
+                        color={tk.player.color}
+                        movable={tk.movable}
+                        hopPhase={tk.hopping}
+                      />
+                    </motion.div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* SPLIT RIGHT FLANK OR FULLPAGE BOTTOM PODS */}
+        {isSplit ? (
+          <div className="flex h-full w-[62px] shrink-0 flex-col items-stretch justify-between py-1">
+            {[
+              { player: topRightPlayer, color: "green" as PartyLudoColor },
+              { player: bottomRightPlayer, color: "yellow" as PartyLudoColor },
+            ].map(({ player, color }) => {
+              const s = COLOR_STYLES[color];
+              const isTurn = Boolean(player && currentTurnPlayer?.partyId === player.partyId);
+              return (
+                <div
+                  key={color}
+                  className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-1.5 text-center transition ${
+                    isTurn
+                      ? "border-[#FDE047] bg-[#24130D]/95 shadow-[0_0_14px_rgba(253,224,71,0.38)]"
+                      : "border-white/10 bg-[#160B09]/75"
+                  } ${!player ? "opacity-40" : ""}`}
+                >
+                  {player ? (
+                    <>
+                      <div className="rounded-full p-[1.5px]" style={{ background: s.yardGrad }}>
+                        <PartyAvatar dp={player.dp} name={player.name} size="xs" />
+                      </div>
+                      <span className="w-full truncate text-[9px] font-extrabold leading-tight text-[#FFF7ED]">
+                        {player.name.split(" ")[0]}
+                      </span>
+                      <div className="flex items-center gap-0.5">
+                        {[0, 1, 2, 3].map((pip) => (
+                          <span
+                            key={pip}
+                            className="h-1 w-1 rounded-full"
+                            style={{
+                              backgroundColor:
+                                pip < player.finishedCount ? s.fill : "rgba(255,255,255,0.18)",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-6 w-6 rounded-full border border-dashed border-white/25" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex w-full max-w-[520px] shrink-0 items-center justify-between gap-2">
+            <CornerPlayerPod
+              player={bottomLeftPlayer}
+              color="blue"
+              isTurn={currentTurnPlayer?.partyId === bottomLeftPlayer?.partyId}
+              isMe={bottomLeftPlayer?.partyId === profile.partyId}
+              hasRolled={game.hasRolled}
+            />
+            <CornerPlayerPod
+              player={bottomRightPlayer}
+              color="yellow"
+              isTurn={currentTurnPlayer?.partyId === bottomRightPlayer?.partyId}
+              isMe={bottomRightPlayer?.partyId === profile.partyId}
+              hasRolled={game.hasRolled}
+              alignRight
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Ultra-compact Bottom 3D Dice Dock */}
+      <div className="flex shrink-0 items-center justify-center border-t border-white/10 bg-black/40 px-4 py-2 backdrop-blur-md">
+        <div className="flex w-full max-w-[460px] items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {currentTurnPlayer && (
+              <div
+                className="shrink-0 rounded-full p-[2px]"
+                style={{ background: COLOR_STYLES[activeColor].yardGrad }}
+              >
+                <PartyAvatar
+                  dp={currentTurnPlayer.dp}
+                  name={currentTurnPlayer.name}
+                  size={isSplit ? "xs" : "sm"}
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="truncate text-xs font-black text-[#FFF7ED]">
+                {currentTurnPlayer?.partyId === profile.partyId
+                  ? "Your Turn"
+                  : currentTurnPlayer?.name || "Turn"}
+              </div>
+              <div
+                className={`flex items-center gap-1 text-[11px] font-bold ${
+                  isMyTurn ? "text-[#FDE047]" : "text-[#FED7AA]/70"
+                }`}
+              >
+                <Dices className="h-3 w-3 shrink-0" />
+                <span>{turnCue}</span>
+              </div>
+            </div>
+          </div>
+
+          <TactileDiceCube
+            value={game.diceValue}
+            rolling={diceRolling}
+            canRoll={isMyTurn && !game.hasRolled && !isAnimatingMove}
+            accentColor={activeColor}
+            onRoll={handleRollDice}
+            compact={isSplit}
+          />
+        </div>
+      </div>
+
+      {/* ------------------------------------------------------------------- */}
+      {/* VIEW 4: CLEAN VICTORY PODIUM OVERLAY                                */}
+      {/* ------------------------------------------------------------------- */}
+      <AnimatePresence>
+        {game.phase === "finished" && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.88, y: 18 }}
+              animate={{ scale: 1, y: 0 }}
+              className="w-full max-w-sm rounded-3xl border border-[#FDE047]/45 bg-gradient-to-b from-[#33140E] to-[#160608] p-5 text-center shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+            >
+              <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-[#FDE047] to-[#D97706] text-[#1C0A00] shadow-lg">
+                <Trophy className="h-6 w-6" />
+              </div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.26em] text-[#FDE047]">
+                Winner
+              </p>
+
+              {winnerPlayer && (
+                <div className="mt-3 flex flex-col items-center gap-2">
+                  <div
+                    className="rounded-full p-[3px] shadow-[0_0_24px_rgba(253,224,71,0.45)]"
+                    style={{ background: COLOR_STYLES[winnerPlayer.color].yardGrad }}
+                  >
+                    <PartyAvatar dp={winnerPlayer.dp} name={winnerPlayer.name} size="lg" />
+                  </div>
+                  <h3 className="text-lg font-black text-[#FFF7ED]">
+                    {winnerPlayer.partyId === profile.partyId
+                      ? "You Won!"
+                      : winnerPlayer.name}
+                  </h3>
+                </div>
+              )}
+
+              {(game.potCredits || 0) > 0 && (
+                <div className="mt-2.5 inline-flex items-center gap-1.5 text-sm font-black tabular-nums text-[#FDE047]">
+                  <Coins className="h-4 w-4" />
+                  <span>
+                    +{(game.payoutWinnerCredits || game.potCredits || 0).toLocaleString("en-IN")} Coins
+                  </span>
+                </div>
+              )}
+
+              {/* Standings */}
+              <div className="mt-4 space-y-1.5 border-t border-white/10 pt-3 text-left">
+                {[...game.players]
+                  .sort((a, b) => b.finishedCount - a.finishedCount)
+                  .map((p, idx) => (
+                    <div
+                      key={p.partyId}
+                      className="flex items-center justify-between rounded-xl bg-black/30 px-3 py-1.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="w-4 text-[11px] font-black text-[#FDE047]">
+                          #{idx + 1}
+                        </span>
+                        <PartyAvatar dp={p.dp} name={p.name} size="xs" />
+                        <span className="truncate text-xs font-bold text-[#FFF7ED]">
+                          {p.name}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-extrabold tabular-nums text-[#FED7AA]">
+                        {p.finishedCount}/4
+                      </span>
+                    </div>
+                  ))}
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleLeaveToLobby}
+                  className="flex min-h-[44px] items-center justify-center rounded-2xl border border-white/15 bg-white/8 text-xs font-extrabold text-[#FFF7ED] hover:bg-white/15"
+                >
+                  New Match
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRematch}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-[#FDE047] to-[#D97706] text-xs font-black text-[#1C0A00] shadow-md"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Rematch</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }

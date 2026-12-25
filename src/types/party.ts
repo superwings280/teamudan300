@@ -525,6 +525,9 @@ export interface PartyLudoGameState {
   potCredits?: number;
   payoutSettled?: boolean;
   payoutWinnerCredits?: number;
+  roomCode?: string;
+  maxPlayers?: 2 | 4;
+  tableSource?: "room" | "code";
 }
 
 export interface PartyLudoInvite {

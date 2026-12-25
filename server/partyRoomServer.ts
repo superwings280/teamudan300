@@ -72,6 +72,7 @@ import type {
   PartyDmThreadSummary,
   PartyGender,
   PartyGiftSendEvent,
+  PartyLudoColor,
   PartyLudoGameState,
   PartyLudoInvite,
   PartyNotification,
@@ -2489,6 +2490,78 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     if (t) {
       clearTimeout(t);
       roomLudoBotTimers.delete(roomId);
+    }
+  }
+
+  interface PrivateLudoTable {
+    code: string;
+    game: PartyLudoGameState;
+    timer?: ReturnType<typeof setTimeout>;
+  }
+  const privateLudoTables = new Map<string, PrivateLudoTable>();
+  const userToLudoCode = new Map<string, string>();
+
+  function clearPrivateLudoTimer(code: string): void {
+    const tbl = privateLudoTables.get(code);
+    if (tbl?.timer) {
+      clearTimeout(tbl.timer);
+      tbl.timer = undefined;
+    }
+  }
+
+  function generateUniqueLudoCode(): string {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      if (privateLudoTables.has(code)) continue;
+      let usedByRoom = false;
+      for (const r of liveRooms.values()) {
+        if (r.ludoGame?.roomCode === code) {
+          usedByRoom = true;
+          break;
+        }
+      }
+      if (!usedByRoom) return code;
+    }
+    return String(Date.now()).slice(-6);
+  }
+
+  function broadcastPrivateLudoTable(tbl: PrivateLudoTable | null, recipients: string[]): void {
+    const seen = new Set<string>();
+    for (const pid of recipients) {
+      if (!pid || pid.startsWith("BOT-") || seen.has(pid)) continue;
+      seen.add(pid);
+      sendToPartyUser(pid, {
+        type: "ludo_code_state",
+        ludoGame: tbl ? tbl.game : null,
+      });
+    }
+  }
+
+  function findRoomByLudoCode(code: string): LiveRoomRuntime | null {
+    const clean = String(code || "").replace(/\D/g, "").slice(0, 6);
+    if (clean.length !== 6) return null;
+    for (const candidateRoom of liveRooms.values()) {
+      if (candidateRoom.isActive && candidateRoom.ludoGame?.roomCode === clean) {
+        return candidateRoom;
+      }
+    }
+    return null;
+  }
+
+  function broadcastRoomLudoUpdate(targetRoom: LiveRoomRuntime): void {
+    const g = targetRoom.ludoGame ?? null;
+    broadcastToRoom(targetRoom.roomId, { type: "ludo_state", ludoGame: g });
+    if (!g) return;
+    const seen = new Set<string>();
+    for (const p of g.players) {
+      if (!p.partyId || p.isBot || p.partyId.startsWith("BOT-") || seen.has(p.partyId)) continue;
+      seen.add(p.partyId);
+      if (!targetRoom.viewers.has(p.partyId)) {
+        sendToPartyUser(p.partyId, {
+          type: "ludo_code_state",
+          ludoGame: { ...g, tableSource: "room" },
+        });
+      }
     }
   }
 
@@ -8139,6 +8212,529 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         return;
       }
 
+      // ===== Global Server-Authoritative Private Ludo Room Code Handlers (Cross-Room Multiplayer) =====
+      const settlePrivateLudoPot = (tbl: PrivateLudoTable, latestDb: StoredPortalDatabase) => {
+        const g = tbl.game;
+        if (g.phase !== "finished" || g.payoutSettled) return;
+        const pot = Math.max(0, Math.round(g.potCredits || 0));
+        g.payoutSettled = true;
+        g.payoutWinnerCredits = pot;
+        if (pot <= 0 || !g.winnerPartyId) return;
+        const winnerPlayer = g.players.find((p) => p.partyId === g.winnerPartyId);
+        if (!winnerPlayer || winnerPlayer.isBot) return;
+        const winnerUser = getPartySlice(latestDb).users.find(
+          (u) => u.partyId.toLowerCase() === winnerPlayer.partyId.toLowerCase()
+        );
+        if (winnerUser && adjustPartySlotCredits) {
+          const credited = adjustPartySlotCredits(latestDb, winnerUser, pot);
+          if (credited.ok) {
+            appendUserWalletTx(winnerUser, {
+              currency: "coins",
+              type: "game_win",
+              amount: pot,
+              balanceAfter: credited.credits,
+              note: `Ludo Match Win (+${pot.toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.coinName})`,
+            });
+            saveDatabase(latestDb);
+            emitWalletUpdateToUser(latestDb, winnerUser, { wonCredits: pot });
+          }
+        }
+      };
+
+      const schedulePrivateLudoBotTurn = (code: string) => {
+        clearPrivateLudoTimer(code);
+        const tbl = privateLudoTables.get(code);
+        if (!tbl || tbl.game.phase !== "playing") return;
+        const turnPlayer = tbl.game.players[tbl.game.turnIndex];
+        if (!turnPlayer?.isBot) return;
+        tbl.timer = setTimeout(() => {
+          const live = privateLudoTables.get(code);
+          if (!live || live.game.phase !== "playing") return;
+          const activeBot = live.game.players[live.game.turnIndex];
+          if (!activeBot?.isBot) return;
+          if (!live.game.hasRolled) {
+            const rolled = crypto.randomInt(1, 7);
+            const rollRes = applyLudoDiceRoll(live.game, rolled);
+            live.game = rollRes.nextState;
+            broadcastPrivateLudoTable(
+              live,
+              live.game.players.map((p) => p.partyId)
+            );
+            schedulePrivateLudoBotTurn(code);
+            return;
+          }
+          const pick = chooseSmartBotTokenIndex(live.game);
+          const moveRes = applyLudoTokenMove(live.game, pick);
+          if (moveRes.ok) {
+            live.game = moveRes.nextState;
+            if (live.game.phase === "finished") {
+              settlePrivateLudoPot(live, ensureDatabase());
+            }
+            broadcastPrivateLudoTable(
+              live,
+              live.game.players.map((p) => p.partyId)
+            );
+            schedulePrivateLudoBotTurn(code);
+          }
+        }, !tbl.game.hasRolled ? 780 : 650);
+      };
+
+      if (type === "ludo_code_create") {
+        const prevCode = userToLudoCode.get(actor.partyId);
+        if (prevCode) {
+          const prevTbl = privateLudoTables.get(prevCode);
+          if (prevTbl && prevTbl.game.phase === "lobby") {
+            const idx = prevTbl.game.players.findIndex((p) => p.partyId === actor.partyId);
+            if (idx !== -1) prevTbl.game.players.splice(idx, 1);
+            if (prevTbl.game.players.filter((p) => !p.isBot).length === 0) {
+              clearPrivateLudoTimer(prevCode);
+              privateLudoTables.delete(prevCode);
+            }
+          }
+          userToLudoCode.delete(actor.partyId);
+        }
+        const maxPlayers: 2 | 4 = Number(msg.maxPlayers) === 2 ? 2 : 4;
+        const rawBet = Math.round(Number(msg.betCredits || 0));
+        const betCredits = ALLOWED_LUDO_BETS.has(rawBet) ? rawBet : 0;
+        const services = getPartyServiceSettings(db);
+        if (betCredits > 0 && !services.gameWalletServiceEnabled && !isTrialAdminUser(db, actor.partyId)) {
+          sendWs(ws, {
+            type: "ludo_code_error",
+            message: "Coin stakes are paused right now (Admin trial only). Choose Free!",
+          });
+          return;
+        }
+        const code = generateUniqueLudoCode();
+        const game: PartyLudoGameState = {
+          phase: "lobby",
+          players: [
+            {
+              partyId: actor.partyId,
+              name: actor.name,
+              dp: actor.dp,
+              color: LUDO_COLORS[0],
+              tokens: [-1, -1, -1, -1],
+              finishedCount: 0,
+            },
+          ],
+          turnIndex: 0,
+          diceValue: null,
+          hasRolled: false,
+          consecutiveSixes: 0,
+          winnerPartyId: null,
+          winnerName: null,
+          betCredits,
+          potCredits: betCredits,
+          payoutSettled: false,
+          roomCode: code,
+          maxPlayers,
+          tableSource: "code",
+          lastEvent: `Room Code ${code} ready · Waiting for players`,
+          updatedAtMs: Date.now(),
+        };
+        const tbl: PrivateLudoTable = { code, game };
+        privateLudoTables.set(code, tbl);
+        userToLudoCode.set(actor.partyId, code);
+        sendWs(ws, { type: "ludo_code_state", ludoGame: game });
+        return;
+      }
+
+      if (type === "ludo_code_join") {
+        const cleanCode = String(msg.code || "")
+          .replace(/\D/g, "")
+          .slice(0, 6);
+        if (cleanCode.length !== 6) {
+          sendWs(ws, { type: "ludo_code_error", message: "Enter a valid 6-digit Ludo code." });
+          return;
+        }
+        // Check private cross-room Ludo code tables first
+        const tbl = privateLudoTables.get(cleanCode);
+        if (tbl) {
+          const g = tbl.game;
+          if (g.players.some((p) => p.partyId === actor.partyId)) {
+            userToLudoCode.set(actor.partyId, cleanCode);
+            sendWs(ws, { type: "ludo_code_state", ludoGame: g });
+            return;
+          }
+          if (g.phase !== "lobby") {
+            sendWs(ws, { type: "ludo_code_error", message: "Match already started for this code." });
+            return;
+          }
+          const cap = g.maxPlayers === 2 ? 2 : 4;
+          if (g.players.length >= cap) {
+            sendWs(ws, { type: "ludo_code_error", message: `Table ${cleanCode} is full (${cap}/${cap}).` });
+            return;
+          }
+          const colorPool: PartyLudoColor[] = cap === 2 ? ["red", "yellow"] : LUDO_COLORS;
+          const taken = new Set(g.players.map((p) => p.color));
+          const nextColor = colorPool.find((c) => !taken.has(c)) || LUDO_COLORS.find((c) => !taken.has(c));
+          if (!nextColor) return;
+          g.players.push({
+            partyId: actor.partyId,
+            name: actor.name,
+            dp: actor.dp,
+            color: nextColor,
+            tokens: [-1, -1, -1, -1],
+            finishedCount: 0,
+          });
+          g.potCredits = (g.betCredits || 0) * g.players.length;
+          g.lastEvent = `${actor.name} joined (${g.players.length}/${cap})`;
+          g.updatedAtMs = Date.now();
+          userToLudoCode.set(actor.partyId, cleanCode);
+          broadcastPrivateLudoTable(
+            tbl,
+            g.players.map((p) => p.partyId)
+          );
+          return;
+        }
+        // Fallback: check active Party Room tables matching that roomCode
+        for (const candidateRoom of liveRooms.values()) {
+          if (!candidateRoom.isActive || candidateRoom.ludoGame?.roomCode !== cleanCode) continue;
+          const rg = candidateRoom.ludoGame;
+          const cap = rg.maxPlayers === 2 ? 2 : 4;
+          if (!rg.players.some((p) => p.partyId === actor.partyId)) {
+            if (rg.phase !== "lobby") {
+              sendWs(ws, { type: "ludo_code_error", message: "Match already started for this code." });
+              return;
+            }
+            if (rg.players.length >= cap) {
+              sendWs(ws, { type: "ludo_code_error", message: `Table ${cleanCode} is full (${cap}/${cap}).` });
+              return;
+            }
+            const colorPool: PartyLudoColor[] = cap === 2 ? ["red", "yellow"] : LUDO_COLORS;
+            const taken = new Set(rg.players.map((p) => p.color));
+            const nextColor = colorPool.find((c) => !taken.has(c)) || LUDO_COLORS.find((c) => !taken.has(c));
+            if (!nextColor) return;
+            rg.players.push({
+              partyId: actor.partyId,
+              name: actor.name,
+              dp: actor.dp,
+              color: nextColor,
+              tokens: [-1, -1, -1, -1],
+              finishedCount: 0,
+            });
+            rg.potCredits = (rg.betCredits || 0) * rg.players.length;
+            rg.lastEvent = `${actor.name} joined via code (${rg.players.length}/${cap})`;
+            rg.updatedAtMs = Date.now();
+            broadcastRoomLudoUpdate(candidateRoom);
+          }
+          userToLudoCode.set(actor.partyId, cleanCode);
+          // Mirror room table so cross-room friend receives live turn updates seamlessly
+          sendWs(ws, { type: "ludo_code_state", ludoGame: { ...rg, tableSource: "room" } });
+          return;
+        }
+        sendWs(ws, { type: "ludo_code_error", message: `No active Ludo table found for code ${cleanCode}.` });
+        return;
+      }
+
+      if (type === "ludo_code_add_bot") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl || tbl.game.phase !== "lobby") return;
+        const g = tbl.game;
+        const cap = g.maxPlayers === 2 ? 2 : 4;
+        if (g.players.length >= cap) return;
+        const colorPool: PartyLudoColor[] = cap === 2 ? ["red", "yellow"] : LUDO_COLORS;
+        const taken = new Set(g.players.map((p) => p.color));
+        const nextColor = colorPool.find((c) => !taken.has(c)) || LUDO_COLORS.find((c) => !taken.has(c));
+        if (!nextColor) return;
+        const botLabels = ["Rani Bot", "Raja Bot", "Nawab Bot"];
+        const botDps = ["avatar:royal-queen", "avatar:champagne-crown", "avatar:gold-emperor"];
+        const botIdx = g.players.filter((p) => p.isBot).length % botLabels.length;
+        g.players.push({
+          partyId: `BOT-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+          name: botLabels[botIdx],
+          dp: botDps[botIdx],
+          color: nextColor,
+          tokens: [-1, -1, -1, -1],
+          finishedCount: 0,
+          isBot: true,
+        });
+        g.potCredits = (g.betCredits || 0) * g.players.length;
+        g.lastEvent = `${botLabels[botIdx]} joined (${g.players.length}/${cap})`;
+        g.updatedAtMs = Date.now();
+        broadcastPrivateLudoTable(
+          tbl,
+          g.players.map((p) => p.partyId)
+        );
+        return;
+      }
+
+      if (type === "ludo_code_remove_bot") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl || tbl.game.phase !== "lobby") return;
+        const g = tbl.game;
+        const targetId = String(msg.botPartyId || "").trim();
+        const idx = g.players.findIndex((p) => p.isBot && (!targetId || p.partyId === targetId));
+        if (idx === -1) return;
+        g.players.splice(idx, 1);
+        g.potCredits = (g.betCredits || 0) * g.players.length;
+        g.updatedAtMs = Date.now();
+        broadcastPrivateLudoTable(
+          tbl,
+          g.players.map((p) => p.partyId)
+        );
+        return;
+      }
+
+      if (type === "ludo_code_set_bet") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl || tbl.game.phase !== "lobby") return;
+        if (tbl.game.players[0]?.partyId !== actor.partyId) return;
+        const nextBet = Math.round(Number(msg.betCredits || 0));
+        if (!ALLOWED_LUDO_BETS.has(nextBet)) return;
+        const services = getPartyServiceSettings(db);
+        if (nextBet > 0 && !services.gameWalletServiceEnabled && !isTrialAdminUser(db, actor.partyId)) {
+          sendWs(ws, { type: "ludo_code_error", message: "Coin stakes are paused (Admin trial only)." });
+          return;
+        }
+        tbl.game.betCredits = nextBet;
+        tbl.game.potCredits = nextBet * tbl.game.players.length;
+        tbl.game.updatedAtMs = Date.now();
+        broadcastPrivateLudoTable(
+          tbl,
+          tbl.game.players.map((p) => p.partyId)
+        );
+        return;
+      }
+
+      if (type === "ludo_code_start") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl || tbl.game.phase !== "lobby") return;
+        const g = tbl.game;
+        if (g.players[0]?.partyId !== actor.partyId) {
+          sendWs(ws, { type: "ludo_code_error", message: "Only the room creator can start the match." });
+          return;
+        }
+        if (g.players.length < 2) {
+          sendWs(ws, { type: "ludo_code_error", message: "Wait for at least 2 players or add a Bot." });
+          return;
+        }
+        const stake = Math.max(0, Math.round(g.betCredits || 0));
+        const services = getPartyServiceSettings(db);
+        if (stake > 0 && !services.gameWalletServiceEnabled && !isTrialAdminUser(db, actor.partyId)) {
+          sendWs(ws, { type: "ludo_code_error", message: "Coin stakes are paused. Switch to Free!" });
+          return;
+        }
+        if (stake > 0 && getPartySlotCredits && adjustPartySlotCredits) {
+          const humans: Array<{ idx: number; user: PartyUserProfile }> = [];
+          for (let i = 0; i < g.players.length; i++) {
+            const p = g.players[i];
+            if (p.isBot) continue;
+            const u = partyData.users.find((x) => x.partyId.toLowerCase() === p.partyId.toLowerCase());
+            if (!u) {
+              sendWs(ws, { type: "ludo_code_error", message: `${p.name} wallet unavailable.` });
+              return;
+            }
+            const bal = getPartySlotCredits(db, u);
+            if (bal < stake) {
+              sendWs(ws, {
+                type: "ludo_code_error",
+                message: `${p.name} needs ${stake.toLocaleString()} Coins.`,
+              });
+              return;
+            }
+            humans.push({ idx: i, user: u });
+          }
+          for (const h of humans) {
+            const res = adjustPartySlotCredits(db, h.user, -stake);
+            if (res.ok) {
+              g.players[h.idx].paidStakeCredits = stake;
+              appendUserWalletTx(h.user, {
+                currency: "coins",
+                type: "game_bet",
+                amount: -stake,
+                balanceAfter: res.credits,
+                note: `Ludo Code ${code} entry (${stake.toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.coinName})`,
+              });
+              saveDatabase(db);
+              emitWalletUpdateToUser(db, h.user);
+            }
+          }
+        }
+        g.potCredits = stake * g.players.length;
+        g.payoutSettled = false;
+        g.payoutWinnerCredits = 0;
+        g.phase = "playing";
+        g.turnIndex = 0;
+        g.diceValue = null;
+        g.hasRolled = false;
+        g.consecutiveSixes = 0;
+        g.winnerPartyId = null;
+        g.winnerName = null;
+        for (const p of g.players) {
+          p.tokens = [-1, -1, -1, -1];
+          p.finishedCount = 0;
+        }
+        g.lastEvent = `${g.players[0].name}'s turn`;
+        g.updatedAtMs = Date.now();
+        broadcastPrivateLudoTable(
+          tbl,
+          g.players.map((p) => p.partyId)
+        );
+        schedulePrivateLudoBotTurn(code);
+        return;
+      }
+
+      if (type === "ludo_code_roll") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl) {
+          const matchedRoom = findRoomByLudoCode(code);
+          if (!matchedRoom?.ludoGame || matchedRoom.ludoGame.phase !== "playing" || matchedRoom.ludoGame.hasRolled) return;
+          const turnPlayer = matchedRoom.ludoGame.players[matchedRoom.ludoGame.turnIndex];
+          if (!turnPlayer || turnPlayer.partyId !== actor.partyId) return;
+          const rolled = crypto.randomInt(1, 7);
+          const res = applyLudoDiceRoll(matchedRoom.ludoGame, rolled);
+          matchedRoom.ludoGame = res.nextState;
+          broadcastRoomLudoUpdate(matchedRoom);
+          return;
+        }
+        if (tbl.game.phase !== "playing" || tbl.game.hasRolled) return;
+        const turnPlayer = tbl.game.players[tbl.game.turnIndex];
+        if (!turnPlayer || turnPlayer.partyId !== actor.partyId) return;
+        const rolled = crypto.randomInt(1, 7);
+        const res = applyLudoDiceRoll(tbl.game, rolled);
+        tbl.game = res.nextState;
+        broadcastPrivateLudoTable(
+          tbl,
+          tbl.game.players.map((p) => p.partyId)
+        );
+        schedulePrivateLudoBotTurn(code);
+        return;
+      }
+
+      if (type === "ludo_code_move") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl) {
+          const matchedRoom = findRoomByLudoCode(code);
+          if (!matchedRoom?.ludoGame || matchedRoom.ludoGame.phase !== "playing" || !matchedRoom.ludoGame.hasRolled) return;
+          const turnPlayer = matchedRoom.ludoGame.players[matchedRoom.ludoGame.turnIndex];
+          if (!turnPlayer || turnPlayer.partyId !== actor.partyId) return;
+          const res = applyLudoTokenMove(matchedRoom.ludoGame, Number(msg.tokenIndex));
+          if (!res.ok) return;
+          matchedRoom.ludoGame = res.nextState;
+          if (res.nextState.phase === "finished") {
+            clearRoomLudoBotTimer(matchedRoom.roomId);
+          }
+          broadcastRoomLudoUpdate(matchedRoom);
+          return;
+        }
+        if (tbl.game.phase !== "playing" || !tbl.game.hasRolled) return;
+        const turnPlayer = tbl.game.players[tbl.game.turnIndex];
+        if (!turnPlayer || turnPlayer.partyId !== actor.partyId) return;
+        const res = applyLudoTokenMove(tbl.game, Number(msg.tokenIndex));
+        if (!res.ok) return;
+        tbl.game = res.nextState;
+        if (tbl.game.phase === "finished") {
+          clearPrivateLudoTimer(code);
+          settlePrivateLudoPot(tbl, db);
+        }
+        broadcastPrivateLudoTable(
+          tbl,
+          tbl.game.players.map((p) => p.partyId)
+        );
+        if (tbl.game.phase === "playing") {
+          schedulePrivateLudoBotTurn(code);
+        }
+        return;
+      }
+
+      if (type === "ludo_code_leave") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        userToLudoCode.delete(actor.partyId);
+        const tbl = privateLudoTables.get(code);
+        if (!tbl) {
+          const matchedRoom = findRoomByLudoCode(code);
+          if (matchedRoom?.ludoGame) {
+            const rg = matchedRoom.ludoGame;
+            const rIdx = rg.players.findIndex((p) => p.partyId === actor.partyId);
+            if (rIdx !== -1) {
+              rg.players.splice(rIdx, 1);
+              if (rg.players.length === 0 || (rg.phase === "playing" && rg.players.every((p) => p.isBot))) {
+                clearRoomLudoBotTimer(matchedRoom.roomId);
+                matchedRoom.ludoGame = null;
+                broadcastToRoom(matchedRoom.roomId, { type: "ludo_state", ludoGame: null });
+              } else {
+                if (rg.turnIndex >= rg.players.length) rg.turnIndex = 0;
+                if (rg.phase === "lobby") {
+                  rg.potCredits = (rg.betCredits || 0) * rg.players.length;
+                }
+                rg.lastEvent = `${actor.name} left the Ludo table.`;
+                rg.updatedAtMs = Date.now();
+                broadcastRoomLudoUpdate(matchedRoom);
+              }
+            }
+          }
+          sendWs(ws, { type: "ludo_code_state", ludoGame: null });
+          return;
+        }
+        const prevRecipients = tbl.game.players.map((p) => p.partyId);
+        const idx = tbl.game.players.findIndex((p) => p.partyId === actor.partyId);
+        if (idx !== -1) tbl.game.players.splice(idx, 1);
+        sendWs(ws, { type: "ludo_code_state", ludoGame: null });
+        const humansLeft = tbl.game.players.filter((p) => !p.isBot);
+        if (tbl.game.players.length === 0 || humansLeft.length === 0) {
+          clearPrivateLudoTimer(code);
+          privateLudoTables.delete(code);
+          return;
+        }
+        if (tbl.game.phase === "playing" && tbl.game.players.length === 1) {
+          clearPrivateLudoTimer(code);
+          tbl.game.phase = "finished";
+          tbl.game.winnerPartyId = tbl.game.players[0].partyId;
+          tbl.game.winnerName = tbl.game.players[0].name;
+          tbl.game.lastEvent = `${tbl.game.players[0].name} won by walkover`;
+          settlePrivateLudoPot(tbl, db);
+        } else {
+          if (tbl.game.turnIndex >= tbl.game.players.length) tbl.game.turnIndex = 0;
+          if (tbl.game.phase === "lobby") {
+            tbl.game.potCredits = (tbl.game.betCredits || 0) * tbl.game.players.length;
+          }
+          tbl.game.lastEvent = `${actor.name} left`;
+        }
+        tbl.game.updatedAtMs = Date.now();
+        broadcastPrivateLudoTable(tbl, prevRecipients.filter((pid) => pid !== actor.partyId));
+        if (tbl.game.phase === "playing") {
+          schedulePrivateLudoBotTurn(code);
+        }
+        return;
+      }
+
+      if (type === "ludo_code_reset") {
+        const code = String(msg.code || userToLudoCode.get(actor.partyId) || "").trim();
+        const tbl = privateLudoTables.get(code);
+        if (!tbl) return;
+        clearPrivateLudoTimer(code);
+        const g = tbl.game;
+        g.phase = "lobby";
+        g.turnIndex = 0;
+        g.diceValue = null;
+        g.hasRolled = false;
+        g.consecutiveSixes = 0;
+        g.winnerPartyId = null;
+        g.winnerName = null;
+        g.payoutSettled = false;
+        g.payoutWinnerCredits = 0;
+        g.potCredits = (g.betCredits || 0) * g.players.length;
+        for (const p of g.players) {
+          p.tokens = [-1, -1, -1, -1];
+          p.finishedCount = 0;
+          p.paidStakeCredits = 0;
+        }
+        g.lastEvent = `Room Code ${code} ready for rematch`;
+        g.updatedAtMs = Date.now();
+        broadcastPrivateLudoTable(
+          tbl,
+          g.players.map((p) => p.partyId)
+        );
+        return;
+      }
+
       // Auto-recover room binding if client sent roomId on message after a quick WS reconnect
       if (!client.roomId && typeof msg.roomId === "string" && msg.roomId.trim()) {
         const candidate = liveRooms.get(msg.roomId.trim());
@@ -9214,7 +9810,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             const rolled = crypto.randomInt(1, 7);
             const rollRes = applyLudoDiceRoll(live.ludoGame, rolled);
             live.ludoGame = rollRes.nextState;
-            broadcastToRoom(live.roomId, { type: "ludo_state", ludoGame: live.ludoGame });
+            broadcastRoomLudoUpdate(live);
             scheduleRoomLudoBotTurn(live);
             return;
           }
@@ -9226,7 +9822,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             if (live.ludoGame.phase === "finished") {
               settleRoomLudoPot(live, ensureDatabase());
             }
-            broadcastToRoom(live.roomId, { type: "ludo_state", ludoGame: live.ludoGame });
+            broadcastRoomLudoUpdate(live);
             scheduleRoomLudoBotTurn(live);
           }
         }, !g.hasRolled ? 780 : 650);
@@ -9237,6 +9833,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       // Live Party Room Multiplayer Ludo Game Actions (Server-Authoritative + Bots + Invites + Unified Coins)
       if (type === "ludo_open") {
         if (!room.ludoGame) {
+          const roomCode = generateUniqueLudoCode();
           room.ludoGame = {
             phase: "lobby",
             players: [
@@ -9258,7 +9855,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             betCredits: 0,
             potCredits: 0,
             payoutSettled: false,
-            lastEvent: `${actor.name} opened a Room Ludo Table! Invite players or add Bots.`,
+            roomCode,
+            maxPlayers: 4,
+            tableSource: "room",
+            lastEvent: `${actor.name} opened Ludo · Code ${roomCode}`,
             updatedAtMs: Date.now(),
           };
           broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: room.ludoGame });
@@ -9307,7 +9907,27 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           ? `🪙 ${actor.name} set match bet to ${nextBet.toLocaleString()} ${PARTY_WALLET_CONFIG.coinName} per player!`
           : `🎮 ${actor.name} switched Ludo table to Free Play.`;
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
+        return;
+      }
+
+      if (type === "ludo_set_max_players") {
+        const g = room.ludoGame;
+        if (!g || g.phase !== "lobby") return;
+        const canEdit = isHost || g.players[0]?.partyId === actor.partyId;
+        if (!canEdit) return;
+        const nextMax: 2 | 4 = Number(msg.maxPlayers) === 2 ? 2 : 4;
+        g.maxPlayers = nextMax;
+        if (g.players.length > nextMax) {
+          g.players = g.players.slice(0, nextMax);
+        }
+        if (nextMax === 2 && g.players.length === 2) {
+          g.players[0].color = "red";
+          g.players[1].color = "yellow";
+        }
+        g.potCredits = (g.betCredits || 0) * g.players.length;
+        g.updatedAtMs = Date.now();
+        broadcastRoomLudoUpdate(room);
         return;
       }
 
@@ -9340,7 +9960,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         g.potCredits = (g.betCredits || 0) * g.players.length;
         g.lastEvent = `🤖 ${botLabels[botIndex]} joined the Ludo table! (${g.players.length}/4)`;
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
         return;
       }
 
@@ -9354,7 +9974,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         g.potCredits = (g.betCredits || 0) * g.players.length;
         g.lastEvent = `Removed ${removed.name} from the table.`;
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
         return;
       }
 
@@ -9437,7 +10057,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         g.potCredits = (g.betCredits || 0) * g.players.length;
         g.lastEvent = `${actor.name} joined the Ludo table! (${g.players.length}/4)`;
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
         return;
       }
 
@@ -9469,7 +10089,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           g.lastEvent = `${actor.name} left the Ludo table.`;
         }
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
         if (g.phase === "playing") {
           scheduleRoomLudoBotTurn(room);
         }
@@ -9551,7 +10171,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           ? `🪙 Pot ${g.potCredits.toLocaleString()} Coins! ${g.players[0].name}'s turn to roll.`
           : `🎲 Match started! ${g.players[0].name}'s turn to roll.`;
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
         scheduleRoomLudoBotTurn(room);
         return;
       }
@@ -9567,7 +10187,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         const rolled = crypto.randomInt(1, 7);
         const res = applyLudoDiceRoll(g, rolled);
         room.ludoGame = res.nextState;
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: room.ludoGame });
+        broadcastRoomLudoUpdate(room);
         scheduleRoomLudoBotTurn(room);
         return;
       }
@@ -9585,7 +10205,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           clearRoomLudoBotTimer(room.roomId);
           settleRoomLudoPot(room, db);
         }
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: room.ludoGame });
+        broadcastRoomLudoUpdate(room);
         if (res.nextState.phase === "playing") {
           scheduleRoomLudoBotTurn(room);
         }
@@ -9619,7 +10239,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         }
         g.lastEvent = `${actor.name} reset the Ludo table for a fresh match!`;
         g.updatedAtMs = Date.now();
-        broadcastToRoom(room.roomId, { type: "ludo_state", ludoGame: g });
+        broadcastRoomLudoUpdate(room);
         return;
       }
 

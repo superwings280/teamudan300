@@ -556,7 +556,27 @@ export function PartyAgencyModal({
                 )}
               </div>
 
-              {renderRulesCard()}
+              <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  <h4 className="text-sm font-extrabold text-stone-950">Host Benefits</h4>
+                </div>
+                <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-600">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span>
+                      Your full <strong>75%</strong> gift share always goes directly to your wallet.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span>
+                      Once linked to an agency, complete <strong>8 hours live/week</strong> to unlock{" "}
+                      <strong>3,000 Royal Diamonds</strong>.
+                    </span>
+                  </li>
+                </ul>
+              </div>
             </div>
           ) : (
             /* ==================== AUTHORIZED AGENT MANAGEMENT CONSOLE ==================== */

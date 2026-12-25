@@ -41,9 +41,9 @@ export const LUDO_COLOR_META: Record<
     darkHex: "#9F1239",
     startOuterIdx: 0,
     yardSlots: [
-      [1.8, 1.8],
-      [1.8, 3.6],
-      [3.6, 1.8],
+      [1.4, 1.4],
+      [1.4, 3.6],
+      [3.6, 1.4],
       [3.6, 3.6],
     ],
     homeLane: [
@@ -62,9 +62,9 @@ export const LUDO_COLOR_META: Record<
     darkHex: "#047857",
     startOuterIdx: 13,
     yardSlots: [
-      [1.8, 10.8],
-      [1.8, 12.6],
-      [3.6, 10.8],
+      [1.4, 10.4],
+      [1.4, 12.6],
+      [3.6, 10.4],
       [3.6, 12.6],
     ],
     homeLane: [
@@ -83,9 +83,9 @@ export const LUDO_COLOR_META: Record<
     darkHex: "#A16207",
     startOuterIdx: 26,
     yardSlots: [
-      [10.8, 10.8],
-      [10.8, 12.6],
-      [12.6, 10.8],
+      [10.4, 10.4],
+      [10.4, 12.6],
+      [12.6, 10.4],
       [12.6, 12.6],
     ],
     homeLane: [
@@ -104,9 +104,9 @@ export const LUDO_COLOR_META: Record<
     darkHex: "#1D4ED8",
     startOuterIdx: 39,
     yardSlots: [
-      [10.8, 1.8],
-      [10.8, 3.6],
-      [12.6, 1.8],
+      [10.4, 1.4],
+      [10.4, 3.6],
+      [12.6, 1.4],
       [12.6, 3.6],
     ],
     homeLane: [
