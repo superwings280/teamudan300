@@ -18,9 +18,8 @@ import {
   preloadGiftStudioSprites,
   resolveLiveAvatarTarget,
   resolveSenderOrigin,
-  startGiftCinemaCanvas,
 } from "../lib/partyGiftCinemaEngine";
-import { startGiftWebGLCanvas } from "../lib/partyGiftWebGL";
+import { startGiftSceneCanvas } from "../lib/partyGiftScenes";
 import { playGiftTierSound } from "../lib/partySoundEffects";
 import { PARTY_GIFT_CATALOG, PARTY_WALLET_CONFIG } from "../lib/partyWalletCatalog";
 import type {
@@ -919,7 +918,7 @@ export function PartyGiftDrawerModal({
               <div className="min-w-0">
                 <h3 className="text-xs font-extrabold text-white">3D Luxury Gifts</h3>
                 <p className="truncate text-[10px] text-white/55">
-                  Tap 5 &amp; 10 Coin gifts to send directly · Realistic 3D FX
+                  Tap 5 &amp; 10 Coin gifts to send directly · 24 unique live effects
                 </p>
               </div>
             </div>
@@ -1172,7 +1171,7 @@ export function PartyStickyGiftBanner({
   );
 }
 
-/* ==================== REAL VIDEO / GPU WEBGL 3D SHADER GIFT ENGINE ==================== */
+/* ==================== REAL VIDEO / 24-SCENE REALISTIC GIFT ENGINE ==================== */
 
 export function PartyFullScreenGiftOverlay({
   queue,
@@ -1184,14 +1183,13 @@ export function PartyFullScreenGiftOverlay({
   onConsumeHead: (eventId: string) => void;
 }) {
   const activeEvent = queue[0] || null;
-  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [videoErrorEventId, setVideoErrorEventId] = useState<string | null>(null);
-  const [webglFailedEventId, setWebglFailedEventId] = useState<string | null>(null);
+  const soundPlayedEventIdRef = useRef<string | null>(null);
   const onConsumeHeadRef = useRef(onConsumeHead);
   onConsumeHeadRef.current = onConsumeHead;
 
-  // Live combo counter ref — increments smoothly WITHOUT restarting the active shader/video!
+  // Live combo counter ref — increments smoothly WITHOUT restarting the active scene/video!
   const comboRef = useRef(1);
   const comboPulseAtRef = useRef(0);
   if (activeEvent) {
@@ -1209,13 +1207,16 @@ export function PartyFullScreenGiftOverlay({
       activeEvent.videoUrl.trim().length > 0 &&
       videoErrorEventId !== activeEvent.eventId
   );
-  const useFallback2d = Boolean(activeEvent && webglFailedEventId === activeEvent.eventId);
 
   useEffect(() => {
     if (!activeEvent) return;
     const mode = resolveEventFxMode(activeEvent);
     const meta = getGift3dVisualMeta(activeEvent.effectId);
-    playGiftTierSound(activeEvent.unitCoins, muted, activeEvent.effectId);
+
+    if (soundPlayedEventIdRef.current !== activeEvent.eventId) {
+      soundPlayedEventIdRef.current = activeEvent.eventId;
+      playGiftTierSound(activeEvent.unitCoins, muted, activeEvent.effectId);
+    }
 
     const fallbackMs =
       mode === "premiere" ? 11500 : mode === "cinematic" ? 6800 : mode === "spotlight" ? 3900 : 2100;
@@ -1237,11 +1238,14 @@ export function PartyFullScreenGiftOverlay({
     const targetArea = mode === "quick" || mode === "spotlight" ? "dp" : "stage";
     const target = resolveLiveAvatarTarget(activeEvent.recipientPartyId, targetArea);
     const senderOrigin = resolveSenderOrigin(activeEvent.senderPartyId);
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
     let stopFx: (() => void) | null = null;
-    if (glCanvasRef.current) {
-      stopFx = startGiftWebGLCanvas(
-        glCanvasRef.current,
+    if (sceneCanvasRef.current) {
+      stopFx = startGiftSceneCanvas(
+        sceneCanvasRef.current,
         {
           effectId: activeEvent.effectId,
           fxMode: mode,
@@ -1251,16 +1255,12 @@ export function PartyFullScreenGiftOverlay({
           comboRef,
           comboPulseAtRef,
           accentHex: meta.accent,
+          reducedMotion,
         },
         () => {
           onConsumeHeadRef.current(activeEvent.eventId);
         }
       );
-    }
-
-    // Fallback to 2D canvas only if WebGL context is unavailable on device
-    if (!stopFx) {
-      setWebglFailedEventId(activeEvent.eventId);
     }
 
     const safetyTimer = window.setTimeout(() => {
@@ -1273,36 +1273,6 @@ export function PartyFullScreenGiftOverlay({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEvent?.eventId, hasRealVideo]);
-
-  useEffect(() => {
-    if (!useFallback2d || !activeEvent || !fallbackCanvasRef.current || hasRealVideo) return;
-    const mode = resolveEventFxMode(activeEvent);
-    const meta = getGift3dVisualMeta(activeEvent.effectId);
-    const fallbackMs =
-      mode === "premiere" ? 11500 : mode === "cinematic" ? 6800 : mode === "spotlight" ? 3900 : 2100;
-    const durationMs = Math.max(1650, Math.min(14000, activeEvent.durationMs || fallbackMs));
-    const targetArea = mode === "quick" || mode === "spotlight" ? "dp" : "stage";
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-    const stop2d = startGiftCinemaCanvas(
-      fallbackCanvasRef.current,
-      {
-        effectId: activeEvent.effectId,
-        fxMode: mode,
-        durationMs,
-        target: resolveLiveAvatarTarget(activeEvent.recipientPartyId, targetArea),
-        senderOrigin: resolveSenderOrigin(activeEvent.senderPartyId),
-        comboRef,
-        comboPulseAtRef,
-        accentHex: meta.accent,
-        reducedMotion,
-      },
-      () => onConsumeHeadRef.current(activeEvent.eventId)
-    );
-    return () => stop2d();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useFallback2d, activeEvent?.eventId, hasRealVideo]);
 
   if (!activeEvent) return null;
 
@@ -1326,22 +1296,16 @@ export function PartyFullScreenGiftOverlay({
           onError={() => setVideoErrorEventId(activeEvent.eventId)}
           className={`pointer-events-none fixed mix-blend-screen ${
             isPremiere
-              ? "inset-0 h-full w-full object-cover"
+              ? "top-1/2 left-1/2 h-[72vh] w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 object-contain"
               : isCinematic
-                ? "top-1/2 left-1/2 h-[64vh] w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 object-contain"
+                ? "top-1/2 left-1/2 h-[62vh] w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 object-contain"
                 : "top-1/4 left-1/2 h-48 w-48 -translate-x-1/2 -translate-y-1/2 object-contain"
           }`}
         />
-      ) : useFallback2d ? (
-        <canvas
-          key={`c2d-${activeEvent.eventId}`}
-          ref={fallbackCanvasRef}
-          className="pointer-events-none fixed inset-0 h-full w-full"
-        />
       ) : (
         <canvas
-          key={`gl-${activeEvent.eventId}`}
-          ref={glCanvasRef}
+          key={`scene-${activeEvent.eventId}`}
+          ref={sceneCanvasRef}
           className="pointer-events-none fixed inset-0 h-full w-full"
         />
       )}
