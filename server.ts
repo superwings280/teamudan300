@@ -4629,22 +4629,111 @@ async function refreshStateFromGoogleSheetNow(minCooldownMs = 2500): Promise<{
   return pullPromise;
 }
 
-function saveDatabase(db: StoredPortalDatabase): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  delete db.config.ADMIN_PASS;
-  cachedDb = db;
+const DB_FLUSH_DEBOUNCE_MS = 250;
+let pendingDbFlushTimer: NodeJS.Timeout | null = null;
+let dbFlushInFlight = false;
+let dbFlushPendingAgain = false;
+let dbShutdownHooksInstalled = false;
 
+function buildCleanDbSnapshot(db: StoredPortalDatabase): string {
+  delete db.config.ADMIN_PASS;
   const cleanDb: StoredPortalDatabase = {
     ...db,
     config: { ...db.config },
   };
   delete cleanDb.config.ADMIN_PASS;
+  return JSON.stringify(cleanDb);
+}
 
+function flushDatabaseSync(dbOverride?: StoredPortalDatabase): void {
+  if (pendingDbFlushTimer) {
+    clearTimeout(pendingDbFlushTimer);
+    pendingDbFlushTimer = null;
+  }
+  const target = dbOverride || cachedDb;
+  if (!target) return;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const serialized = buildCleanDbSnapshot(target);
+    const tempFile = `${DB_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+    fs.writeFileSync(tempFile, serialized, "utf8");
+    fs.renameSync(tempFile, DB_FILE);
+  } catch (err) {
+    console.error("[DB] Synchronous flush failed:", err);
+  }
+}
+
+async function flushDatabaseAsync(): Promise<void> {
+  if (dbFlushInFlight) {
+    dbFlushPendingAgain = true;
+    return;
+  }
+  const target = cachedDb;
+  if (!target) return;
+  dbFlushInFlight = true;
+  dbFlushPendingAgain = false;
   const tempFile = `${DB_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString("hex")}.tmp`;
-  fs.writeFileSync(tempFile, JSON.stringify(cleanDb, null, 2), "utf8");
-  fs.renameSync(tempFile, DB_FILE);
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+    }
+    const serialized = buildCleanDbSnapshot(target);
+    await fs.promises.writeFile(tempFile, serialized, "utf8");
+    await fs.promises.rename(tempFile, DB_FILE);
+  } catch (err) {
+    console.error("[DB] Async flush failed:", err);
+    try {
+      await fs.promises.unlink(tempFile);
+    } catch {
+      // Ignore missing temp file
+    }
+  } finally {
+    dbFlushInFlight = false;
+    if (dbFlushPendingAgain) {
+      dbFlushPendingAgain = false;
+      void flushDatabaseAsync();
+    }
+  }
+}
+
+function installDbShutdownHooks(): void {
+  if (dbShutdownHooksInstalled) return;
+  dbShutdownHooksInstalled = true;
+  const onExit = () => flushDatabaseSync();
+  process.on("beforeExit", onExit);
+  process.on("exit", onExit);
+  process.on("SIGINT", () => {
+    flushDatabaseSync();
+    process.exit(0);
+  });
+  process.on("SIGTERM", () => {
+    flushDatabaseSync();
+    process.exit(0);
+  });
+}
+
+function saveDatabase(db: StoredPortalDatabase, sync = false): void {
+  installDbShutdownHooks();
+  delete db.config.ADMIN_PASS;
+  cachedDb = db;
+
+  if (sync) {
+    flushDatabaseSync(db);
+    return;
+  }
+
+  if (pendingDbFlushTimer) {
+    return;
+  }
+  pendingDbFlushTimer = setTimeout(() => {
+    pendingDbFlushTimer = null;
+    void flushDatabaseAsync();
+  }, DB_FLUSH_DEBOUNCE_MS);
+  if (typeof pendingDbFlushTimer.unref === "function") {
+    pendingDbFlushTimer.unref();
+  }
 }
 
 function ensureDatabase(): StoredPortalDatabase {

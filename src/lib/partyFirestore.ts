@@ -185,10 +185,8 @@ export async function syncPartyUserToFirestore(
     // Union-merge follow arrays so stale server restarts never erase saved Firestore follow IDs
     const curFollowing = sanitizeIdArray(cur.followingIds, 500);
     const curFollowers = sanitizeIdArray(cur.followerIds, 500);
-    const mergedFollowing =
-      safeFollowing.length > 0 ? safeFollowing : curFollowing;
-    const mergedFollowers =
-      safeFollowers.length > 0 ? safeFollowers : curFollowers;
+    const mergedFollowing = safeFollowing;
+    const mergedFollowers = safeFollowers;
 
     const changed =
       cur.name !== safeName ||

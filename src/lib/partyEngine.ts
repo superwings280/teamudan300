@@ -414,7 +414,16 @@ export function formatOnlinePresenceLabel(
       combinedText: "Online",
     };
   }
-  const ago = formatRelativeAgo(user?.lastOfflineAtIso || user?.lastOnlineAtIso, nowMs);
+  const parseValidMs = (iso?: string): number => {
+    if (!iso) return 0;
+    const ms = new Date(iso).getTime();
+    if (!Number.isFinite(ms) || ms <= 0) return 0;
+    return Math.min(ms, nowMs);
+  };
+  const offMs = parseValidMs(user?.lastOfflineAtIso);
+  const onMs = parseValidMs(user?.lastOnlineAtIso);
+  const latestMs = Math.max(offMs, onMs);
+  const ago = latestMs > 0 ? formatRelativeAgo(new Date(latestMs).toISOString(), nowMs) : "";
   return {
     isOnline: false,
     statusText: "Offline",
