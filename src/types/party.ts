@@ -81,6 +81,8 @@ export interface PartyDirectMessage {
   text: string;
   createdAtIso: string;
   read: boolean;
+  /** Map of partyId -> single emoji reaction */
+  reactions?: Record<string, string>;
 }
 
 export interface PartyDmThreadSummary {

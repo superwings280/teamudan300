@@ -100,6 +100,7 @@ import {
   closePartyRoomApi,
   createPartyRoom,
   deletePartyDmMessage,
+  reactToPartyDmMessage,
   equipPartyBaggage,
   fetchPartyConnections,
   fetchPartyDmMessages,
@@ -2252,6 +2253,27 @@ export function LivePartyRoomView({
           return;
         }
 
+        if (type === "dm_message_reacted") {
+          const messageId = String(msg.messageId || "");
+          const rawReactions = msg.reactions as Record<string, string> | undefined;
+          if (messageId) {
+            setDmMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      reactions:
+                        rawReactions && Object.keys(rawReactions).length > 0
+                          ? rawReactions
+                          : undefined,
+                    }
+                  : m
+              )
+            );
+          }
+          return;
+        }
+
         if (type === "dm_cleared") {
           const partnerPartyId = String(msg.partnerPartyId || "").toLowerCase();
           const conversationId = String(msg.conversationId || "");
@@ -4089,6 +4111,48 @@ export function LivePartyRoomView({
       }
     },
     [deletingDmId]
+  );
+
+  const handleReactPm = useCallback(
+    async (messageId: string, emoji: string) => {
+      const myPid = profile?.partyId;
+      if (!myPid) return;
+      // Optimistic toggle for crisp instant feedback
+      setDmMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const nextReactions: Record<string, string> = { ...(m.reactions || {}) };
+          if (nextReactions[myPid] === emoji) {
+            delete nextReactions[myPid];
+          } else {
+            nextReactions[myPid] = emoji;
+          }
+          return {
+            ...m,
+            reactions: Object.keys(nextReactions).length > 0 ? nextReactions : undefined,
+          };
+        })
+      );
+      try {
+        const res = await reactToPartyDmMessage(messageId, emoji, tokenRef.current || undefined);
+        setDmMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  reactions:
+                    res.reactions && Object.keys(res.reactions).length > 0
+                      ? res.reactions
+                      : undefined,
+                }
+              : m
+          )
+        );
+      } catch (err) {
+        onToastRef.current(err instanceof Error ? err.message : "Could not react to message");
+      }
+    },
+    [profile?.partyId]
   );
 
   const unseatedViewers = useMemo(() => {
@@ -13031,6 +13095,7 @@ export function LivePartyRoomView({
             onSendMessage={handleSendPm}
             onClearConversation={(pid) => void handleClearPm(pid)}
             onDeleteMessage={(msgId, partnerPid) => void handleDeleteSinglePm(msgId, partnerPid)}
+            onReactMessage={(msgId, emoji) => void handleReactPm(msgId, emoji)}
             onInspectUser={(pid) => {
               setShowPmModal(false);
               void handleInspectUser(pid);

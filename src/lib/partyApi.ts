@@ -439,6 +439,26 @@ export async function deletePartyDmMessage(
   );
 }
 
+export async function reactToPartyDmMessage(
+  messageId: string,
+  emoji: string,
+  token?: string
+): Promise<{
+  success: boolean;
+  messageId: string;
+  conversationId: string;
+  reactions: Record<string, string>;
+}> {
+  return partyRequest(
+    "/api/party/dm/react",
+    {
+      method: "POST",
+      body: JSON.stringify({ messageId, emoji }),
+    },
+    token
+  );
+}
+
 export async function markPartyDmRead(
   partnerPartyId: string,
   token?: string

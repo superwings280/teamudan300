@@ -3822,6 +3822,44 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     return `${pair[0]}::${pair[1]}`;
   }
 
+  const DM_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+  const ALLOWED_DM_REACTIONS = new Set(["❤️", "😂", "😮", "👍", "🔥", "😢", "😍", "🙏"]);
+
+  function pruneExpiredDirectMessages(db: StoredPortalDatabase, nowMs = Date.now()): boolean {
+    const partyData = getPartySlice(db);
+    const list = partyData.directMessages || [];
+    if (list.length === 0) return false;
+    const cutoffMs = nowMs - DM_RETENTION_MS;
+    const expiredIds: string[] = [];
+    const kept = list.filter((m) => {
+      const ts = Date.parse(m.createdAtIso || "");
+      if (!Number.isFinite(ts) || ts < cutoffMs) {
+        if (m.id) expiredIds.push(m.id);
+        return false;
+      }
+      return true;
+    });
+    if (kept.length === list.length) return false;
+    partyData.directMessages = kept;
+    if (markPartyMessageDeletedTombstone) {
+      for (const id of expiredIds) {
+        markPartyMessageDeletedTombstone(db, id);
+      }
+    }
+    return true;
+  }
+
+  function pruneExpiredLiveRoomMessages(nowMs = Date.now()): void {
+    const cutoffMs = nowMs - DM_RETENTION_MS;
+    for (const room of liveRooms.values()) {
+      if (!Array.isArray(room.messages) || room.messages.length === 0) continue;
+      room.messages = room.messages.filter((m) => {
+        const ts = Date.parse(m.createdAtIso || "");
+        return Number.isFinite(ts) && ts >= cutoffMs;
+      });
+    }
+  }
+
   function countUnreadDmsForUser(partyData: PartyDatabaseSlice, partyId: string): number {
     const meLower = partyId.toLowerCase();
     return (partyData.directMessages || []).filter(
@@ -3839,6 +3877,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const me = auth.user;
     const meLower = me.partyId.toLowerCase();
     const partyData = getPartySlice(db);
+    if (pruneExpiredDirectMessages(db)) {
+      saveDatabase(db);
+      schedulePartySheetPush(false);
+    }
     const allMsgs = partyData.directMessages || [];
 
     const userMap = new Map<string, PartyUserProfile>();
@@ -3921,7 +3963,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
 
     const convId = buildDmConversationId(me.partyId, partner.partyId);
     const meLower = me.partyId.toLowerCase();
-    let changed = false;
+    let changed = pruneExpiredDirectMessages(db);
     const readMessageIds: string[] = [];
     const messages = (partyData.directMessages || [])
       .filter((m) => m.conversationId === convId)
@@ -4025,15 +4067,18 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const incoming = Array.isArray((req.body as { messages?: unknown[] })?.messages)
       ? ((req.body as { messages: Array<Record<string, unknown>> }).messages)
       : [];
-    let changed = false;
+    const cutoffMs = Date.now() - DM_RETENTION_MS;
+    let changed = pruneExpiredDirectMessages(db);
     for (const raw of incoming.slice(-200)) {
       const id = String(raw.id || "").trim().slice(0, 64);
       const fromPartyId = String(raw.fromPartyId || "").trim().slice(0, 24);
       const toPartyId = String(raw.toPartyId || "").trim().slice(0, 24);
       const text = String(raw.text || "").trim().slice(0, 500);
       const createdAtIso = String(raw.createdAtIso || "").trim() || new Date().toISOString();
+      const createdMs = Date.parse(createdAtIso);
       const read = Boolean(raw.read);
       if (!id || !fromPartyId || !toPartyId || !text) continue;
+      if (!Number.isFinite(createdMs) || createdMs < cutoffMs) continue;
       if (fromPartyId.toLowerCase() !== meLower && toPartyId.toLowerCase() !== meLower) continue;
       if (isPartyMessageTombstoned?.(db, id)) continue;
 
@@ -4131,6 +4176,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       read: false,
     };
 
+    pruneExpiredDirectMessages(db);
     partyData.directMessages = partyData.directMessages || [];
     partyData.directMessages.push(dmRecord);
     if (partyData.directMessages.length > 2500) {
@@ -4283,6 +4329,64 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       nextLastMessage,
       totalUnread: actorUnread,
       message: "Message deleted.",
+    });
+  });
+
+  app.post("/api/party/dm/react", (req, res) => {
+    const db = ensureDatabase();
+    const auth = resolvePartyAuth(req, db);
+    if (!auth) {
+      res.status(401).json({ success: false, authRequired: true, message: "Sign in required." });
+      return;
+    }
+    const body = (req.body || {}) as { messageId?: string; emoji?: string };
+    const messageId = String(body.messageId || "").trim();
+    const emoji = String(body.emoji || "").trim();
+    if (!messageId || !ALLOWED_DM_REACTIONS.has(emoji)) {
+      res.status(400).json({ success: false, message: "Valid message and reaction emoji required." });
+      return;
+    }
+    const partyData = getPartySlice(db);
+    const meLower = auth.user.partyId.toLowerCase();
+    const targetMsg = (partyData.directMessages || []).find(
+      (m) =>
+        m.id === messageId &&
+        (m.fromPartyId.toLowerCase() === meLower || m.toPartyId.toLowerCase() === meLower)
+    );
+    if (!targetMsg) {
+      res.status(404).json({ success: false, message: "Message not found." });
+      return;
+    }
+
+    const nextReactions: Record<string, string> = { ...(targetMsg.reactions || {}) };
+    if (nextReactions[auth.user.partyId] === emoji) {
+      delete nextReactions[auth.user.partyId];
+    } else {
+      nextReactions[auth.user.partyId] = emoji;
+    }
+    targetMsg.reactions = Object.keys(nextReactions).length > 0 ? nextReactions : undefined;
+
+    saveDatabase(db);
+    schedulePartySheetPush(false);
+
+    const otherPartyId =
+      targetMsg.fromPartyId.toLowerCase() === meLower
+        ? targetMsg.toPartyId
+        : targetMsg.fromPartyId;
+    const payload = {
+      type: "dm_message_reacted",
+      messageId,
+      conversationId: targetMsg.conversationId,
+      reactions: targetMsg.reactions || {},
+    };
+    sendToPartyUser(auth.user.partyId, { ...payload, partnerPartyId: otherPartyId });
+    sendToPartyUser(otherPartyId, { ...payload, partnerPartyId: auth.user.partyId });
+
+    res.json({
+      success: true,
+      messageId,
+      conversationId: targetMsg.conversationId,
+      reactions: targetMsg.reactions || {},
     });
   });
 
@@ -10311,13 +10415,26 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     }
   }, 1500);
 
-  // Track real Host live time (Today & Weekly Mon-Sun IST) without touching XP/Level, and auto-prune expired weeks
+  // Immediate 7-day message retention sweep on startup
+  {
+    const startupDb = ensureDatabase();
+    if (pruneExpiredDirectMessages(startupDb)) {
+      saveDatabase(startupDb);
+      schedulePartySheetPush(false);
+    }
+  }
+
+  // Track real Host live time (Today & Weekly Mon-Sun IST) without touching XP/Level, and auto-prune expired weeks & 7-day messages
   setInterval(() => {
     const db = ensureDatabase();
     const partyData = getPartySlice(db);
     const todayKey = getPartyDailyDateKey();
     const weekKey = getWeeklyLiveRecordMeta().weekStartDateKey;
     let changed = pruneExpiredHostAndAgencyRecords(db);
+    if (pruneExpiredDirectMessages(db)) {
+      changed = true;
+    }
+    pruneExpiredLiveRoomMessages();
 
     for (const room of liveRooms.values()) {
       if (!room.isActive) continue;

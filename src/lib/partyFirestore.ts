@@ -650,6 +650,9 @@ export async function loadFirestoreDmsForMe(): Promise<PartyDirectMessage[]> {
   const uid = authUser.uid;
 
   const byId = new Map<string, PartyDirectMessage>();
+  const cutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const expiredDocIds: string[] = [];
+
   const parseDoc = (d: { id: string; data: () => Record<string, unknown> }) => {
     const raw = d.data() || {};
     const id = clampStr(raw.id || d.id, 64);
@@ -661,12 +664,19 @@ export async function loadFirestoreDmsForMe(): Promise<PartyDirectMessage[]> {
 
     const tsObj = raw.createdAt as { toDate?: () => Date } | undefined;
     let createdAtIso = new Date().toISOString();
+    let createdMs = Date.now();
     if (tsObj && typeof tsObj.toDate === "function") {
       try {
-        createdAtIso = tsObj.toDate().toISOString();
+        const dt = tsObj.toDate();
+        createdMs = dt.getTime();
+        createdAtIso = dt.toISOString();
       } catch {
         // Fallback to current timestamp if unresolved
       }
+    }
+    if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
+      expiredDocIds.push(d.id);
+      return;
     }
     const existing = byId.get(id);
     const isRead = Boolean(raw.read);
@@ -698,6 +708,16 @@ export async function loadFirestoreDmsForMe(): Promise<PartyDirectMessage[]> {
     for (const d of recvSnap.docs) parseDoc(d);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, "party_dms");
+  }
+
+  // Silently purge expired >7-day Firestore DMs owned/participated by user
+  if (expiredDocIds.length > 0) {
+    const uniq = Array.from(new Set(expiredDocIds)).slice(0, 40);
+    for (const docId of uniq) {
+      if (VALID_ID_RE.test(docId)) {
+        void deleteDoc(doc(firestoreDb, "party_dms", docId)).catch(() => {});
+      }
+    }
   }
 
   return Array.from(byId.values()).sort((a, b) =>
