@@ -24,6 +24,8 @@ import type {
   PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyVerifiedBadgeColor,
+  PartyVerifiedBadgeConfig,
   PartyWalletTransaction,
   PartyWithdrawalRequest,
   PartyWithdrawalScheduleStatus,
@@ -801,6 +803,29 @@ export async function adminDeletePartyUser(
   );
 }
 
+export async function adminSetPartyVerifiedBadge(
+  adminToken: string,
+  payload: {
+    partyId: string;
+    color: PartyVerifiedBadgeColor | null;
+    tag?: string;
+  }
+): Promise<{
+  success: boolean;
+  verifiedBadge: PartyVerifiedBadgeConfig | null;
+  message: string;
+  adminData: AdminDashboardData;
+}> {
+  return partyRequest(
+    "/api/admin/party/user/verified-badge",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    adminToken
+  );
+}
+
 /* ==================== IN-APP OFFICIAL / PLATFORM ADMIN CONSOLE API ==================== */
 
 export async function platformAdminFetchOverview(partyToken?: string): Promise<{
@@ -939,6 +964,25 @@ export async function platformAdminDeleteUser(
   return partyRequest(
     "/api/party/platform-admin/user/delete",
     { method: "POST", body: JSON.stringify({ partyId }) },
+    partyToken
+  );
+}
+
+export async function platformAdminSetVerifiedBadge(
+  payload: {
+    partyId: string;
+    color: PartyVerifiedBadgeColor | null;
+    tag?: string;
+  },
+  partyToken?: string
+): Promise<{
+  success: boolean;
+  verifiedBadge: PartyVerifiedBadgeConfig | null;
+  message: string;
+}> {
+  return partyRequest(
+    "/api/party/platform-admin/user/verified-badge",
+    { method: "POST", body: JSON.stringify(payload) },
     partyToken
   );
 }

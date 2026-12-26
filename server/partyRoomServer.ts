@@ -98,6 +98,8 @@ import type {
   PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyVerifiedBadgeColor,
+  PartyVerifiedBadgeConfig,
   PartyWalletTransaction,
   PartyWalletTxType,
   PartyWeeklyTopSupporter,
@@ -1930,6 +1932,43 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       rolling15dStats: pruneRolling15dStats(user.rolling15dStats, todayKey).stats,
       isOfficialAdmin: isOfficial,
       isPlatformAdmin: isPlatAdmin,
+      verifiedBadge: user.verifiedBadge || null,
+    };
+  }
+
+  const V_BADGE_DEFAULT_TAGS: Record<PartyVerifiedBadgeColor, string> = {
+    black: "Verified",
+    blue: "Official",
+    pink: "VIP",
+    green: "Partner",
+  };
+
+  function normalizeVerifiedBadgeInput(
+    rawColor: unknown,
+    rawTag: unknown,
+    actorPartyId: string
+  ): { ok: true; badge: PartyVerifiedBadgeConfig | null } | { ok: false; message: string } {
+    if (rawColor === null || rawColor === undefined || String(rawColor).trim() === "" || String(rawColor).trim().toLowerCase() === "none") {
+      return { ok: true, badge: null };
+    }
+    const c = String(rawColor).trim().toLowerCase() as PartyVerifiedBadgeColor;
+    if (c !== "black" && c !== "blue" && c !== "pink" && c !== "green") {
+      return { ok: false, message: "Select a valid V-badge color: Black, Blue, Pink, or Green." };
+    }
+    const cleanedTag = String(rawTag || "")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 18);
+    const finalTag = cleanedTag || V_BADGE_DEFAULT_TAGS[c];
+    return {
+      ok: true,
+      badge: {
+        color: c,
+        tag: finalTag,
+        activatedAtIso: new Date().toISOString(),
+        activatedByPartyId: actorPartyId,
+      },
     };
   }
 
@@ -1940,9 +1979,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
   ): PartyPublicUserCard {
     const db = dbOverride || ensureDatabase();
     const levelMeta = calculatePartyLevel(target.xp);
+    const isTargetBanned = isTimeRestrictionActive(target.bannedUntilIso);
     const blocked = viewer ? isBlacklistedEitherWay(viewer, target) : false;
-    const anyActiveRoom = blocked ? null : findLiveRoomOfUser(target.partyId);
-    const hostedLiveRoom = blocked ? null : findHostedLiveRoomOfUser(target.partyId);
+    const anyActiveRoom = blocked || isTargetBanned ? null : findLiveRoomOfUser(target.partyId);
+    const hostedLiveRoom = blocked || isTargetBanned ? null : findHostedLiveRoomOfUser(target.partyId);
     const followers = Array.isArray(target.followers) ? target.followers : [];
     const following = Array.isArray(target.following) ? target.following : [];
     const followingLowerSet = new Set(following.map((id) => id.toLowerCase()));
@@ -1952,7 +1992,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const followsMe = viewer ? following.includes(viewer.partyId) : false;
     const isOfficialAdmin = isOfficialPlatformId(target.partyId);
     const isPlatformAdmin = isOfficialAdmin || isPartyPlatformAdmin(db, target.partyId);
-    const onlineNow = Boolean(anyActiveRoom) || hasActiveSocketForParty(target.partyId);
+    const onlineNow = !isTargetBanned && (Boolean(anyActiveRoom) || hasActiveSocketForParty(target.partyId));
     const topRes = resolvePrunedWeeklyTopGifters(db, target);
     return {
       partyId: target.partyId,
@@ -1962,32 +2002,35 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       age: calculateAgeFromDob(target.dob),
       country: target.country || "India",
       dp: target.dp,
-      bio: target.bio || "",
+      bio: isTargetBanned ? "" : target.bio || "",
       xp: Math.max(0, Math.round(target.xp || 0)),
       level: levelMeta.level,
-      equippedFrameId: target.equippedFrameId,
-      equippedEntryBadgeId: target.equippedEntryBadgeId,
-      equippedChatBubbleId: target.equippedChatBubbleId,
-      equippedBgId: target.equippedBgId,
+      equippedFrameId: isTargetBanned ? undefined : target.equippedFrameId,
+      equippedEntryBadgeId: isTargetBanned ? undefined : target.equippedEntryBadgeId,
+      equippedChatBubbleId: isTargetBanned ? undefined : target.equippedChatBubbleId,
+      equippedBgId: isTargetBanned ? undefined : target.equippedBgId,
       watchMinutesTotal: 0,
       liveMinutesTotal: 0,
       weeklyLiveRecords: [],
-      weeklyTopGifters: topRes.topGifters,
+      weeklyTopGifters: isTargetBanned ? [] : topRes.topGifters,
       weeklyTopGiftersWeekKey: topRes.weekKey,
       sharesCount: Math.max(0, Math.round(target.sharesCount || 0)),
       isOnline: onlineNow,
-      lastOnlineAtIso: target.lastOnlineAtIso || target.updatedAtIso || target.createdAtIso,
-      lastOfflineAtIso: target.lastOfflineAtIso || "",
-      isBanned: isTimeRestrictionActive(target.bannedUntilIso),
+      lastOnlineAtIso: isTargetBanned ? "" : target.lastOnlineAtIso || target.updatedAtIso || target.createdAtIso,
+      lastOfflineAtIso: isTargetBanned ? "" : target.lastOfflineAtIso || "",
+      isBanned: isTargetBanned,
       isGlobalCommentMuted: isTimeRestrictionActive(target.globalCommentMutedUntilIso),
       isGlobalMicBanned: isTimeRestrictionActive(target.globalMicBannedUntilIso),
-      isOfficialAdmin,
-      isPlatformAdmin,
-      officialTitle: isOfficialAdmin
-        ? "Official Platform Admin · Founder (501001)"
-        : isPlatformAdmin
-          ? "Platform Admin"
-          : undefined,
+      isOfficialAdmin: isTargetBanned ? false : isOfficialAdmin,
+      isPlatformAdmin: isTargetBanned ? false : isPlatformAdmin,
+      officialTitle: isTargetBanned
+        ? undefined
+        : isOfficialAdmin
+          ? "Official Platform Admin · Founder (501001)"
+          : isPlatformAdmin
+            ? "Platform Admin"
+            : undefined,
+      verifiedBadge: isTargetBanned ? null : target.verifiedBadge || null,
       liveRoomId: hostedLiveRoom ? hostedLiveRoom.roomId : null,
       liveRoomTitle: hostedLiveRoom ? hostedLiveRoom.title : null,
       liveRoomLocked: hostedLiveRoom ? hostedLiveRoom.isLocked : false,
@@ -2008,7 +2051,11 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const seatedUsers: PartyRoomSeatedPreview[] = room.isLocked
       ? []
       : room.seats
-          .filter((s) => Boolean(s.occupantPartyId))
+          .filter((s) => {
+            if (!s.occupantPartyId) return false;
+            const occ = partyData.users.find((u) => u.partyId === s.occupantPartyId);
+            return !occ || !isTimeRestrictionActive(occ.bannedUntilIso);
+          })
           .map((s) => {
             const occ = partyData.users.find((u) => u.partyId === s.occupantPartyId);
             return {
@@ -2018,6 +2065,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
               level: occ ? calculatePartyLevel(occ.xp).level : 1,
               seatIndex: s.seatIndex,
               isHost: s.occupantPartyId === room.hostPartyId,
+              verifiedBadge: occ?.verifiedBadge || null,
             };
           })
           .sort((a, b) => {
@@ -2103,7 +2151,9 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const viewers: PartyPublicUserCard[] = [];
     for (const pid of audienceIds) {
       const u = userById.get(pid);
-      if (u) viewers.push(buildPublicUserCard(u, viewerUser));
+      if (u && !isTimeRestrictionActive(u.bannedUntilIso)) {
+        viewers.push(buildPublicUserCard(u, viewerUser));
+      }
     }
     viewers.sort((a, b) => b.level - a.level);
 
@@ -2121,6 +2171,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       if (m.type === "system") return m;
       const pidLower = m.senderPartyId.toLowerCase();
       const senderUser = userById.get(m.senderPartyId);
+      const isSenderBanned = Boolean(senderUser && isTimeRestrictionActive(senderUser.bannedUntilIso));
       return {
         ...m,
         senderName: senderUser ? senderUser.name : m.senderName,
@@ -2131,6 +2182,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
         senderIsRoomAdmin: adminSetLower.has(pidLower),
         senderIsOfficialAdmin: isOfficialPlatformId(m.senderPartyId),
         senderIsPlatformAdmin: isPartyPlatformAdmin(db, m.senderPartyId),
+        senderVerifiedBadge: isSenderBanned ? null : senderUser?.verifiedBadge || null,
       };
     });
 
@@ -3363,6 +3415,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const partyData = getPartySlice(db);
     const scored = partyData.users
       .filter((u) => {
+        // Suspended accounts must NEVER appear in platform search anywhere
+        if (isTimeRestrictionActive(u.bannedUntilIso)) {
+          return false;
+        }
         if (viewer && (u.blacklist || []).includes(viewer.partyId)) {
           // If target blacklisted requester, do not surface their room or presence
           return false;
@@ -3417,6 +3473,16 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
     if (!target) {
       res.status(404).json({ success: false, message: "Team Party ID not found." });
+      return;
+    }
+    const isSelf = Boolean(viewer && viewer.partyId.toLowerCase() === target.partyId.toLowerCase());
+    if (isTimeRestrictionActive(target.bannedUntilIso) && !isSelf) {
+      res.status(403).json({
+        success: false,
+        isSuspended: true,
+        partyId: target.partyId,
+        message: "This account has been suspended. Profile is unavailable.",
+      });
       return;
     }
     res.json({
@@ -3578,6 +3644,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const target = partyData.users.find((u) => u.partyId.toLowerCase() === targetId.toLowerCase());
     if (!target) {
       res.status(404).json({ success: false, message: "User not found." });
+      return;
+    }
+    if (action === "follow" && isTimeRestrictionActive(target.bannedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        isSuspended: true,
+        message: "Cannot follow a suspended account.",
+      });
       return;
     }
     if (action === "follow" && isBlacklistedEitherWay(actor, target)) {
@@ -3919,6 +3993,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     for (const entry of threadMap.values()) {
       const partnerUser = userMap.get(entry.partnerId.toLowerCase());
       if (!partnerUser) continue;
+      if (isTimeRestrictionActive(partnerUser.bannedUntilIso)) continue;
       if (isBlacklistedEitherWay(me, partnerUser)) continue;
       threads.push({
         conversationId: buildDmConversationId(me.partyId, partnerUser.partyId),
@@ -4155,6 +4230,14 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const target = partyData.users.find((u) => u.partyId.toLowerCase() === toPartyId.toLowerCase());
     if (!target) {
       res.status(404).json({ success: false, message: "Recipient not found." });
+      return;
+    }
+    if (isTimeRestrictionActive(target.bannedUntilIso)) {
+      res.status(403).json({
+        success: false,
+        isSuspended: true,
+        message: "This account is suspended and cannot receive messages.",
+      });
       return;
     }
     if (isBlacklistedEitherWay(actor, target)) {
@@ -5497,6 +5580,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       senderIsRoomAdmin: room.roomAdmins.has(sender.partyId),
       senderIsOfficialAdmin: isOfficialPlatformId(sender.partyId),
       senderIsPlatformAdmin: isPartyPlatformAdmin(db, sender.partyId),
+      senderVerifiedBadge: sender.verifiedBadge || null,
       text: `sent ${gift.name} ×${quantity} to ${recipientSummary} (+${totalHostDiamonds.toLocaleString("en-IN")} ${PARTY_WALLET_CONFIG.diamondShortName})`,
       createdAtIso: nowIso,
     });
@@ -6395,6 +6479,56 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     });
   });
 
+  app.post("/api/admin/party/user/verified-badge", requireAdminAuth, async (req, res) => {
+    const db = ensureDatabase();
+    const partyData = getPartySlice(db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      color?: string | null;
+      tag?: string;
+    };
+    const pid = normalizePartyIdInput(body.partyId);
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    const parsed = normalizeVerifiedBadgeInput(body.color, body.tag, "Agency Admin");
+    if (!parsed.ok) {
+      res.status(400).json({ success: false, message: parsed.message });
+      return;
+    }
+    user.verifiedBadge = parsed.badge;
+    user.updatedAtIso = new Date().toISOString();
+    saveDatabase(db);
+
+    sendToPartyUser(user.partyId, {
+      type: "user_moderation_updated",
+      profile: enrichProfileForClient(db, user),
+    });
+    sendToPartyUser(user.partyId, {
+      type: "info",
+      message: parsed.badge
+        ? `Admin activated ${parsed.badge.color.toUpperCase()} V Badge with tag "${parsed.badge.tag}" on your account!`
+        : "Your V Badge was deactivated by Admin.",
+    });
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) {
+      broadcastRoomSnapshot(activeRoom);
+    }
+    broadcastRoomsUpdated(db);
+    broadcastPortalUpdate?.(db);
+
+    res.json({
+      success: true,
+      verifiedBadge: parsed.badge,
+      message: parsed.badge
+        ? `${parsed.badge.color.toUpperCase()} V Badge (${parsed.badge.tag}) activated on ${user.name} (${user.partyId}).`
+        : `V Badge removed from ${user.name} (${user.partyId}).`,
+      adminData: buildAdminDashboardData(db),
+    });
+  });
+
   app.post("/api/admin/party/room/close", requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as { roomId?: string; reason?: string };
     const roomId = String(body.roomId || "").trim();
@@ -6845,6 +6979,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       res.status(404).json({ success: false, message: `No user found with ID ${normPid}.` });
       return;
     }
+    if (isTimeRestrictionActive(buyer.bannedUntilIso)) {
+      res.status(403).json({ success: false, isSuspended: true, message: "This account is suspended." });
+      return;
+    }
     if (buyer.partyId.toLowerCase() === auth.user.partyId.toLowerCase()) {
       res.status(400).json({ success: false, message: "You cannot sell Coins to your own account." });
       return;
@@ -6964,6 +7102,10 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
     const buyer = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === buyerPid);
     if (!buyer) {
       res.status(404).json({ success: false, message: `No user found with ID ${buyerPid}.` });
+      return;
+    }
+    if (isTimeRestrictionActive(buyer.bannedUntilIso)) {
+      res.status(403).json({ success: false, isSuspended: true, message: "Cannot transfer coins to a suspended account." });
       return;
     }
     if (buyer.partyId.toLowerCase() === agent.partyId.toLowerCase()) {
@@ -7552,6 +7694,58 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
       level: user.level,
       xp: user.xp,
       message: `${user.name} (${user.partyId}) set to Lv.${user.level}!`,
+    });
+  });
+
+  app.post("/api/party/platform-admin/user/verified-badge", async (req, res) => {
+    const ctx = requirePartyPlatformAdmin(req, res);
+    if (!ctx) return;
+    const partyData = getPartySlice(ctx.db);
+    const body = (req.body || {}) as {
+      partyId?: string;
+      color?: string | null;
+      tag?: string;
+    };
+    const pid = normalizePartyIdInput(body.partyId);
+    const user = partyData.users.find((u) => normalizePartyIdInput(u.partyId) === pid);
+    if (!user) {
+      res.status(404).json({ success: false, message: "Party user not found." });
+      return;
+    }
+    const parsed = normalizeVerifiedBadgeInput(body.color, body.tag, ctx.actor.partyId);
+    if (!parsed.ok) {
+      res.status(400).json({ success: false, message: parsed.message });
+      return;
+    }
+    user.verifiedBadge = parsed.badge;
+    user.updatedAtIso = new Date().toISOString();
+    saveDatabase(ctx.db);
+
+    sendToPartyUser(user.partyId, {
+      type: "user_moderation_updated",
+      profile: enrichProfileForClient(ctx.db, user),
+    });
+    if (user.partyId !== ctx.actor.partyId) {
+      sendToPartyUser(user.partyId, {
+        type: "info",
+        message: parsed.badge
+          ? `Platform Admin (${ctx.actor.partyId}) activated ${parsed.badge.color.toUpperCase()} V Badge with tag "${parsed.badge.tag}" on your account!`
+          : `Platform Admin (${ctx.actor.partyId}) deactivated your V Badge.`,
+      });
+    }
+    const activeRoom = findLiveRoomOfUser(user.partyId);
+    if (activeRoom) {
+      broadcastRoomSnapshot(activeRoom);
+    }
+    broadcastRoomsUpdated(ctx.db);
+    broadcastPortalUpdate?.(ctx.db);
+
+    res.json({
+      success: true,
+      verifiedBadge: parsed.badge,
+      message: parsed.badge
+        ? `${parsed.badge.color.toUpperCase()} V Badge (${parsed.badge.tag}) activated on ${user.name} (${user.partyId})!`
+        : `V Badge removed from ${user.name} (${user.partyId}).`,
     });
   });
 
@@ -8198,6 +8392,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
             senderIsRoomAdmin: room.roomAdmins.has(actor.partyId),
             senderIsOfficialAdmin: isOfficialPlatformId(actor.partyId),
             senderIsPlatformAdmin: isPartyPlatformAdmin(db, actor.partyId),
+            senderVerifiedBadge: actor.verifiedBadge || null,
             entryBadgeTitle: entryBadge.title,
             entryBadgeId: entryBadge.id,
             senderChatBubbleId: chatBubble.id,
@@ -9776,6 +9971,7 @@ export function registerPartyRoomServer(deps: PartyServerDeps): {
           senderIsRoomAdmin: room.roomAdmins.has(actor.partyId),
           senderIsPlatformAdmin: isPlatformAdm,
           senderIsOfficialAdmin: isOfficialPlatformId(actor.partyId),
+          senderVerifiedBadge: actor.verifiedBadge || null,
           senderChatBubbleId: chatBubble.id,
           text,
           createdAtIso: new Date(nowMs).toISOString(),

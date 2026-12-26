@@ -37,6 +37,7 @@ import {
   platformAdminSendSystemMessage,
   platformAdminSetAgent,
   platformAdminSetUserLevel,
+  platformAdminSetVerifiedBadge,
   platformAdminUpdateCurrency,
   platformAdminUpdatePlatformAdmins,
   platformAdminUpdateServices,
@@ -68,9 +69,16 @@ import type {
   PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyVerifiedBadgeColor,
   PartyWithdrawalRequest,
 } from "../types/party";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
+import {
+  PARTY_V_BADGE_COLORS,
+  PARTY_V_BADGE_PRESETS,
+  PartyVLogoGlyph,
+  PartyVerifiedVBadge,
+} from "./PartyVerifiedVBadge";
 
 interface PartyPlatformAdminConsoleModalProps {
   profile: PartyUserProfile;
@@ -121,6 +129,10 @@ export function PartyPlatformAdminConsoleModal({
   const [userSearch, setUserSearch] = useState("");
   const [banReasonById, setBanReasonById] = useState<Record<string, string>>({});
   const [levelDraftById, setLevelDraftById] = useState<Record<string, string>>({});
+  const [vBadgeColorById, setVBadgeColorById] = useState<
+    Record<string, PartyVerifiedBadgeColor>
+  >({});
+  const [vBadgeTagById, setVBadgeTagById] = useState<Record<string, string>>({});
   const [deleteConfirmId, setDeleteConfirmId] = useState<string>("");
   const [walletTargetId, setWalletTargetId] = useState<string>(OFFICIAL_PLATFORM_ADMIN_ID);
   const [walletCoinsDelta, setWalletCoinsDelta] = useState<string>("50000");
@@ -342,6 +354,7 @@ export function PartyPlatformAdminConsoleModal({
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <p className="text-xs font-extrabold text-slate-900">{u.name}</p>
+                            <PartyVerifiedVBadge badge={u.verifiedBadge} size="xs" />
                             <PartyLevelBadge xp={u.xp} size="xs" />
                             <span className="font-mono-tabular text-[11px] font-bold text-slate-600">
                               {u.partyId}
@@ -375,6 +388,127 @@ export function PartyPlatformAdminConsoleModal({
                             Comment Ban ({formatRemainingRestriction(u.globalCommentMutedUntilIso)})
                           </span>
                         )}
+                      </div>
+                    </div>
+
+                    {/* Admin V-Badge Logo (Black / Blue / Pink / Green) + Custom Tag Control */}
+                    <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            V Badge &amp; Tag
+                          </span>
+                          {u.verifiedBadge ? (
+                            <PartyVerifiedVBadge badge={u.verifiedBadge} size="xs" />
+                          ) : (
+                            <span className="text-[10px] font-medium text-slate-400">
+                              Off
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {PARTY_V_BADGE_COLORS.map((colorKey) => {
+                            const preset = PARTY_V_BADGE_PRESETS[colorKey];
+                            const selectedColor =
+                              vBadgeColorById[u.partyId] ??
+                              u.verifiedBadge?.color ??
+                              "black";
+                            const isSelected = selectedColor === colorKey;
+                            return (
+                              <button
+                                key={colorKey}
+                                type="button"
+                                onClick={() => {
+                                  setVBadgeColorById((prev) => ({
+                                    ...prev,
+                                    [u.partyId]: colorKey,
+                                  }));
+                                  setVBadgeTagById((prev) => {
+                                    const existing = prev[u.partyId];
+                                    if (existing && existing.trim()) return prev;
+                                    return { ...prev, [u.partyId]: preset.defaultTag };
+                                  });
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                                  isSelected
+                                    ? `${preset.previewRingClass} ring-2`
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                                }`}
+                              >
+                                <PartyVLogoGlyph color={colorKey} sizePx={15} />
+                                <span>{preset.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {(() => {
+                          const activeDraftColor =
+                            vBadgeColorById[u.partyId] ??
+                            u.verifiedBadge?.color ??
+                            "black";
+                          const draftTag =
+                            vBadgeTagById[u.partyId] ??
+                            u.verifiedBadge?.tag ??
+                            PARTY_V_BADGE_PRESETS[activeDraftColor].defaultTag;
+                          return (
+                            <>
+                              <input
+                                type="text"
+                                maxLength={18}
+                                value={draftTag}
+                                onChange={(e) =>
+                                  setVBadgeTagById((prev) => ({
+                                    ...prev,
+                                    [u.partyId]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Tag label (e.g. Verified, VIP)"
+                                className="h-7 min-w-[130px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={busyKey === `vbadge:${u.partyId}`}
+                                onClick={() => {
+                                  void runAction(`vbadge:${u.partyId}`, async () => {
+                                    const res = await platformAdminSetVerifiedBadge(
+                                      {
+                                        partyId: u.partyId,
+                                        color: activeDraftColor,
+                                        tag: draftTag,
+                                      },
+                                      sessionToken
+                                    );
+                                    return res.message;
+                                  });
+                                }}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg bg-slate-900 px-2.5 text-[10px] font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                <PartyVLogoGlyph color={activeDraftColor} sizePx={13} />
+                                <span>{u.verifiedBadge ? "Update V" : "Activate V"}</span>
+                              </button>
+                              {u.verifiedBadge && (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `vbadge:${u.partyId}`}
+                                  onClick={() => {
+                                    void runAction(`vbadge:${u.partyId}`, async () => {
+                                      const res = await platformAdminSetVerifiedBadge(
+                                        { partyId: u.partyId, color: null },
+                                        sessionToken
+                                      );
+                                      return res.message;
+                                    });
+                                  }}
+                                  className="inline-flex h-7 items-center rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
 

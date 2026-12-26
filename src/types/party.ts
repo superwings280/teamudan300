@@ -38,6 +38,15 @@ export type PartyReactionId =
   | "flame-roast"
   | "bomb-boom";
 
+export type PartyVerifiedBadgeColor = "black" | "blue" | "pink" | "green";
+
+export interface PartyVerifiedBadgeConfig {
+  color: PartyVerifiedBadgeColor;
+  tag: string;
+  activatedAtIso?: string;
+  activatedByPartyId?: string;
+}
+
 export interface PartyRoomSeatedPreview {
   partyId: string;
   name: string;
@@ -45,6 +54,7 @@ export interface PartyRoomSeatedPreview {
   level: number;
   seatIndex: number;
   isHost: boolean;
+  verifiedBadge?: PartyVerifiedBadgeConfig | null;
 }
 
 export type PartyProfileFrameId =
@@ -175,6 +185,7 @@ export interface PartyUserProfile {
   isOfficialAdmin?: boolean;
   isPlatformAdmin?: boolean;
   officialTitle?: string;
+  verifiedBadge?: PartyVerifiedBadgeConfig | null;
   walletCoins?: number; // Udan Coins (spendable for Gifts & Games)
   withdrawalDiamonds?: number; // Royal Diamonds (earned from received gifts; withdrawal virtual currency)
   walletTransactions?: PartyWalletTransaction[];
@@ -457,6 +468,7 @@ export interface PartyPublicUserCard {
   isOfficialAdmin?: boolean;
   isPlatformAdmin?: boolean;
   officialTitle?: string;
+  verifiedBadge?: PartyVerifiedBadgeConfig | null;
   liveRoomId?: string | null;
   liveRoomTitle?: string | null;
   liveRoomLocked?: boolean;
@@ -492,6 +504,7 @@ export interface PartyChatMessage {
   senderIsRoomAdmin?: boolean;
   senderIsPlatformAdmin?: boolean;
   senderIsOfficialAdmin?: boolean;
+  senderVerifiedBadge?: PartyVerifiedBadgeConfig | null;
   text: string;
   entryBadgeTitle?: string;
   entryBadgeId?: string;

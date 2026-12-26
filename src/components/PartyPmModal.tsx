@@ -21,6 +21,7 @@ import type {
 } from "../types/party";
 import { formatSmartMessageTime } from "../lib/partyEngine";
 import { PartyAvatar, PartyLevelBadge } from "./PartyLevelBadge";
+import { PartyVerifiedVBadge } from "./PartyVerifiedVBadge";
 
 interface PartyPmModalProps {
   open: boolean;
@@ -223,6 +224,7 @@ export function PartyPmModal({
                       <p className="truncate text-sm font-black tracking-tight text-stone-900">
                         {activePartner.name}
                       </p>
+                      <PartyVerifiedVBadge badge={activePartner.verifiedBadge} size="xs" />
                       <PartyLevelBadge level={activePartner.level} size="xs" />
                     </div>
                     <p className="font-mono-tabular text-[10px] font-medium text-stone-500">
@@ -360,6 +362,7 @@ export function PartyPmModal({
                                 <span className="truncate text-[14.5px] font-black tracking-tight text-stone-900">
                                   {thread.partner.name}
                                 </span>
+                                <PartyVerifiedVBadge badge={thread.partner.verifiedBadge} size="xs" />
                                 <PartyLevelBadge level={thread.partner.level} size="xs" />
                               </div>
                               <span className="font-mono-tabular shrink-0 text-[10px] font-semibold text-stone-400">

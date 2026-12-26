@@ -183,6 +183,7 @@ import type {
   PartyServiceSettings,
   PartySystemMessage,
   PartyUserProfile,
+  PartyVerifiedBadgeConfig,
   PartyWalletTransaction,
   PartyWeeklyTopSupporter,
 } from "../types/party";
@@ -196,6 +197,7 @@ import { playVehicleEntrySound } from "../lib/partySoundEffects";
 import { LegalPolicyView, type LegalTabId } from "./LegalPolicyView";
 import { PartyAgencyModal } from "./PartyAgencyModal";
 import { PartyAvatar, PartyEntryVehicleArtwork, PartyLevelBadge } from "./PartyLevelBadge";
+import { PartyVerifiedVBadge } from "./PartyVerifiedVBadge";
 import {
   PartyGiftDrawerModal,
   PartyFullScreenGiftOverlay,
@@ -950,6 +952,7 @@ export function LivePartyRoomView({
       equippedEntryBadgeId?: string;
       equippedChatBubbleId?: string;
       equippedBgId?: PartyRoomTheme;
+      verifiedBadge?: PartyVerifiedBadgeConfig | null;
     }) => {
       if (!synced?.partyId) return;
       const targetIdLower = synced.partyId.toLowerCase();
@@ -975,6 +978,8 @@ export function LivePartyRoomView({
         equippedEntryBadgeId: synced.equippedEntryBadgeId,
         equippedChatBubbleId: synced.equippedChatBubbleId,
         equippedBgId: synced.equippedBgId,
+        verifiedBadge:
+          synced.verifiedBadge !== undefined ? synced.verifiedBadge : card.verifiedBadge,
       });
 
       setInspectedUser((prev) =>
@@ -2615,22 +2620,27 @@ export function LivePartyRoomView({
     const t = window.setTimeout(async () => {
       setSearching(true);
       try {
-        const [apiUsers, fsUsers] = await Promise.all([
-          searchPartyUsers(q, tokenRef.current || undefined)
-            .then((r) => r.users || [])
-            .catch(() => [] as PartyPublicUserCard[]),
-          lookupPartyUserInFirestoreById(q, profile?.following || []).catch(
-            () => [] as PartyPublicUserCard[]
-          ),
-        ]);
+        let apiFailed = false;
+        let apiUsers: PartyPublicUserCard[] = [];
+        try {
+          const r = await searchPartyUsers(q, tokenRef.current || undefined);
+          apiUsers = (r.users || []).filter((u) => !u.isBanned);
+        } catch {
+          apiFailed = true;
+        }
+        const fsUsers = apiFailed
+          ? await lookupPartyUserInFirestoreById(q, profile?.following || []).catch(
+              () => [] as PartyPublicUserCard[]
+            )
+          : ([] as PartyPublicUserCard[]);
         if (cancelled) return;
         const mergedMap = new Map<string, PartyPublicUserCard>();
         for (const u of apiUsers) {
-          mergedMap.set(u.partyId.toLowerCase(), u);
+          if (!u.isBanned) mergedMap.set(u.partyId.toLowerCase(), u);
         }
         for (const u of fsUsers) {
           const key = u.partyId.toLowerCase();
-          if (!mergedMap.has(key)) {
+          if (!u.isBanned && !mergedMap.has(key)) {
             mergedMap.set(key, u);
           }
         }
@@ -2659,22 +2669,27 @@ export function LivePartyRoomView({
     const t = window.setTimeout(async () => {
       setHomeUserSearching(true);
       try {
-        const [apiUsers, fsUsers] = await Promise.all([
-          searchPartyUsers(q, tokenRef.current || undefined)
-            .then((r) => r.users || [])
-            .catch(() => [] as PartyPublicUserCard[]),
-          lookupPartyUserInFirestoreById(q, profile.following || []).catch(
-            () => [] as PartyPublicUserCard[]
-          ),
-        ]);
+        let apiFailed = false;
+        let apiUsers: PartyPublicUserCard[] = [];
+        try {
+          const r = await searchPartyUsers(q, tokenRef.current || undefined);
+          apiUsers = (r.users || []).filter((u) => !u.isBanned);
+        } catch {
+          apiFailed = true;
+        }
+        const fsUsers = apiFailed
+          ? await lookupPartyUserInFirestoreById(q, profile.following || []).catch(
+              () => [] as PartyPublicUserCard[]
+            )
+          : ([] as PartyPublicUserCard[]);
         if (cancelled) return;
         const mergedMap = new Map<string, PartyPublicUserCard>();
         for (const u of apiUsers) {
-          mergedMap.set(u.partyId.toLowerCase(), u);
+          if (!u.isBanned) mergedMap.set(u.partyId.toLowerCase(), u);
         }
         for (const u of fsUsers) {
           const key = u.partyId.toLowerCase();
-          if (!mergedMap.has(key)) {
+          if (!u.isBanned && !mergedMap.has(key)) {
             mergedMap.set(key, u);
           }
         }
@@ -2703,24 +2718,29 @@ export function LivePartyRoomView({
     const t = window.setTimeout(async () => {
       setPmSearching(true);
       try {
-        const [apiUsers, fsUsers] = await Promise.all([
-          searchPartyUsers(q, tokenRef.current || undefined)
-            .then((r) => r.users || [])
-            .catch(() => [] as PartyPublicUserCard[]),
-          lookupPartyUserInFirestoreById(q, profile.following || []).catch(
-            () => [] as PartyPublicUserCard[]
-          ),
-        ]);
+        let apiFailed = false;
+        let apiUsers: PartyPublicUserCard[] = [];
+        try {
+          const r = await searchPartyUsers(q, tokenRef.current || undefined);
+          apiUsers = (r.users || []).filter((u) => !u.isBanned);
+        } catch {
+          apiFailed = true;
+        }
+        const fsUsers = apiFailed
+          ? await lookupPartyUserInFirestoreById(q, profile.following || []).catch(
+              () => [] as PartyPublicUserCard[]
+            )
+          : ([] as PartyPublicUserCard[]);
         if (cancelled) return;
         const mergedMap = new Map<string, PartyPublicUserCard>();
         for (const u of apiUsers) {
-          if (u.partyId.toLowerCase() !== profile.partyId.toLowerCase()) {
+          if (!u.isBanned && u.partyId.toLowerCase() !== profile.partyId.toLowerCase()) {
             mergedMap.set(u.partyId.toLowerCase(), u);
           }
         }
         for (const u of fsUsers) {
           const key = u.partyId.toLowerCase();
-          if (key !== profile.partyId.toLowerCase() && !mergedMap.has(key)) {
+          if (!u.isBanned && key !== profile.partyId.toLowerCase() && !mergedMap.has(key)) {
             mergedMap.set(key, u);
           }
         }
@@ -3400,18 +3420,43 @@ export function LivePartyRoomView({
     fallbackCard?: PartyPublicUserCard | null,
     seat?: PartySeatState | null
   ) => {
+    const isSelfInspect = Boolean(
+      profile && profile.partyId.toLowerCase() === partyId.toLowerCase()
+    );
+    if (fallbackCard?.isBanned && !isSelfInspect) {
+      onToast("This account is suspended. Profile is unavailable.");
+      return;
+    }
     if (fallbackCard) {
       setInspectedUser(fallbackCard);
       setInspectedSeat(seat || null);
     }
     try {
       const res = await fetchPartyUserCard(partyId, tokenRef.current || undefined);
+      if (res.user.isBanned && !isSelfInspect) {
+        setInspectedUser(null);
+        setFullProfileUser((prev) =>
+          prev && prev.partyId.toLowerCase() === partyId.toLowerCase() ? null : prev
+        );
+        onToast("This account is suspended. Profile is unavailable.");
+        return;
+      }
       setInspectedUser(res.user);
       setFullProfileUser((prev) =>
         prev && prev.partyId === res.user.partyId ? res.user : prev
       );
       setInspectedSeat(seat || null);
-    } catch {
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "";
+      const errStatus = (err as { status?: number } | null)?.status;
+      if (errStatus === 403 || errMsg.toLowerCase().includes("suspended")) {
+        setInspectedUser(null);
+        setFullProfileUser((prev) =>
+          prev && prev.partyId.toLowerCase() === partyId.toLowerCase() ? null : prev
+        );
+        onToast("This account is suspended. Profile is unavailable.");
+        return;
+      }
       if (!fallbackCard) {
         try {
           const fsMatches = await lookupPartyUserInFirestoreById(
@@ -3419,6 +3464,10 @@ export function LivePartyRoomView({
             profile?.following || []
           );
           if (fsMatches[0]) {
+            if (fsMatches[0].isBanned && !isSelfInspect) {
+              onToast("This account is suspended. Profile is unavailable.");
+              return;
+            }
             setInspectedUser(fsMatches[0]);
             setFullProfileUser((prev) =>
               prev && prev.partyId === fsMatches[0].partyId ? fsMatches[0] : prev
@@ -4167,6 +4216,7 @@ export function LivePartyRoomView({
 
   const filteredSearchResults = useMemo(() => {
     return searchResults.filter((u) => {
+      if (u.isBanned) return false;
       if (userFilterType === "live" && !u.liveRoomId) return false;
       if (userFilterType === "male" && u.gender !== "male") return false;
       if (userFilterType === "female" && u.gender !== "female") return false;
@@ -4793,15 +4843,21 @@ export function LivePartyRoomView({
             <button
               type="button"
               onClick={handleTapSeat}
-              className={`relative z-10 mt-1 flex items-center justify-center text-center ${
+              className={`relative z-10 mt-1 flex items-center justify-center gap-0.5 text-center ${
                 compact
-                  ? "max-w-[60px] min-[390px]:max-w-[68px] sm:max-w-[82px]"
-                  : "max-w-[84px] min-[390px]:max-w-[94px] sm:max-w-[108px]"
+                  ? "max-w-[66px] min-[390px]:max-w-[76px] sm:max-w-[92px]"
+                  : "max-w-[92px] min-[390px]:max-w-[104px] sm:max-w-[120px]"
               }`}
             >
               <p className="truncate text-[10px] leading-tight font-semibold tracking-tight text-[#FFFDF9] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] min-[390px]:text-[10.5px] sm:text-[11px]">
                 {occ.name}
               </p>
+              <PartyVerifiedVBadge
+                badge={occ.verifiedBadge}
+                size="xs"
+                showTag={false}
+                variant="dark"
+              />
             </button>
           ) : null}
         </div>
@@ -5774,6 +5830,11 @@ export function LivePartyRoomView({
                             >
                               {m.senderName}
                             </button>
+                            <PartyVerifiedVBadge
+                              badge={m.senderVerifiedBadge}
+                              size="xs"
+                              variant="dark"
+                            />
                             {canReportComment ? (
                               <button
                                 type="button"
@@ -6557,6 +6618,7 @@ export function LivePartyRoomView({
                       ),
                       isOfficialAdmin: amIOfficialAdmin,
                       isPlatformAdmin: amIPlatformAdmin,
+                      verifiedBadge: profile.verifiedBadge || null,
                       officialTitle:
                         profile.officialTitle ||
                         (amIOfficialAdmin
@@ -6905,10 +6967,11 @@ export function LivePartyRoomView({
                                   size="md"
                                 />
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
                                     <p className="truncate text-xs font-extrabold text-stone-900">
                                       {u.name}
                                     </p>
+                                    <PartyVerifiedVBadge badge={u.verifiedBadge} size="xs" />
                                     <PartyLevelBadge level={u.level} size="xs" />
                                   </div>
                                   <p className="font-mono-tabular mt-0.5 text-[11px] font-bold text-[#E11D48]">
@@ -7508,10 +7571,11 @@ export function LivePartyRoomView({
                                       size="sm"
                                     />
                                     <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
                                         <p className="truncate text-sm font-bold text-stone-900">
                                           {u.name}
                                         </p>
+                                        <PartyVerifiedVBadge badge={u.verifiedBadge} size="xs" />
                                         <PartyLevelBadge level={u.level} size="xs" />
                                       </div>
                                       <p className="font-mono-tabular text-[11px] text-stone-500">
@@ -7750,6 +7814,7 @@ export function LivePartyRoomView({
                       ),
                       isOfficialAdmin: amIOfficialAdmin,
                       isPlatformAdmin: amIPlatformAdmin,
+                      verifiedBadge: profile.verifiedBadge || null,
                       officialTitle:
                         profile.officialTitle ||
                         (amIOfficialAdmin
@@ -7828,6 +7893,7 @@ export function LivePartyRoomView({
                                   <h2 className="truncate text-lg font-extrabold text-stone-950">
                                     {profile.name}
                                   </h2>
+                                  <PartyVerifiedVBadge badge={profile.verifiedBadge} size="sm" />
                                   {amIOfficialAdmin ? (
                                     <span className="inline-flex items-center gap-1 rounded-md bg-[#2C101D] px-1.5 py-0.5 text-[10px] font-black text-[#FDE047]">
                                       <Crown className="h-3 w-3" />
@@ -10108,6 +10174,7 @@ export function LivePartyRoomView({
                     <h3 className="font-display max-w-[210px] truncate text-lg font-extrabold text-stone-900">
                       {inspectedUser.name}
                     </h3>
+                    <PartyVerifiedVBadge badge={inspectedUser.verifiedBadge} size="sm" />
                     <span title={inspectedUser.country} className="text-base leading-none">
                       {getCountryMeta(inspectedUser.country).flag}
                     </span>
@@ -10832,6 +10899,7 @@ export function LivePartyRoomView({
                           <h2 className="font-display text-2xl font-extrabold text-stone-950">
                             {fullProfileUser.name}
                           </h2>
+                          <PartyVerifiedVBadge badge={fullProfileUser.verifiedBadge} size="md" />
                           <span
                             className="text-xl leading-none"
                             title={fullProfileUser.country}
@@ -11680,6 +11748,7 @@ export function LivePartyRoomView({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <p className="truncate text-xs font-extrabold text-slate-900">{v.name}</p>
+                            <PartyVerifiedVBadge badge={v.verifiedBadge} size="xs" />
                             <PartyLevelBadge level={v.level} size="xs" />
                             {isRoomAdmin && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-cyan-50 px-1.5 py-0.5 text-[9px] font-extrabold text-cyan-700 border border-cyan-200">
@@ -12717,44 +12786,90 @@ export function LivePartyRoomView({
                     ) : (
                       visibleList.map((u) => {
                         const isSelf = Boolean(profile && u.partyId === profile.partyId);
+                        const isUserSuspended = Boolean(u.isBanned && !isSelf);
                         return (
                           <div
                             key={u.partyId}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs"
+                            className={`flex items-center justify-between gap-2 rounded-xl border p-3 shadow-xs ${
+                              isUserSuspended
+                                ? "border-rose-200/80 bg-rose-50/45 opacity-85"
+                                : "border-slate-200 bg-white"
+                            }`}
                           >
                             <button
                               type="button"
                               onClick={() => {
+                                if (isUserSuspended) {
+                                  onToast("This account is suspended. Profile cannot be viewed.");
+                                  return;
+                                }
                                 setConnectionsModal(null);
                                 void handleInspectUser(u.partyId, u);
                               }}
                               className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                             >
-                              <PartyAvatar dp={u.dp} name={u.name} size="sm" />
+                              <PartyAvatar
+                                dp={u.dp}
+                                name={u.name}
+                                size="sm"
+                                className={isUserSuspended ? "grayscale opacity-70" : ""}
+                              />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <p className="truncate text-xs font-extrabold text-slate-900">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p
+                                    className={`truncate text-xs font-extrabold ${
+                                      isUserSuspended
+                                        ? "text-stone-500 line-through"
+                                        : "text-slate-900"
+                                    }`}
+                                  >
                                     {u.name}
                                   </p>
-                                  <PartyLevelBadge level={u.level} size="xs" />
-                                  {u.isFriendWithMe && (
-                                    <span className="rounded bg-emerald-100 px-1 py-0.5 text-[8px] font-extrabold text-emerald-700">
-                                      FRIEND
+                                  {isUserSuspended ? (
+                                    <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 text-[8.5px] font-black tracking-wide text-white">
+                                      SUSPENDED
                                     </span>
-                                  )}
-                                  {u.liveRoomId && (
-                                    <span className="text-[9px] font-extrabold text-emerald-600">
-                                      LIVE
-                                    </span>
+                                  ) : (
+                                    <>
+                                      <PartyVerifiedVBadge badge={u.verifiedBadge} size="xs" />
+                                      <PartyLevelBadge level={u.level} size="xs" />
+                                      {u.isFriendWithMe && (
+                                        <span className="rounded bg-emerald-100 px-1 py-0.5 text-[8px] font-extrabold text-emerald-700">
+                                          FRIEND
+                                        </span>
+                                      )}
+                                      {u.liveRoomId && (
+                                        <span className="text-[9px] font-extrabold text-emerald-600">
+                                          LIVE
+                                        </span>
+                                      )}
+                                    </>
                                   )}
                                 </div>
                                 <p className="font-mono-tabular text-[10px] text-slate-500">
-                                  {u.partyId} · {getCountryMeta(u.country).flag} {u.country}
+                                  {isUserSuspended
+                                    ? `${u.partyId} · Account suspended · Profile hidden`
+                                    : `${u.partyId} · ${getCountryMeta(u.country).flag} ${u.country}`}
                                 </p>
                               </div>
                             </button>
 
-                            {!isSelf && (
+                            {!isSelf && isUserSuspended ? (
+                              u.isFollowingByMe ? (
+                                <button
+                                  type="button"
+                                  disabled={followBusyId === u.partyId}
+                                  onClick={() => void handleToggleFollow(u.partyId, true)}
+                                  className="inline-flex h-8 shrink-0 items-center rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                                >
+                                  Unfollow
+                                </button>
+                              ) : (
+                                <span className="shrink-0 text-[10px] font-bold text-rose-600">
+                                  Unavailable
+                                </span>
+                              )
+                            ) : !isSelf ? (
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <button
                                   type="button"
@@ -12802,7 +12917,7 @@ export function LivePartyRoomView({
                                   </span>
                                 </button>
                               </div>
-                            )}
+                            ) : null}
                           </div>
                         );
                       })
